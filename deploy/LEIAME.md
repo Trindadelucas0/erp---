@@ -14,7 +14,8 @@ Os scripts desta pasta foram escritos para **Ubuntu ou Debian**.
 
 ## 1. Dar ao servidor acesso ao repositório
 
-O repositório é privado. No VPS:
+O sistema vem do repositório **`Trindadelucas0/erp---`**, branch **`frontend`**. Enquanto ele for público,
+pule este passo. Se ficar privado, no VPS:
 
 ```bash
 ssh-keygen -t ed25519 -f ~/.ssh/erp_deploy -N ""
@@ -30,12 +31,12 @@ printf 'Host github.com\n  IdentityFile ~/.ssh/erp_deploy\n  IdentitiesOnly yes\
 
 ## 2. Baixar o sistema
 
-Troque `DONO/REPOSITORIO` pelo caminho do repositório no GitHub:
-
 ```bash
-git clone --branch cliente/design git@github.com:DONO/REPOSITORIO.git /opt/erp
+git clone --branch frontend https://github.com/Trindadelucas0/erp---.git /opt/erp
 cd /opt/erp
 ```
+
+Com o repositório privado (passo 1), use o endereço `git@github.com:Trindadelucas0/erp---.git`.
 
 ## 3. (Opcional) Levar os dados atuais
 
@@ -44,7 +45,7 @@ Para começar com os dados do seu computador, copie a pasta `frontend/dados` **a
 (do seu computador, no PowerShell):
 
 ```powershell
-scp -r "C:\Users\SEU_USUARIO\Documents\GitHub\erp-frontend-\frontend\dados" root@IP_DO_VPS:/opt/erp/frontend/
+scp -r "C:\Users\SEU_USUARIO\Documents\GitHub\erp---\frontend\dados" root@IP_DO_VPS:/opt/erp/frontend/
 ```
 
 Não copie com o ERP do seu computador gravando ao mesmo tempo, e apague no servidor o arquivo
@@ -83,12 +84,27 @@ Pessoas que vieram do banco de exemplo também precisam de senha nova.
 
 ## Atualizar o sistema
 
-Depois de um push na `cliente/design`:
+Depois de um push na branch `frontend` do `Trindadelucas0/erp---`:
 
 ```bash
 cd /opt/erp
 sudo bash deploy/atualizar.sh
 ```
+
+### Servidor instalado a partir de outro repositório ou branch
+
+Servidores antigos foram instalados pela `cliente/design` de outro repositório. Para passar a atualizar pelo
+`Trindadelucas0/erp---` (uma vez só; os dados em `frontend/dados` não são tocados pelo Git):
+
+```bash
+cd /opt/erp
+sudo git remote set-url origin https://github.com/Trindadelucas0/erp---.git
+sudo git fetch origin frontend
+sudo git checkout -B frontend origin/frontend
+sudo bash deploy/atualizar.sh
+```
+
+Para conferir de onde o servidor atualiza: `git -C /opt/erp remote -v` e `git -C /opt/erp branch --show-current`.
 
 Faz uma cópia dos dados, baixa a versão nova, monta e liga de novo. O sistema fica fora do ar por alguns minutos.
 
