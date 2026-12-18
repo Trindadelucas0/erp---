@@ -131,6 +131,46 @@ export function baixarTituloPorBoleto(
   return baixa.id
 }
 
+function somarDiasIso(iso: string, dias: number): string {
+  const [a, m, d] = iso.split('-').map(Number)
+  const data = new Date(a, m - 1, d + dias)
+  return `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, '0')}-${String(data.getDate()).padStart(2, '0')}`
+}
+
+/**
+ * Resumo da carteira (cartões do topo da tela): o que falta receber, o que já venceu, o que
+ * vence nos próximos 30 dias (hoje incluído) e o que entrou no mês de `hoje`. Vale o saldo
+ * (líquido da retenção do cartão); baixa cancelada não conta como recebida.
+ */
+export function resumoDosTitulos(titulos: Registro[], hoje: string) {
+  const ate30 = somarDiasIso(hoje, 30)
+  const mes = hoje.slice(0, 7)
+  const r = {
+    aReceber: { valor: 0, quantidade: 0 },
+    vencido: { valor: 0, quantidade: 0 },
+    venceEm30Dias: { valor: 0, quantidade: 0 },
+    recebidoNoMes: { valor: 0, quantidade: 0 },
+  }
+  const somar = (alvo: { valor: number; quantidade: number }, valor: number) => {
+    alvo.valor = arred(alvo.valor + valor)
+    alvo.quantidade++
+  }
+  for (const t of titulos) {
+    if (t.status === 'aberto' || t.status === 'parcial') {
+      const saldo = num(t.saldoDevedor)
+      const vencimento = String(t.vencimento ?? '').slice(0, 10)
+      somar(r.aReceber, saldo)
+      if (vencimento && vencimento < hoje) somar(r.vencido, saldo)
+      else if (vencimento && vencimento <= ate30) somar(r.venceEm30Dias, saldo)
+    }
+    if (t.status === 'cancelado') continue
+    for (const b of (t.baixas as Record<string, unknown>[] | undefined) ?? []) {
+      if (!baixaCancelada(b) && dataDaBaixa(b).slice(0, 7) === mes) somar(r.recebidoNoMes, valorDaBaixa(b))
+    }
+  }
+  return r
+}
+
 export async function tratarBaixas(
   metodo: string,
   segmentos: string[],
@@ -150,6 +190,13 @@ export async function tratarBaixas(
       .sort((a, b) => String(a.vencimento).localeCompare(String(b.vencimento)))
       .map((t) => ({ ...t, parcelaId: t.id, formaRecebimento: formaDoTitulo(t) }))
     return { corpo: { contas } }
+  }
+
+  if (metodo === 'GET' && acao === 'resumo' && !id) {
+    const banco = await lerBanco()
+    const pedido = (params.get('hoje') ?? '').slice(0, 10)
+    const hoje = /^\d{4}-\d{2}-\d{2}$/.test(pedido) ? pedido : hojeLocal()
+    return { corpo: { resumo: resumoDosTitulos(colecao(banco, nomeColecao), hoje), hoje } }
   }
 
   if (metodo === 'GET' && acao === 'historico-baixas') {

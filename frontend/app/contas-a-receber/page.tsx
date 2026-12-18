@@ -38,6 +38,18 @@ import {
   OPCOES_TIPO_CONTA_RECEBER,
   OPCOES_FORMA_RECEBIMENTO,
   rotuloFormaRecebimento,
+  ATALHOS_CONTA_RECEBER,
+  SITUACAO_EM_ABERTO,
+  TITULOS_POR_PAGINA,
+  atalhoAtivo,
+  csvContasReceber,
+  diaLocalIso,
+  filtrosDoAtalho,
+  ordenarContasReceber,
+  totaisContasReceber,
+  type ColunaOrdenacaoContaReceber,
+  type OrdenacaoContaReceber,
+  type ResumoContasReceber,
   classeLinhaStatusContaReceber,
   contaParaForm,
   diasAteVencimento,
@@ -105,6 +117,9 @@ function ConteudoContasAReceber() {
   const [clientes, setClientes] = useState<Opcao[]>([])
   const [planos, setPlanos] = useState<Opcao[]>([])
   const [cartoes, setCartoes] = useState<{ value: string; label: string }[]>([])
+  const [resumo, setResumo] = useState<ResumoContasReceber | null>(null)
+  const [ordenacao, setOrdenacao] = useState<OrdenacaoContaReceber | null>(null)
+  const [pagina, setPagina] = useState(1)
   const [filtros, setFiltros] = useState<Filtros>(FILTROS_VAZIOS)
   const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState<string | null>(null)
@@ -163,7 +178,8 @@ function ConteudoContasAReceber() {
       if (f.pessoaId) params.pessoaId = f.pessoaId
       if (f.planoFinanceiroId) params.planoFinanceiroId = f.planoFinanceiroId
       if (f.tipo) params.tipo = f.tipo
-      if (f.status && f.status !== STATUS_TODOS_COM_CANCELADOS) params.status = f.status
+      if (f.status === SITUACAO_EM_ABERTO) params.situacao = SITUACAO_EM_ABERTO
+      else if (f.status && f.status !== STATUS_TODOS_COM_CANCELADOS) params.status = f.status
       if (f.codigo.trim()) params.codigo = f.codigo.trim()
       if (f.numeroDocumento.trim()) params.numeroDocumento = f.numeroDocumento.trim()
       if (f.vencimentoDe) params.vencimentoDe = f.vencimentoDe
@@ -178,6 +194,12 @@ function ConteudoContasAReceber() {
         { params }
       )
       setContas(filtrarCanceladosDaLista(data.contas ?? [], f.status))
+      setPagina(1)
+      // O resumo é da carteira inteira (não segue os filtros): recarrega junto para refletir baixas e edições.
+      clienteHttp
+        .get<{ resumo: ResumoContasReceber }>('/contas-a-receber/resumo', { params: { hoje: diaLocalIso() } })
+        .then((r) => setResumo(r.data.resumo ?? null))
+        .catch(() => setResumo(null))
     } catch (e) {
       setErro(extrairMensagemApi(e, 'Falha ao listar contas a receber.'))
     } finally {
@@ -335,6 +357,59 @@ function ConteudoContasAReceber() {
     }
   }, [abasVisiveis, aba, perfil])
 
+  const contasOrdenadas = useMemo(() => ordenarContasReceber(contas, ordenacao), [contas, ordenacao])
+  const totais = useMemo(() => totaisContasReceber(contas), [contas])
+  const totalPaginas = Math.max(1, Math.ceil(contasOrdenadas.length / TITULOS_POR_PAGINA))
+  const paginaAtual = Math.min(pagina, totalPaginas)
+  const inicioPagina = (paginaAtual - 1) * TITULOS_POR_PAGINA
+  const contasDaPagina = contasOrdenadas.slice(inicioPagina, inicioPagina + TITULOS_POR_PAGINA)
+  const atalhoSelecionado = atalhoAtivo(filtros)
+
+  function ordenarPor(coluna: ColunaOrdenacaoContaReceber) {
+    setPagina(1)
+    setOrdenacao((atual) =>
+      atual?.coluna !== coluna
+        ? { coluna, sentido: 'asc' }
+        : atual.sentido === 'asc'
+          ? { coluna, sentido: 'desc' }
+          : null
+    )
+  }
+
+  function cabecalhoOrdenavel(coluna: ColunaOrdenacaoContaReceber, rotulo: string, aDireita = false) {
+    const ativa = ordenacao?.coluna === coluna ? ordenacao.sentido : null
+    return (
+      <th
+        className={`px-3 py-2 font-medium ${aDireita ? 'text-right' : ''}`}
+        aria-sort={ativa === 'asc' ? 'ascending' : ativa === 'desc' ? 'descending' : 'none'}
+      >
+        <button
+          type="button"
+          name={`ordenar-${coluna}`}
+          className="rounded px-1 py-1 font-medium hover:text-foreground focus-visible:outline focus-visible:outline-2"
+          title={`Ordenar por ${rotulo}`}
+          onClick={() => ordenarPor(coluna)}
+        >
+          {rotulo}
+          <span className="ml-1 text-xs">{ativa === 'asc' ? '▲ crescente' : ativa === 'desc' ? '▼ decrescente' : '↕'}</span>
+        </button>
+      </th>
+    )
+  }
+
+  function exportarPlanilha() {
+    // BOM: o Excel abre os acentos certos.
+    const blob = new Blob(['\uFEFF', csvContasReceber(contasOrdenadas)], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `contas-a-receber-${diaLocalIso()}.csv`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+  }
+
   function aoMudarAba(nova: string) {
     setAba(nova)
     if (nova === 'titulos') {
@@ -377,6 +452,53 @@ function ConteudoContasAReceber() {
               Cadastro e visualização de títulos a receber (Duplicata ou Crédito). Use a aba{' '}
               <strong>Baixas</strong> para receber um ou vários de uma vez.
             </p>
+
+        {resumo && (
+          <dl className="mb-4 grid min-w-0 grid-cols-2 gap-3 xl:grid-cols-4" aria-label="Resumo da carteira a receber">
+            {(
+              [
+                ['aReceber', 'A receber (saldo)', ''],
+                ['vencido', 'Vencido', resumo.vencido.quantidade > 0 ? 'border-destructive/40 text-destructive' : ''],
+                ['venceEm30Dias', 'Vence em 30 dias', ''],
+                ['recebidoNoMes', 'Recebido no mês', ''],
+              ] as const
+            ).map(([chave, rotulo, classe]) => (
+              <div key={chave} className={`min-w-0 rounded-md border bg-muted/30 px-3 py-2 ${classe}`}>
+                <dt className="text-xs text-muted-foreground">{rotulo}</dt>
+                <dd className="text-lg font-semibold tabular-nums">{formatarMoedaBr(resumo[chave].valor)}</dd>
+                <dd className="text-xs text-muted-foreground">
+                  {resumo[chave].quantidade}{' '}
+                  {chave === 'recebidoNoMes'
+                    ? resumo[chave].quantidade === 1 ? 'recebimento' : 'recebimentos'
+                    : resumo[chave].quantidade === 1 ? 'título' : 'títulos'}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
+
+        <div className="mb-3 flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Atalhos de filtro">
+          <span className="text-sm font-semibold">Atalhos:</span>
+          {ATALHOS_CONTA_RECEBER.map((atalho) => {
+            const ativo = atalhoSelecionado === atalho.id
+            return (
+              <Button
+                key={atalho.id}
+                type="button"
+                name={`atalho-${atalho.id}`}
+                size="sm"
+                variant={ativo ? 'default' : 'outline'}
+                aria-pressed={ativo}
+                onClick={() =>
+                  aplicarFiltro(ativo ? { status: '', vencimentoDe: '', vencimentoAte: '' } : filtrosDoAtalho(atalho.id))
+                }
+              >
+                {atalho.rotulo}
+                {ativo ? ' (ativo)' : ''}
+              </Button>
+            )
+          })}
+        </div>
 
         <div className="mb-4 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           <div className="min-w-0">
@@ -493,18 +615,18 @@ function ConteudoContasAReceber() {
           <table className="w-full min-w-[1080px] text-left text-sm">
             <thead className="bg-muted/50 text-muted-foreground">
               <tr>
-                <th className="px-3 py-2 font-medium">Código</th>
-                <th className="px-3 py-2 font-medium">Emissão</th>
-                <th className="px-3 py-2 font-medium">Vencimento</th>
-                <th className="px-3 py-2 font-medium">Pagador / cliente</th>
-                <th className="px-3 py-2 font-medium">Documento</th>
-                <th className="px-3 py-2 font-medium">Forma</th>
-                <th className="px-3 py-2 text-right font-medium">Bruto</th>
-                <th className="px-3 py-2 text-right font-medium">Retenção / desconto</th>
-                <th className="px-3 py-2 text-right font-medium">Saldo a receber</th>
+                {cabecalhoOrdenavel('codigo', 'Código')}
+                {cabecalhoOrdenavel('dataEmissao', 'Emissão')}
+                {cabecalhoOrdenavel('vencimento', 'Vencimento')}
+                {cabecalhoOrdenavel('pessoa', 'Pagador / cliente')}
+                {cabecalhoOrdenavel('numeroDocumento', 'Documento')}
+                {cabecalhoOrdenavel('forma', 'Forma')}
+                {cabecalhoOrdenavel('valorTotal', 'Bruto', true)}
+                {cabecalhoOrdenavel('valorDesconto', 'Retenção / desconto', true)}
+                {cabecalhoOrdenavel('saldo', 'Saldo a receber', true)}
                 <th className="px-3 py-2 font-medium">Tipo</th>
                 <th className="px-3 py-2 font-medium">Origem</th>
-                <th className="px-3 py-2 font-medium">Status</th>
+                {cabecalhoOrdenavel('status', 'Status')}
               </tr>
             </thead>
             <tbody>
@@ -517,7 +639,7 @@ function ConteudoContasAReceber() {
                   </td>
                 </tr>
               ) : (
-                contas.map((conta) => {
+                contasDaPagina.map((conta) => {
                   const vencido = tituloVencido(conta.status, conta.vencimento)
                   const dias = diasAteVencimento(conta.vencimento)
                   const saldo = conta.saldoDevedor ?? conta.valorTotal
@@ -597,8 +719,58 @@ function ConteudoContasAReceber() {
                 })
               )}
             </tbody>
+            {!carregando && contas.length > 0 && (
+              <tfoot className="border-t-2 bg-muted/50 font-semibold">
+                <tr>
+                  <td colSpan={6} className="px-3 py-2">
+                    Total do filtro · {totais.quantidade} {totais.quantidade === 1 ? 'título' : 'títulos'}
+                    {totais.quantidade !== contas.length ? ' (cancelados não somam)' : ''}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums">{formatarMoedaBr(totais.bruto)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{formatarMoedaBr(totais.retencao)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{formatarMoedaBr(totais.saldo)}</td>
+                  <td colSpan={3} />
+                </tr>
+              </tfoot>
+            )}
           </table>
         </div>
+
+        {!carregando && contas.length > 0 && (
+          <div className="mt-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-muted-foreground" aria-live="polite">
+              Mostrando {inicioPagina + 1} a {inicioPagina + contasDaPagina.length} de {contasOrdenadas.length} — página{' '}
+              {paginaAtual} de {totalPaginas}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" name="exportar-planilha" variant="outline" onClick={exportarPlanilha}>
+                Exportar planilha (CSV)
+              </Button>
+              {totalPaginas > 1 && (
+                <>
+                  <Button
+                    type="button"
+                    name="pagina-anterior"
+                    variant="outline"
+                    disabled={paginaAtual <= 1}
+                    onClick={() => setPagina(paginaAtual - 1)}
+                  >
+                    Página anterior
+                  </Button>
+                  <Button
+                    type="button"
+                    name="proxima-pagina"
+                    variant="outline"
+                    disabled={paginaAtual >= totalPaginas}
+                    onClick={() => setPagina(paginaAtual + 1)}
+                  >
+                    Próxima página
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
           </>
         )}
       </CardPadrao>

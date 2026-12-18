@@ -8,7 +8,7 @@
  */
 import { colecao, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { proximoCodigo } from '@/lib/servidor/financeiro-vendas'
-import { contaEhDoCliente, contemTexto, FORMA_NAO_INFORMADA, formaDoTitulo } from '@/lib/contas-a-receber'
+import { contaEhDoCliente, contemTexto, FORMA_NAO_INFORMADA, formaDoTitulo, SITUACAO_EM_ABERTO } from '@/lib/contas-a-receber'
 
 export const COLECOES_DE_TITULO = new Set(['contasAPagar', 'contasAReceber'])
 
@@ -125,7 +125,7 @@ export const liquidoDoTitulo = liquido
 // ─── Filtros da lista de títulos ─────────────────────────────────────────────
 
 /** Parâmetros que esta lista entende (o filtro genérico, por igualdade exata, não vê nenhum deles). */
-export const FILTROS_DE_TITULO = ['pessoaId', 'vencimentoDe', 'vencimentoAte', 'codigo', 'numeroDocumento', 'valorMin', 'valorMax', 'forma', 'cartaoId']
+export const FILTROS_DE_TITULO = ['pessoaId', 'vencimentoDe', 'vencimentoAte', 'codigo', 'numeroDocumento', 'valorMin', 'valorMax', 'forma', 'cartaoId', 'situacao']
 
 /**
  * Filtra títulos pelos campos da tela: cliente (inclui parcelas de cartão das vendas dele),
@@ -144,7 +144,10 @@ export function filtrarTitulos(lista: Registro[], params: URLSearchParams): Regi
   const valorMax = numero('valorMax')
   const forma = texto('forma')
   const cartaoId = texto('cartaoId')
+  // "Em aberto" junta aberto e parcial (o filtro genérico só sabe comparar um status).
+  const emAberto = texto('situacao') === SITUACAO_EM_ABERTO
   return lista.filter((t) => {
+    if (emAberto && t.status !== 'aberto' && t.status !== 'parcial') return false
     if (pessoaId && !contaEhDoCliente(t, pessoaId)) return false
     const vencimento = String(t.vencimento ?? '').slice(0, 10)
     if (de && !(vencimento && vencimento >= de)) return false

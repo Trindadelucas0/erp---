@@ -317,9 +317,13 @@ export function contaEhDoCliente(conta: Record<string, unknown>, clienteId: stri
   return (conta.cartao as { clienteId?: unknown } | null | undefined)?.clienteId === clienteId
 }
 
+/** Filtro de status que junta aberto e parcial: tudo o que ainda falta receber. */
+export const SITUACAO_EM_ABERTO = 'em_aberto'
+
 export const OPCOES_STATUS_CONTA_RECEBER: { value: string; label: string }[] = [
   { value: '', label: 'Todos, sem cancelados' },
   { value: STATUS_TODOS_COM_CANCELADOS, label: 'Todos, com cancelados' },
+  { value: SITUACAO_EM_ABERTO, label: 'Em aberto (aberto e parcial)' },
   { value: 'aberto', label: 'Aberto' },
   { value: 'parcial', label: 'Parcial' },
   { value: 'pago', label: 'Recebido' },
@@ -384,3 +388,122 @@ export function formParaPayload(form: FormContaReceber) {
     observacao: form.observacao.trim() || null,
   }
 }
+
+// ─── Resumo, atalhos, ordenação, totais e planilha da aba Títulos ────────────
+
+export type ResumoContasReceber = Record<'aReceber' | 'vencido' | 'venceEm30Dias' | 'recebidoNoMes', { valor: number; quantidade: number }>
+
+/** Dia do computador (AAAA-MM-DD), somando dias quando pedido. */
+export function diaLocalIso(maisDias = 0, base: Date = new Date()): string {
+  const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + maisDias)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+export type AtalhoContaReceber = 'em_aberto' | 'vencidos' | 'vence_hoje' | 'proximos_7' | 'recebidos'
+
+export const ATALHOS_CONTA_RECEBER: { id: AtalhoContaReceber; rotulo: string }[] = [
+  { id: 'em_aberto', rotulo: 'Em aberto' },
+  { id: 'vencidos', rotulo: 'Vencidos' },
+  { id: 'vence_hoje', rotulo: 'Vence hoje' },
+  { id: 'proximos_7', rotulo: 'Próximos 7 dias' },
+  { id: 'recebidos', rotulo: 'Recebidos' },
+]
+
+/** O que cada atalho põe nos filtros de status e vencimento (os outros filtros ficam como estão). */
+export function filtrosDoAtalho(atalho: AtalhoContaReceber, hoje: Date = new Date()): { status: string; vencimentoDe: string; vencimentoAte: string } {
+  if (atalho === 'vencidos') return { status: SITUACAO_EM_ABERTO, vencimentoDe: '', vencimentoAte: diaLocalIso(-1, hoje) }
+  if (atalho === 'vence_hoje') return { status: SITUACAO_EM_ABERTO, vencimentoDe: diaLocalIso(0, hoje), vencimentoAte: diaLocalIso(0, hoje) }
+  if (atalho === 'proximos_7') return { status: SITUACAO_EM_ABERTO, vencimentoDe: diaLocalIso(0, hoje), vencimentoAte: diaLocalIso(7, hoje) }
+  if (atalho === 'recebidos') return { status: 'pago', vencimentoDe: '', vencimentoAte: '' }
+  return { status: SITUACAO_EM_ABERTO, vencimentoDe: '', vencimentoAte: '' }
+}
+
+/** Qual atalho corresponde aos filtros de agora (null = nenhum). */
+export function atalhoAtivo(f: { status: string; vencimentoDe: string; vencimentoAte: string }, hoje: Date = new Date()): AtalhoContaReceber | null {
+  for (const { id } of ATALHOS_CONTA_RECEBER) {
+    const a = filtrosDoAtalho(id, hoje)
+    if (a.status === f.status && a.vencimentoDe === f.vencimentoDe && a.vencimentoAte === f.vencimentoAte) return id
+  }
+  return null
+}
+
+export type ColunaOrdenacaoContaReceber = 'codigo' | 'dataEmissao' | 'vencimento' | 'pessoa' | 'numeroDocumento' | 'forma' | 'valorTotal' | 'valorDesconto' | 'saldo' | 'status'
+export type OrdenacaoContaReceber = { coluna: ColunaOrdenacaoContaReceber; sentido: 'asc' | 'desc' }
+
+const saldoDaConta = (c: ContaReceberLista) => Number(c.saldoDevedor ?? c.valorTotal) || 0
+
+function valorDaColuna(c: ContaReceberLista, coluna: ColunaOrdenacaoContaReceber): string | number {
+  if (coluna === 'valorTotal') return Number(c.valorTotal) || 0
+  if (coluna === 'valorDesconto') return Number(c.valorDesconto) || 0
+  if (coluna === 'saldo') return saldoDaConta(c)
+  if (coluna === 'pessoa') return c.pessoa?.nome ?? ''
+  if (coluna === 'forma') return rotuloFormaRecebimento(c.formaRecebimento)
+  if (coluna === 'status') return rotuloStatusContaReceber(c.status)
+  if (coluna === 'dataEmissao' || coluna === 'vencimento') return String(c[coluna] ?? '').slice(0, 10)
+  return String(c[coluna] ?? '')
+}
+
+/** Lista ordenada pela coluna (sem mexer na original); empate mantém a ordem em que veio. */
+export function ordenarContasReceber(contas: ContaReceberLista[], ordenacao: OrdenacaoContaReceber | null): ContaReceberLista[] {
+  if (!ordenacao) return contas
+  const fator = ordenacao.sentido === 'asc' ? 1 : -1
+  return contas
+    .map((conta, i) => ({ conta, i, v: valorDaColuna(conta, ordenacao.coluna) }))
+    .sort((a, b) => {
+      const comparacao =
+        typeof a.v === 'number' && typeof b.v === 'number'
+          ? a.v - b.v
+          : String(a.v).localeCompare(String(b.v), 'pt-BR', { numeric: true, sensitivity: 'base' })
+      return comparacao * fator || a.i - b.i
+    })
+    .map((x) => x.conta)
+}
+
+/** Total do que está filtrado: bruto, retenção/desconto e saldo. Cancelado não soma. */
+export function totaisContasReceber(contas: ContaReceberLista[]) {
+  const centavos = { bruto: 0, retencao: 0, saldo: 0 }
+  let quantidade = 0
+  for (const c of contas) {
+    if (c.status === 'cancelado') continue
+    quantidade++
+    centavos.bruto += Math.round((Number(c.valorTotal) || 0) * 100)
+    centavos.retencao += Math.round((Number(c.valorDesconto) || 0) * 100)
+    centavos.saldo += Math.round(saldoDaConta(c) * 100)
+  }
+  return { quantidade, bruto: centavos.bruto / 100, retencao: centavos.retencao / 100, saldo: centavos.saldo / 100 }
+}
+
+/** Planilha (CSV com ponto e vírgula, como o Excel em português abre) do que está na lista. */
+export function csvContasReceber(contas: ContaReceberLista[]): string {
+  const numero = (v: unknown) => (Number(v) || 0).toFixed(2).replace('.', ',')
+  const data = (v: string | null | undefined) => (v ? formatarDataBr(v) : '')
+  const celula = (v: unknown) => {
+    let texto = String(v ?? '')
+    // Texto que começa com = + - @ viraria fórmula ao abrir a planilha.
+    if (/^[=+\-@\t\r]/.test(texto)) texto = `'${texto}`
+    return /[";\n\r]/.test(texto) ? `"${texto.replace(/"/g, '""')}"` : texto
+  }
+  const linhas = [
+    ['Código', 'Emissão', 'Vencimento', 'Pagador', 'Cliente da venda', 'Documento', 'Forma', 'Cartão', 'Parcela', 'Bruto', 'Retenção / desconto', 'Saldo a receber', 'Tipo', 'Origem', 'Status'],
+    ...contas.map((c) => [
+      c.codigoExibicao ?? c.codigo,
+      data(c.dataEmissao),
+      data(c.vencimento),
+      c.pessoa?.nome ?? '',
+      c.cartao?.clienteNome ?? '',
+      c.numeroDocumento ?? '',
+      c.formaRecebimento ? rotuloFormaRecebimento(c.formaRecebimento) : '',
+      c.cartao?.nome ?? '',
+      c.cartao?.totalParcelas ? `${c.cartao.parcela ?? 1}/${c.cartao.totalParcelas}` : '',
+      numero(c.valorTotal),
+      numero(c.valorDesconto),
+      numero(saldoDaConta(c)),
+      rotuloTipo(c.tipo),
+      rotuloOrigemContaReceber(c.origem),
+      rotuloStatusContaReceber(c.status),
+    ]),
+  ]
+  return linhas.map((l) => l.map(celula).join(';')).join('\r\n')
+}
+
+export const TITULOS_POR_PAGINA = 25

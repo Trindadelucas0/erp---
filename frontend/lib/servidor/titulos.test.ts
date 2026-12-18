@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Banco, Registro } from '@/lib/servidor/banco-json'
-import { baixaCancelada, dataDaBaixa, ehBaixaDoCaixa, valorDaBaixa } from '@/lib/servidor/baixas'
+import { baixaCancelada, dataDaBaixa, ehBaixaDoCaixa, resumoDosTitulos, valorDaBaixa } from '@/lib/servidor/baixas'
 import {
   ajustarTituloEditado,
   completarTituloNovo,
@@ -136,5 +136,29 @@ describe('filtros da aba Recebimentos', () => {
     expect(ids('q=PV 5')).toEqual(['b2'])
     expect(ids('q=cr0000')).toEqual(['b1', 'b2'])
     expect(ids('q=nada')).toEqual([])
+  })
+})
+describe('situação "em aberto" e resumo da carteira', () => {
+  const titulos = [
+    { id: 'a', status: 'aberto', saldoDevedor: 100, vencimento: '2026-12-10', baixas: [] },
+    { id: 'b', status: 'parcial', saldoDevedor: 40, vencimento: '2026-12-18', baixas: [{ id: 'b1', pagoEm: '2026-12-05', valorPrincipal: 60, valorTotalPago: 61 }] },
+    { id: 'c', status: 'aberto', saldoDevedor: 30.1, vencimento: '2027-01-17', baixas: [] },
+    { id: 'd', status: 'aberto', saldoDevedor: 30.2, vencimento: '2027-01-18', baixas: [] },
+    { id: 'e', status: 'pago', saldoDevedor: 0, vencimento: '2026-11-30', baixas: [{ id: 'e1', data: '2026-12-13', valor: 5, forma: 'pix' }, { id: 'e2', data: '2026-11-30', valor: 9 }, { id: 'e3', pagoEm: '2026-12-01', valorPrincipal: 7, valorTotalPago: 7, canceladaEm: '2026-12-02' }] },
+    { id: 'f', status: 'cancelado', saldoDevedor: 500, vencimento: '2026-12-01', baixas: [] },
+  ] as unknown as Registro[]
+
+  it('"em aberto" traz aberto e parcial', () => {
+    expect(filtrarTitulos(titulos, new URLSearchParams('situacao=em_aberto')).map((t) => t.id)).toEqual(['a', 'b', 'c', 'd'])
+    expect(filtrarTitulos(titulos, new URLSearchParams('situacao=em_aberto&vencimentoAte=2026-12-17')).map((t) => t.id)).toEqual(['a'])
+  })
+
+  it('resumo: a receber, vencido, vence em 30 dias (hoje incluído) e recebido no mês', () => {
+    expect(resumoDosTitulos(titulos, '2026-12-18')).toEqual({
+      aReceber: { valor: 200.3, quantidade: 4 },
+      vencido: { valor: 100, quantidade: 1 },
+      venceEm30Dias: { valor: 70.1, quantidade: 2 },
+      recebidoNoMes: { valor: 66, quantidade: 2 },
+    })
   })
 })

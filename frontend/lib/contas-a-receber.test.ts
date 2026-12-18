@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   contaEhDoCliente,
+  atalhoAtivo,
   contemTexto,
+  csvContasReceber,
+  diaLocalIso,
+  filtrosDoAtalho,
+  ordenarContasReceber,
+  totaisContasReceber,
   formaDoTitulo,
   rotuloFormaRecebimento,
   rotuloOrigemContaReceber,
@@ -114,5 +120,59 @@ describe('formContaReceberVazio', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date(2026, 11, 8, 22, 30))
     expect(formContaReceberVazio().dataEmissao).toBe('2026-12-08')
+  })
+})
+
+describe('aba Títulos: atalhos, ordenação, totais e planilha', () => {
+  const hoje = new Date(2026, 11, 18, 22, 0)
+  const conta = (extra: Record<string, unknown>) => ({ id: 'x', codigo: 'CR1', tipo: 'duplicata', origem: 'manual', status: 'aberto', pessoa: null, dataEmissao: null, vencimento: null, valorTotal: 0, valorDesconto: 0, ...extra }) as never
+
+  it('atalhos preenchem status e vencimento pelo dia do computador', () => {
+    expect(diaLocalIso(0, hoje)).toBe('2026-12-18')
+    expect(diaLocalIso(14, hoje)).toBe('2027-01-01')
+    expect(filtrosDoAtalho('vencidos', hoje)).toEqual({ status: 'em_aberto', vencimentoDe: '', vencimentoAte: '2026-12-17' })
+    expect(filtrosDoAtalho('vence_hoje', hoje)).toEqual({ status: 'em_aberto', vencimentoDe: '2026-12-18', vencimentoAte: '2026-12-18' })
+    expect(filtrosDoAtalho('proximos_7', hoje)).toEqual({ status: 'em_aberto', vencimentoDe: '2026-12-18', vencimentoAte: '2026-12-25' })
+    expect(filtrosDoAtalho('recebidos', hoje).status).toBe('pago')
+  })
+
+  it('reconhece o atalho ativo pelos filtros', () => {
+    expect(atalhoAtivo(filtrosDoAtalho('proximos_7', hoje), hoje)).toBe('proximos_7')
+    expect(atalhoAtivo({ status: 'em_aberto', vencimentoDe: '', vencimentoAte: '' }, hoje)).toBe('em_aberto')
+    expect(atalhoAtivo({ status: '', vencimentoDe: '', vencimentoAte: '' }, hoje)).toBeNull()
+    expect(atalhoAtivo({ status: 'em_aberto', vencimentoDe: '2026-01-01', vencimentoAte: '' }, hoje)).toBeNull()
+  })
+
+  it('ordena por valor, por texto com número e mantém a ordem no empate', () => {
+    const lista = [
+      conta({ id: 'a', codigo: 'CR00010', valorTotal: 50, saldoDevedor: 48, vencimento: '2027-02-16' }),
+      conta({ id: 'b', codigo: 'CR00002', valorTotal: 5, saldoDevedor: 0, vencimento: '2026-12-13' }),
+      conta({ id: 'c', codigo: 'CR00011', valorTotal: 50, saldoDevedor: 50, vencimento: '2027-01-17' }),
+    ]
+    const ids = (o: Parameters<typeof ordenarContasReceber>[1]) => ordenarContasReceber(lista, o).map((c) => c.id)
+    expect(ids(null)).toEqual(['a', 'b', 'c'])
+    expect(ids({ coluna: 'valorTotal', sentido: 'asc' })).toEqual(['b', 'a', 'c'])
+    expect(ids({ coluna: 'saldo', sentido: 'desc' })).toEqual(['c', 'a', 'b'])
+    expect(ids({ coluna: 'vencimento', sentido: 'asc' })).toEqual(['b', 'c', 'a'])
+    expect(ids({ coluna: 'codigo', sentido: 'desc' })).toEqual(['c', 'a', 'b'])
+    expect(lista.map((c: { id: string }) => c.id)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('total soma em centavos e deixa os cancelados de fora', () => {
+    const t = totaisContasReceber([
+      conta({ valorTotal: 0.1, valorDesconto: 0.01, saldoDevedor: 0.09 }),
+      conta({ valorTotal: 0.2, valorDesconto: 0.02, saldoDevedor: 0.18 }),
+      conta({ status: 'cancelado', valorTotal: 99, saldoDevedor: 0 }),
+    ])
+    expect(t).toEqual({ quantidade: 2, bruto: 0.3, retencao: 0.03, saldo: 0.27 })
+  })
+
+  it('planilha: ponto e vírgula, vírgula decimal, aspas e texto que viraria fórmula', () => {
+    const csv = csvContasReceber([
+      conta({ codigo: 'CR00010', codigoExibicao: 'CR00010', vencimento: '2027-01-17', pessoa: { nome: 'Adquirente; "Teste"' }, numeroDocumento: '=1+1', valorTotal: 50.11, valorDesconto: 2, saldoDevedor: 48.11, formaRecebimento: 'cartao_credito', origem: 'pedido_venda', cartao: { nome: 'Elo Crédito', parcela: 1, totalParcelas: 4, clienteNome: 'Hélio' } }),
+    ])
+    const [cabecalho, linha] = csv.split('\r\n')
+    expect(cabecalho.split(';')).toHaveLength(15)
+    expect(linha).toBe(`CR00010;;17/01/2027;"Adquirente; ""Teste""";Hélio;'=1+1;Cartão de crédito;Elo Crédito;1/4;50,11;2,00;48,11;Duplicata;Pedido de venda;Aberto`)
   })
 })
