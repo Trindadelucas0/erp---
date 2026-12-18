@@ -8,6 +8,7 @@
  */
 import { colecao, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { proximoCodigo } from '@/lib/servidor/financeiro-vendas'
+import { contaEhDoCliente, contemTexto, FORMA_NAO_INFORMADA, formaDoTitulo } from '@/lib/contas-a-receber'
 
 export const COLECOES_DE_TITULO = new Set(['contasAPagar', 'contasAReceber'])
 
@@ -25,6 +26,7 @@ const CAMPOS_DO_SISTEMA = [
   'origem',
   'origemId',
   'cartao',
+  'formaPagamento',
   'boleto',
   'pessoa',
   'planoFinanceiro',
@@ -119,6 +121,62 @@ export function ajustarTituloEditado(banco: Banco, titulo: Registro, liquidoAnte
 }
 
 export const liquidoDoTitulo = liquido
+
+// ─── Filtros da lista de títulos ─────────────────────────────────────────────
+
+/** Parâmetros que esta lista entende (o filtro genérico, por igualdade exata, não vê nenhum deles). */
+export const FILTROS_DE_TITULO = ['pessoaId', 'vencimentoDe', 'vencimentoAte', 'codigo', 'numeroDocumento', 'valorMin', 'valorMax', 'forma', 'cartaoId']
+
+/**
+ * Filtra títulos pelos campos da tela: cliente (inclui parcelas de cartão das vendas dele),
+ * período de vencimento, código e documento por parte do texto, faixa de valor, forma de
+ * recebimento e cartão.
+ */
+export function filtrarTitulos(lista: Registro[], params: URLSearchParams): Registro[] {
+  const texto = (chave: string) => (params.get(chave) ?? '').trim()
+  const numero = (chave: string) => (texto(chave) ? Number(texto(chave).replace(',', '.')) : null)
+  const pessoaId = texto('pessoaId')
+  const de = texto('vencimentoDe').slice(0, 10)
+  const ate = texto('vencimentoAte').slice(0, 10)
+  const codigo = texto('codigo')
+  const documento = texto('numeroDocumento')
+  const valorMin = numero('valorMin')
+  const valorMax = numero('valorMax')
+  const forma = texto('forma')
+  const cartaoId = texto('cartaoId')
+  return lista.filter((t) => {
+    if (pessoaId && !contaEhDoCliente(t, pessoaId)) return false
+    const vencimento = String(t.vencimento ?? '').slice(0, 10)
+    if (de && !(vencimento && vencimento >= de)) return false
+    if (ate && !(vencimento && vencimento <= ate)) return false
+    if (codigo && !contemTexto(t.codigoExibicao ?? t.codigo, codigo) && !contemTexto(t.codigo, codigo)) return false
+    if (documento && !contemTexto(t.numeroDocumento, documento)) return false
+    if (valorMin != null && Number.isFinite(valorMin) && num(t.valorTotal) < valorMin) return false
+    if (valorMax != null && Number.isFinite(valorMax) && num(t.valorTotal) > valorMax) return false
+    if (forma) {
+      const doTitulo = formaDoTitulo(t)
+      if (forma === FORMA_NAO_INFORMADA ? doTitulo !== null : doTitulo !== forma) return false
+    }
+    if (cartaoId && (t.cartao as { cartaoId?: unknown } | null | undefined)?.cartaoId !== cartaoId) return false
+    return true
+  })
+}
+
+/** Filtros da aba Recebimentos: período do pagamento e busca por código, documento, pagador ou cliente. */
+export function filtrarBaixas<T extends Record<string, unknown>>(baixas: T[], params: URLSearchParams): T[] {
+  const de = (params.get('pagoEmDe') ?? '').slice(0, 10)
+  const ate = (params.get('pagoEmAte') ?? '').slice(0, 10)
+  const q = (params.get('q') ?? '').trim()
+  return baixas.filter((b) => {
+    const dia = String(b.pagoEm ?? '').slice(0, 10)
+    if (de && !(dia && dia >= de)) return false
+    if (ate && !(dia && dia <= ate)) return false
+    if (!q) return true
+    const pessoa = b.pessoa as { nome?: unknown; nomeFantasia?: unknown } | null | undefined
+    const cartao = b.cartao as { clienteNome?: unknown } | null | undefined
+    return [b.codigo, b.codigoExibicao, b.numeroDocumento, pessoa?.nome, pessoa?.nomeFantasia, cartao?.clienteNome].some((v) => contemTexto(v, q))
+  })
+}
 
 /** Título com baixa valendo não se exclui: some o histórico do que foi pago. */
 export function travaDaExclusaoDoTitulo(atual: Registro): string {

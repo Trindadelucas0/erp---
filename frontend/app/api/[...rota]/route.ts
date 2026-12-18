@@ -30,7 +30,7 @@ import {
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
 import { exigeObservacaoInterna, faltaObservacaoInterna, tipoEntregaDoItem } from '@/lib/orcamento-layout'
 import { ehPedidoDividido } from '@/lib/pedido-dividido'
-import { contaEhDoCliente } from '@/lib/contas-a-receber'
+import { formaDoTitulo } from '@/lib/contas-a-receber'
 import { acharPedidoDaLogistica, dividirPedido, espelharNasPartes, nomeDoPedido, partesDoPedido, pedidoPaiDe, pedidosDaLogistica, tiposDoOrcamento } from '@/lib/servidor/partes-pedido'
 import { montarDocumentoOrcamento, telefonesParaEnvio } from '@/lib/servidor/orcamento-documento'
 import {
@@ -200,6 +200,8 @@ import { rotuloStatusUi } from '@/lib/status-pedido-compra'
 import { pedidosComEsperaVencida, voltarPedidosComEsperaVencida, voltouDoCaixaPorPrazo } from '@/lib/servidor/espera-pagamento'
 import {
   COLECOES_DE_TITULO,
+  FILTROS_DE_TITULO,
+  filtrarTitulos,
   ajustarTituloEditado,
   completarTituloNovo,
   liquidoDoTitulo,
@@ -419,8 +421,7 @@ function listar(itens: Registro[], params: URLSearchParams) {
   params.forEach((valor, chave) => {
     if (!valor || ['q', 'busca', 'termo', 'pagina', 'limite'].includes(chave)) return
     if (!lista.some((item) => chave in item)) return
-    // Parcela de cartão é da adquirente, mas o filtro por cliente também traz as das vendas dele.
-    lista = lista.filter((item) => (chave === 'pessoaId' ? contaEhDoCliente(item, valor) : String(item[chave]) === valor))
+    lista = lista.filter((item) => String(item[chave]) === valor)
   })
   const total = lista.length
   const pagina = Number(params.get('pagina') ?? 0)
@@ -2199,6 +2200,14 @@ async function crud(
     const banco = await lerBanco()
     const itens = colecao(banco, recurso.colecao)
     if (!id) {
+      // Títulos: período, texto parcial, forma e cartão são filtrados aqui; o resto segue o filtro genérico.
+      if (COLECOES_DE_TITULO.has(recurso.colecao)) {
+        const genericos = new URLSearchParams(req.nextUrl.searchParams)
+        for (const chave of FILTROS_DE_TITULO) genericos.delete(chave)
+        const { lista, total } = listar(filtrarTitulos(itens, req.nextUrl.searchParams), genericos)
+        const aReceber = recurso.colecao === 'contasAReceber'
+        return json({ [recurso.plural]: limpar(lista.map((r) => (aReceber ? { ...paraTela(banco, r), formaRecebimento: formaDoTitulo(r) } : paraTela(banco, r)))), total })
+      }
       const { lista, total } = listar(itens, req.nextUrl.searchParams)
       return json({ [recurso.plural]: limpar(lista.map((r) => paraTela(banco, r))), total })
     }
@@ -2842,7 +2851,7 @@ async function rotear(
   const parametrosBoleto = await tratarParametrosBoleto(req.method, segmentos, req.nextUrl.searchParams, corpo)
   if (parametrosBoleto) return json(parametrosBoleto.corpo, parametrosBoleto.status)
 
-  const baixas = await tratarBaixas(req.method, segmentos, corpo, usuario)
+  const baixas = await tratarBaixas(req.method, segmentos, corpo, usuario, req.nextUrl.searchParams)
   if (baixas) return json(baixas.corpo, baixas.status)
   const consultaFinanceira = await tratarConsultasFinanceiras(req.method, caminho, req.nextUrl.searchParams)
   if (consultaFinanceira) return json(consultaFinanceira.corpo, consultaFinanceira.status)

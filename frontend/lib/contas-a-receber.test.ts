@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   contaEhDoCliente,
+  contemTexto,
+  formaDoTitulo,
+  rotuloFormaRecebimento,
+  rotuloOrigemContaReceber,
   diasAteVencimento,
   filtrarCanceladosDaLista,
   formatarDataBr,
@@ -21,6 +25,44 @@ describe('filtro por cliente com venda no cartão', () => {
     expect(contaEhDoCliente({ pessoaId: 'cli-2' }, 'cli-1')).toBe(false)
     expect(contaEhDoCliente({ pessoaId: 'adq-1', cartao: { clienteId: 'cli-2' } }, 'cli-1')).toBe(false)
     expect(contaEhDoCliente({ pessoaId: null, cartao: null }, 'cli-1')).toBe(false)
+  })
+})
+
+describe('forma de recebimento do título', () => {
+  it('parcela de cartão usa a forma do cartão (crédito quando não diz)', () => {
+    expect(formaDoTitulo({ cartao: { forma: 'cartao_debito' } })).toBe('cartao_debito')
+    expect(formaDoTitulo({ cartao: { cartaoId: 'c1' } })).toBe('cartao_credito')
+  })
+
+  it('usa a forma gravada no título e o boleto emitido', () => {
+    expect(formaDoTitulo({ formaPagamento: 'pix' })).toBe('pix')
+    expect(formaDoTitulo({ boleto: { id: 'b1' } })).toBe('boleto')
+  })
+
+  it('título antigo: lê a forma do texto do caixa (vale o último recebimento) ou da baixa', () => {
+    expect(formaDoTitulo({ observacao: 'Venda paga no caixa (dinheiro).', baixas: [{ forma: 'caixa' }] })).toBe('dinheiro')
+    expect(formaDoTitulo({ origem: 'pedido_venda', observacao: 'Pedido de venda nº 9. Recebido no caixa (pix).' })).toBe('pix')
+    expect(formaDoTitulo({ baixas: [{ forma: 'pix', canceladaEm: '2026-12-01' }, { forma: 'credito_cliente' }] })).toBe('credito_cliente')
+  })
+
+  it('venda a prazo antiga em aberto é boleto; título manual sem nada fica sem forma', () => {
+    expect(formaDoTitulo({ origem: 'pedido_venda', status: 'aberto', observacao: 'Pedido de venda nº 49.' })).toBe('boleto')
+    expect(formaDoTitulo({ origem: 'manual', status: 'aberto', baixas: [] })).toBeNull()
+    expect(formaDoTitulo({ formaPagamento: 'pix+dinheiro' })).toBeNull()
+  })
+
+  it('rótulos escritos para gente', () => {
+    expect(rotuloFormaRecebimento('cartao_credito')).toBe('Cartão de crédito')
+    expect(rotuloFormaRecebimento(null)).toBe('—')
+    expect(rotuloOrigemContaReceber('pedido_venda')).toBe('Pedido de venda')
+    expect(rotuloOrigemContaReceber('devolucao_venda')).toBe('Devolucao venda')
+  })
+
+  it('busca por parte do texto, sem acento e sem caixa', () => {
+    expect(contemTexto('PV 47 1/4', 'pv 4')).toBe(true)
+    expect(contemTexto('Hélio Braz', 'helio')).toBe(true)
+    expect(contemTexto('PV 47', 'PV 48')).toBe(false)
+    expect(contemTexto(null, 'x')).toBe(false)
   })
 })
 

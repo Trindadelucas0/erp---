@@ -33,7 +33,22 @@ export type ContaReceberLista = {
   parcelaId?: string | null
   observacao: string | null
   /** Parcela de venda no cartão: a conta é da adquirente; aqui fica o cliente da venda. */
-  cartao?: { clienteId?: string | null; clienteNome?: string | null; parcela?: number; totalParcelas?: number } | null
+  cartao?: {
+    cartaoId?: string | null
+    nome?: string | null
+    adquirenteNome?: string | null
+    forma?: string | null
+    clienteId?: string | null
+    clienteNome?: string | null
+    parcela?: number
+    totalParcelas?: number
+    taxaPercentual?: number
+    prazoDias?: number
+    valorBruto?: number
+    valorRetido?: number
+  } | null
+  /** Como o título é (ou foi) recebido: calculado pelo servidor (formaDoTitulo). */
+  formaRecebimento?: string | null
   parcelas?: Array<{
     id: string
     numeroParcela: number
@@ -79,6 +94,8 @@ export type HistoricoBaixaLista = ContaReceberBaixaItem & {
   saldoDevedorTitulo: number
   totalJurosBaixas: number
   totalMultaBaixas: number
+  formaRecebimento?: string | null
+  cartao?: ContaReceberLista['cartao']
 }
 
 export type FormContaReceber = {
@@ -138,9 +155,82 @@ export function contaParaForm(conta: ContaReceberLista): FormContaReceber {
   }
 }
 
+const ROTULO_ORIGEM: Record<string, string> = {
+  manual: 'Manual',
+  pedido_venda: 'Pedido de venda',
+  conciliacao: 'Conciliação bancária',
+}
+
+/** Origem do título escrita para gente (nunca o nome técnico, como "pedido_venda"). */
 export function rotuloOrigemContaReceber(origem: string): string {
-  if (origem === 'manual') return 'Manual'
-  return origem
+  if (ROTULO_ORIGEM[origem]) return ROTULO_ORIGEM[origem]
+  const texto = String(origem ?? '').replace(/[_-]+/g, ' ').trim()
+  return texto ? texto.charAt(0).toUpperCase() + texto.slice(1) : '—'
+}
+
+// ─── Forma de recebimento ────────────────────────────────────────────────────
+
+/** Filtro "Não informada": títulos sem forma conhecida (lançados à mão, ainda em aberto). */
+export const FORMA_NAO_INFORMADA = 'sem_forma'
+
+const ROTULO_FORMA_RECEBIMENTO: Record<string, string> = {
+  cartao_credito: 'Cartão de crédito',
+  cartao_debito: 'Cartão de débito',
+  boleto: 'Boleto',
+  pix: 'Pix',
+  dinheiro: 'Dinheiro',
+  credito_cliente: 'Crédito do cliente',
+}
+
+export const OPCOES_FORMA_RECEBIMENTO: { value: string; label: string }[] = [
+  { value: '', label: 'Todas' },
+  ...Object.entries(ROTULO_FORMA_RECEBIMENTO).map(([value, label]) => ({ value, label })),
+  { value: FORMA_NAO_INFORMADA, label: 'Não informada' },
+]
+
+export function rotuloFormaRecebimento(forma: string | null | undefined): string {
+  return forma ? ROTULO_FORMA_RECEBIMENTO[forma] ?? forma : '—'
+}
+
+const formaConhecida = (v: unknown): string | null => (typeof v === 'string' && ROTULO_FORMA_RECEBIMENTO[v] ? v : null)
+
+/**
+ * Como o título é (ou foi) recebido. Vem, nesta ordem: do cartão (parcela da adquirente), da
+ * forma gravada no título, do boleto emitido, do texto do recebimento no caixa (títulos
+ * antigos, que só guardavam a forma na observação) e da baixa. Sem nada disso: null.
+ */
+export function formaDoTitulo(titulo: Record<string, unknown>): string | null {
+  const doCartao = formaConhecida((titulo.cartao as { forma?: unknown } | null | undefined)?.forma)
+  if (doCartao) return doCartao
+  if (titulo.cartao) return 'cartao_credito'
+  const gravada = formaConhecida(titulo.formaPagamento)
+  if (gravada) return gravada
+  if (titulo.boleto) return 'boleto'
+  const noTexto = [...String(titulo.observacao ?? '').matchAll(/(?:Venda paga|Recebido) no caixa \(([a-z_]+)\)/g)]
+  const doTexto = formaConhecida(noTexto[noTexto.length - 1]?.[1])
+  if (doTexto) return doTexto
+  const baixas = (Array.isArray(titulo.baixas) ? titulo.baixas : []) as { forma?: unknown; canceladaEm?: unknown }[]
+  for (const b of [...baixas].reverse()) {
+    if (!b.canceladaEm && formaConhecida(b.forma)) return String(b.forma)
+  }
+  // Título antigo de venda a prazo (sem a forma gravada): só o boleto nascia em aberto com este texto.
+  if (titulo.origem === 'pedido_venda' && titulo.status !== 'cancelado' && /^Pedido de venda nº/.test(String(titulo.observacao ?? ''))) {
+    return 'boleto'
+  }
+  return null
+}
+
+/** Texto digitado contra texto gravado: sem acento, sem caixa e sem espaço sobrando. */
+export function contemTexto(gravado: unknown, digitado: string): boolean {
+  const limpar = (v: unknown) =>
+    String(v ?? '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim()
+  const alvo = limpar(digitado)
+  return !alvo || limpar(gravado).includes(alvo)
 }
 
 export function rotuloTipo(tipo: string): string {

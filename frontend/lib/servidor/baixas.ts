@@ -13,6 +13,8 @@
 import { alterarBanco, colecao, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { limiteValorDaPessoa } from '@/lib/servidor/regras-cargo'
 import { mensagemLimite, passaDoLimiteValor } from '@/lib/regras-cargo'
+import { formaDoTitulo } from '@/lib/contas-a-receber'
+import { filtrarBaixas } from '@/lib/servidor/titulos'
 
 type Resposta = { corpo: unknown; status?: number }
 const falha = (mensagem: string, status = 400): Resposta => ({ corpo: { mensagem }, status })
@@ -129,7 +131,13 @@ export function baixarTituloPorBoleto(
   return baixa.id
 }
 
-export async function tratarBaixas(metodo: string, segmentos: string[], corpo: Record<string, unknown>, usuario: Registro): Promise<Resposta | null> {
+export async function tratarBaixas(
+  metodo: string,
+  segmentos: string[],
+  corpo: Record<string, unknown>,
+  usuario: Registro,
+  params: URLSearchParams = new URLSearchParams()
+): Promise<Resposta | null> {
   const [recurso, acao, id, sub] = segmentos
   if (recurso !== 'contas-a-pagar' && recurso !== 'contas-a-receber') return null
   const nomeColecao = recurso === 'contas-a-pagar' ? 'contasAPagar' : 'contasAReceber'
@@ -140,13 +148,13 @@ export async function tratarBaixas(metodo: string, segmentos: string[], corpo: R
     const contas = colecao(banco, nomeColecao)
       .filter((t) => t.status === 'aberto' || t.status === 'parcial')
       .sort((a, b) => String(a.vencimento).localeCompare(String(b.vencimento)))
-      .map((t) => ({ ...t, parcelaId: t.id }))
+      .map((t) => ({ ...t, parcelaId: t.id, formaRecebimento: formaDoTitulo(t) }))
     return { corpo: { contas } }
   }
 
   if (metodo === 'GET' && acao === 'historico-baixas') {
     const banco = await lerBanco()
-    const baixas = colecao(banco, nomeColecao)
+    const todas = colecao(banco, nomeColecao)
       .flatMap((t) =>
         ((t.baixas as Record<string, unknown>[] | undefined) ?? []).map((b) => ({
           ...baixaCompleta(b, String(t.id)),
@@ -162,9 +170,13 @@ export async function tratarBaixas(metodo: string, segmentos: string[], corpo: R
           saldoDevedorTitulo: num(t.saldoDevedor),
           totalJurosBaixas: num(t.totalJurosBaixas),
           totalMultaBaixas: num(t.totalMultaBaixas),
+          formaRecebimento: formaDoTitulo(t),
+          cartao: t.cartao ?? null,
         }))
       )
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    // Período do pagamento e busca vêm da tela (aba Recebimentos/Pagamentos).
+    const baixas = filtrarBaixas(todas, params)
     return { corpo: { baixas } }
   }
 

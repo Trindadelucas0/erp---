@@ -253,6 +253,8 @@ export function criarContasDoCliente(
       origem: 'pedido_venda',
       origemId: String(pedido.id),
     })
+    // A forma fica gravada no título: é por ela que o Contas a receber filtra.
+    if (opcoes.forma) conta.formaPagamento = opcoes.forma
     contas.push(conta)
     return [conta]
   }
@@ -275,6 +277,8 @@ export function criarContasDoCliente(
       origem: 'pedido_venda',
       origemId: String(pedido.id),
     })
+    // Venda a prazo: o cliente paga por boleto, nas datas das parcelas.
+    conta.formaPagamento = opcoes.forma ?? 'boleto'
     contas.push(conta)
     criadas.push(conta)
   })
@@ -307,6 +311,7 @@ export function quitarContasDaVenda(banco: Banco, pedido: Registro, forma: strin
       { id: novoId(), data: hoje, valor: saldo, forma, observacao: 'Recebido no caixa' },
     ]
     conta.observacao = `${conta.observacao ?? ''} Recebido no caixa (${forma}).`.trim()
+    conta.formaPagamento = forma
     conta.updatedAt = new Date().toISOString()
     quitadas++
   }

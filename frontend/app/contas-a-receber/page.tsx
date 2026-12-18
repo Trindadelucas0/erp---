@@ -36,6 +36,8 @@ import {
   STATUS_TODOS_COM_CANCELADOS,
   filtrarCanceladosDaLista,
   OPCOES_TIPO_CONTA_RECEBER,
+  OPCOES_FORMA_RECEBIMENTO,
+  rotuloFormaRecebimento,
   classeLinhaStatusContaReceber,
   contaParaForm,
   diasAteVencimento,
@@ -62,7 +64,12 @@ type Filtros = {
   vencimentoAte: string
   valorMin: string
   valorMax: string
+  forma: string
+  cartaoId: string
 }
+
+/** Filtro por cartão só faz sentido com forma "todas" ou de cartão. */
+const formaAceitaCartao = (forma: string) => !forma || forma.startsWith('cartao_')
 
 const FILTROS_VAZIOS: Filtros = {
   pessoaId: '',
@@ -75,6 +82,8 @@ const FILTROS_VAZIOS: Filtros = {
   vencimentoAte: '',
   valorMin: '',
   valorMax: '',
+  forma: '',
+  cartaoId: '',
 }
 
 const DEBOUNCE_FILTRO_TEXTO_MS = 400
@@ -95,6 +104,7 @@ function ConteudoContasAReceber() {
   const [contas, setContas] = useState<ContaReceberLista[]>([])
   const [clientes, setClientes] = useState<Opcao[]>([])
   const [planos, setPlanos] = useState<Opcao[]>([])
+  const [cartoes, setCartoes] = useState<{ value: string; label: string }[]>([])
   const [filtros, setFiltros] = useState<Filtros>(FILTROS_VAZIOS)
   const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState<string | null>(null)
@@ -131,6 +141,18 @@ function ConteudoContasAReceber() {
     } catch {
       // catálogos opcionais na tela
     }
+    // À parte: quem não vê o cadastro de cartões continua com os outros filtros.
+    try {
+      const { data } = await clienteHttp.get('/cartoes-pagamento', { params: { incluirInativos: 'true' } })
+      setCartoes(
+        ((data.cartoes ?? []) as { id: string; nomeExibicao?: string; adquirente?: { nome?: string } | null }[]).map((c) => ({
+          value: c.id,
+          label: [c.nomeExibicao, c.adquirente?.nome].filter(Boolean).join(' · ') || 'Cartão',
+        }))
+      )
+    } catch {
+      // sem a lista de cartões, o filtro por forma de recebimento continua valendo
+    }
   }, [])
 
   const carregar = useCallback(async (f: Filtros = filtros) => {
@@ -148,6 +170,8 @@ function ConteudoContasAReceber() {
       if (f.vencimentoAte) params.vencimentoAte = f.vencimentoAte
       if (f.valorMin.trim()) params.valorMin = f.valorMin.trim().replace(',', '.')
       if (f.valorMax.trim()) params.valorMax = f.valorMax.trim().replace(',', '.')
+      if (f.forma) params.forma = f.forma
+      if (f.cartaoId && formaAceitaCartao(f.forma)) params.cartaoId = f.cartaoId
 
       const { data } = await clienteHttp.get<{ contas: ContaReceberLista[] }>(
         '/contas-a-receber',
@@ -398,6 +422,31 @@ function ConteudoContasAReceber() {
             />
           </div>
           <div className="min-w-0">
+            <SelectPadrao
+              id="filtro-forma-recebimento"
+              rotulo="Forma de recebimento"
+              valor={filtros.forma}
+              aoMudar={(forma) =>
+                aplicarFiltro(formaAceitaCartao(forma) ? { forma } : { forma, cartaoId: '' })
+              }
+              opcoes={OPCOES_FORMA_RECEBIMENTO.filter((o) => o.value)}
+              placeholder="Todas"
+              compacto
+            />
+          </div>
+          <div className="min-w-0">
+            <SelectPadrao
+              id="filtro-cartao"
+              rotulo="Cartão / adquirente"
+              valor={filtros.cartaoId}
+              aoMudar={(cartaoId) => aplicarFiltro({ cartaoId })}
+              opcoes={cartoes}
+              placeholder={formaAceitaCartao(filtros.forma) ? 'Todos' : 'Só para forma de cartão'}
+              disabled={!formaAceitaCartao(filtros.forma)}
+              compacto
+            />
+          </div>
+          <div className="min-w-0">
             <InputPadrao
               rotulo="Código"
               value={filtros.codigo}
@@ -441,28 +490,29 @@ function ConteudoContasAReceber() {
         )}
 
         <div className="min-w-0 overflow-x-auto rounded-md border">
-          <table className="w-full min-w-[880px] text-left text-sm">
+          <table className="w-full min-w-[1080px] text-left text-sm">
             <thead className="bg-muted/50 text-muted-foreground">
               <tr>
                 <th className="px-3 py-2 font-medium">Código</th>
                 <th className="px-3 py-2 font-medium">Emissão</th>
                 <th className="px-3 py-2 font-medium">Vencimento</th>
-                <th className="px-3 py-2 font-medium">Cliente</th>
+                <th className="px-3 py-2 font-medium">Pagador / cliente</th>
                 <th className="px-3 py-2 font-medium">Documento</th>
-                <th className="px-3 py-2 font-medium">Valor</th>
-                <th className="px-3 py-2 font-medium">Saldo</th>
+                <th className="px-3 py-2 font-medium">Forma</th>
+                <th className="px-3 py-2 text-right font-medium">Bruto</th>
+                <th className="px-3 py-2 text-right font-medium">Retenção / desconto</th>
+                <th className="px-3 py-2 text-right font-medium">Saldo a receber</th>
                 <th className="px-3 py-2 font-medium">Tipo</th>
                 <th className="px-3 py-2 font-medium">Origem</th>
                 <th className="px-3 py-2 font-medium">Status</th>
-                <th className="px-3 py-2 font-medium">Cadastro</th>
               </tr>
             </thead>
             <tbody>
               {carregando ? (
-                <LinhasSkeletonTabela colunas={11} linhas={6} />
+                <LinhasSkeletonTabela colunas={12} linhas={6} />
               ) : contas.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="px-3 py-8 text-center text-muted-foreground">
+                  <td colSpan={12} className="px-3 py-8 text-center text-muted-foreground">
                     Nenhum título encontrado.
                   </td>
                 </tr>
@@ -478,7 +528,18 @@ function ConteudoContasAReceber() {
                     onClick={() => abrirEdicao(conta)}
                   >
                     <td className="px-3 py-2 font-medium">
-                      {conta.codigoExibicao ?? formatarCodigoContaReceber(conta.codigo)}
+                      <button
+                        type="button"
+                        name="abrir-titulo"
+                        className="rounded px-1 py-1 text-left underline decoration-dotted underline-offset-2 hover:text-primary focus-visible:outline focus-visible:outline-2"
+                        aria-label={`Abrir título ${conta.codigoExibicao ?? formatarCodigoContaReceber(conta.codigo)}`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          abrirEdicao(conta)
+                        }}
+                      >
+                        {conta.codigoExibicao ?? formatarCodigoContaReceber(conta.codigo)}
+                      </button>
                     </td>
                     <td className="px-3 py-2">{formatarDataBr(conta.dataEmissao)}</td>
                     <td className="px-3 py-2">
@@ -498,8 +559,26 @@ function ConteudoContasAReceber() {
                       ) : null}
                     </td>
                     <td className="px-3 py-2">{conta.numeroDocumento || '—'}</td>
-                    <td className="px-3 py-2 tabular-nums">{formatarMoedaBr(conta.valorTotal)}</td>
-                    <td className="px-3 py-2 tabular-nums">
+                    <td className="px-3 py-2">
+                      {rotuloFormaRecebimento(conta.formaRecebimento)}
+                      {conta.cartao ? (
+                        <span className="block text-xs text-muted-foreground">
+                          {[
+                            conta.cartao.nome,
+                            conta.cartao.totalParcelas
+                              ? `parcela ${conta.cartao.parcela ?? 1}/${conta.cartao.totalParcelas}`
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                      ) : null}
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums">{formatarMoedaBr(conta.valorTotal)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">
+                      {Number(conta.valorDesconto) > 0 ? formatarMoedaBr(conta.valorDesconto) : '—'}
+                    </td>
+                    <td className="px-3 py-2 text-right font-medium tabular-nums">
                       <span className={saldo <= 0.009 ? 'text-emerald-700' : undefined}>
                         {formatarMoedaBr(saldo)}
                       </span>
@@ -513,7 +592,6 @@ function ConteudoContasAReceber() {
                     <td className="px-3 py-2">
                       <BadgeStatusContaReceber status={conta.status} />
                     </td>
-                    <td className="px-3 py-2">{formatarDataBr(conta.dataCadastro)}</td>
                   </tr>
                   )
                 })
@@ -538,10 +616,36 @@ function ConteudoContasAReceber() {
         }
         cabecalhoExtra={
           editando ? (
-            <div className="mt-2 flex flex-wrap gap-2">
-              <BadgeStatusContaReceber status={editando.status} />
-              <BadgeTipoContaReceber tipo={editando.tipo} />
-              <BadgeOrigemContaReceber origem={editando.origem} />
+            <div className="mt-2 space-y-2">
+              <div className="flex flex-wrap gap-2">
+                <BadgeStatusContaReceber status={editando.status} />
+                <BadgeTipoContaReceber tipo={editando.tipo} />
+                <BadgeOrigemContaReceber origem={editando.origem} />
+              </div>
+              <p className="text-sm text-muted-foreground">
+                Forma de recebimento: {rotuloFormaRecebimento(editando.formaRecebimento)}
+                {editando.cartao
+                  ? ` — ${[
+                      editando.cartao.nome,
+                      editando.cartao.totalParcelas
+                        ? `parcela ${editando.cartao.parcela ?? 1} de ${editando.cartao.totalParcelas}`
+                        : null,
+                      editando.cartao.taxaPercentual != null
+                        ? `taxa ${String(editando.cartao.taxaPercentual).replace('.', ',')}%`
+                        : null,
+                      editando.cartao.prazoDias != null ? `prazo ${editando.cartao.prazoDias} dias` : null,
+                      editando.cartao.valorBruto != null
+                        ? `bruto ${formatarMoedaBr(editando.cartao.valorBruto)}`
+                        : null,
+                      editando.cartao.valorRetido != null
+                        ? `retido ${formatarMoedaBr(editando.cartao.valorRetido)}`
+                        : null,
+                      editando.cartao.clienteNome ? `cliente ${editando.cartao.clienteNome}` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}`
+                  : ''}
+              </p>
             </div>
           ) : undefined
         }
