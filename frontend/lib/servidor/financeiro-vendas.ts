@@ -313,6 +313,16 @@ export function quitarContasDaVenda(banco: Banco, pedido: Registro, forma: strin
   return quitadas
 }
 
+/**
+ * Recebimento de um pedido já fechado pelo vendedor (forma única, sem cartão). O pedido fechado
+ * não tem conta a receber: ela nasce aqui, paga (boleto: parcelas em aberto). Pedido antigo,
+ * fechado quando a conta ainda nascia em aberto: só dá baixa nela.
+ */
+export function contasDoRecebimentoDoPedidoFechado(banco: Banco, pedido: Registro, forma: string): void {
+  if (quitarContasDaVenda(banco, pedido, forma) > 0) return
+  gerarContasDaVenda(banco, pedido, { pago: forma !== 'boleto', forma })
+}
+
 /** Abate a devolução nas parcelas em aberto; o excedente vira reembolso (conta a pagar). */
 export function lancarDevolucaoNoFinanceiro(
   banco: Banco,

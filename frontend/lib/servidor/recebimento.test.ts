@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { Banco, Registro } from '@/lib/servidor/banco-json'
-import { ErroRecebimento, gerarContasDaVenda, gerarRecebiveisCartao, lancarDevolucaoNoFinanceiro } from '@/lib/servidor/financeiro-vendas'
+import {
+  contasDoRecebimentoDoPedidoFechado,
+  ErroRecebimento,
+  gerarContasDaVenda,
+  gerarRecebiveisCartao,
+  lancarDevolucaoNoFinanceiro,
+} from '@/lib/servidor/financeiro-vendas'
 import {
   cartaoDoRecebimento,
   conferirPartes,
@@ -61,6 +67,35 @@ describe('Financeiro do recebimento', () => {
     const dev = lancarDevolucaoNoFinanceiro(banco, { id: 'd1', numero: '1', pedidoId: 'ped1', total: 50 }, p)
     expect(dev.abatido).toBe(0)
     expect(dev.reembolso?.valorTotal).toBe(50)
+  })
+
+  it('pedido fechado sem conta: a conta do cliente nasce só no recebimento, já paga', () => {
+    const banco = bancoBase()
+    const p = pedido()
+    expect(banco.contasAReceber).toHaveLength(0) // fechar o pedido não gera financeiro
+    contasDoRecebimentoDoPedidoFechado(banco, p, 'pix')
+    const contas = banco.contasAReceber as Registro[]
+    expect(contas).toHaveLength(1)
+    expect(contas[0]).toMatchObject({ status: 'pago', valorTotal: 300, saldoDevedor: 0 })
+  })
+
+  it('pedido fechado sem conta, pago em boleto: parcelas em aberto no recebimento', () => {
+    const banco = bancoBase()
+    const p = pedido({ prazosBoleto: [30, 60] })
+    contasDoRecebimentoDoPedidoFechado(banco, p, 'boleto')
+    const contas = banco.contasAReceber as Registro[]
+    expect(contas).toHaveLength(2)
+    expect(contas.every((c) => c.status === 'aberto')).toBe(true)
+  })
+
+  it('pedido antigo, fechado com a conta em aberto: o recebimento só dá baixa nela', () => {
+    const banco = bancoBase()
+    const p = pedido()
+    gerarContasDaVenda(banco, p, { pago: false })
+    contasDoRecebimentoDoPedidoFechado(banco, p, 'dinheiro')
+    const contas = banco.contasAReceber as Registro[]
+    expect(contas).toHaveLength(1)
+    expect(contas[0]).toMatchObject({ status: 'pago', saldoDevedor: 0 })
   })
 
   it('cartão sem configuração do tipo explica o que fazer', () => {

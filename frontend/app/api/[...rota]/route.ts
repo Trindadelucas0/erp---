@@ -60,7 +60,7 @@ import { detalheDoPedidoVenda, pedidoSemCusto } from '@/lib/servidor/pedido-vend
 import { momentoDaNota } from '@/lib/notas-fiscais'
 import { buscarProdutosParaVenda } from '@/lib/servidor/busca-produto-venda'
 import { baixarPedido, faltaDeEstoque, faltaDeEstoqueDoOrcamento, itensQueSaem, kardex, saldosDoProduto } from '@/lib/servidor/estoque'
-import { ErroRecebimento, gerarContasDaVenda, gerarRecebiveisCartao, hojeLocalFinanceiro, quitarContasDaVenda } from '@/lib/servidor/financeiro-vendas'
+import { contasDoRecebimentoDoPedidoFechado, ErroRecebimento, gerarContasDaVenda, gerarRecebiveisCartao, hojeLocalFinanceiro } from '@/lib/servidor/financeiro-vendas'
 import { recusaFormaMaisCara, recusaFormaNoCaixa } from '@/lib/financeiro/regras-pagamento'
 import { formaUsaTef, lerDadosTef, normalizarConfiguracaoTef, validarConfiguracaoTef, type DadosTef } from '@/lib/financeiro/tef'
 import { LIBERACAO_RECEBER_VENDEDOR, recusaRecebimentoDoVendedor } from '@/lib/financeiro/recebimento-vendedor'
@@ -1911,7 +1911,7 @@ async function rotaEspecial(
           if (fechado) {
             fechado.pagamento = pagamento
             fechado.status = 'aguardando_separacao'
-            if (!cartao && !partesConferidas) quitarContasDaVenda(banco, fechado, forma)
+            if (!cartao && !partesConferidas) contasDoRecebimentoDoPedidoFechado(banco, fechado, forma)
             financeiroDaVenda(fechado)
             const depois = notaELogisticaAposPagamento(banco, fechado, usuario, false)
             return { venda: { id: fechado.id, numero: Number(fechado.numero), ...depois, financeiro: resumoFinanceiro() } }
@@ -2143,10 +2143,10 @@ async function rotaEspecial(
         orcamento.pedidoVenda = gerarPedidoVenda(banco, orcamento)
         const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === (orcamento.pedidoVenda as { id: string }).id)
         if (pedido) {
-          // Pedido fechado: reserva o estoque e espera o cliente pagar no caixa.
+          // Pedido fechado: reserva o estoque e espera o cliente pagar no caixa. O financeiro só
+          // nasce no recebimento (sem conta a receber enquanto a venda não foi paga).
           pedido.status = 'aguardando_pagamento'
           espelharNasPartes(banco, pedido, { status: 'aguardando_pagamento' })
-          gerarContasDaVenda(banco, pedido, { pago: false })
           avisoNota = 'Pedido fechado e estoque reservado. O cliente paga no caixa (Receber pagamento); depois a venda segue para a separação.'
         }
       }
