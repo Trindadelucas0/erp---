@@ -54,7 +54,58 @@ function competenciaDoPedido(p: Registro): string {
   return String(p.aprovadoEm ?? p.createdAt ?? '').slice(0, 7)
 }
 
-const totalDoPedido = (p: Registro) => num(p.totalLiquido) || num(p.totalPedido)
+/** Bruto e líquido do item: bruto = quantidade × preço; líquido = bruto − desconto (o maior entre valor e %) + outras despesas. */
+function totaisDoItem(item: Record<string, unknown>): { bruto: number; liquido: number } {
+  const bruto = arred(num(item.quantidade) * num(item.precoUnitario))
+  let desconto = num(item.valorDesconto)
+  const percentual = num(item.percentualDesconto)
+  if (percentual > 0) desconto = Math.max(desconto, arred(bruto * (percentual / 100)))
+  return { bruto, liquido: arred(bruto - desconto + num(item.outrasDespesas)) }
+}
+
+/** Total líquido do pedido: soma dos itens + frete − crédito do fornecedor. */
+function totalLiquidoCalculado(pedido: Registro): number {
+  const itens = Array.isArray(pedido.itens) ? (pedido.itens as Record<string, unknown>[]) : []
+  const soma = itens.reduce((s, item) => s + totaisDoItem(item).liquido, 0)
+  return arred(soma + num(pedido.valorFrete) - num(pedido.creditoAplicado))
+}
+
+/**
+ * Completa o pedido de compra como a tela mostra: nomes do fornecedor, da transportadora e dos produtos
+ * (quando faltam) e os totais calculados aqui, sem confiar no valor vindo da tela.
+ * totalPedido = soma dos itens; totalLiquido = totalPedido + frete − crédito do fornecedor.
+ */
+export function completarPedidoCompra(banco: Banco, pedido: Registro): void {
+  const nomeDe = (r: Registro | undefined) => String(r?.nomeFantasia || r?.nome || r?.razaoSocial || '')
+  if (!pedido.fornecedorNome && pedido.fornecedorPessoaId) {
+    pedido.fornecedorNome = nomeDe(colecao(banco, 'fornecedores').find((f) => f.id === pedido.fornecedorPessoaId)) || null
+  }
+  if (!pedido.transportadoraNome && pedido.transportadoraPessoaId) {
+    pedido.transportadoraNome = nomeDe(colecao(banco, 'transportadoras').find((t) => t.id === pedido.transportadoraPessoaId)) || null
+  }
+  if (!Array.isArray(pedido.itens)) return
+  let soma = 0
+  for (const item of pedido.itens as Record<string, unknown>[]) {
+    const produto = produtoDoItem(banco, item)
+    if (produto) {
+      if (!item.produtoNome) item.produtoNome = produto.nomeCompra || produto.nomeVenda || ''
+      if (!item.produtoSku) item.produtoSku = produto.sku ?? null
+      if (!item.produtoMarca) item.produtoMarca = produto.marca ?? ''
+    }
+    const { bruto, liquido } = totaisDoItem(item)
+    item.total = bruto
+    item.totalLiquido = liquido
+    soma += liquido
+  }
+  pedido.totalPedido = arred(soma)
+  pedido.totalLiquido = totalLiquidoCalculado(pedido)
+}
+
+/** Total que compromete o limite. Pedido antigo, gravado sem total, é calculado pelos itens. */
+function totalDoPedido(p: Registro): number {
+  if (p.totalLiquido == null && p.totalPedido == null) return totalLiquidoCalculado(p)
+  return num(p.totalLiquido) || num(p.totalPedido)
+}
 
 function pedidosDoMes(banco: Banco, competencia: string, ignorarId?: string): Registro[] {
   return colecao(banco, 'pedidosCompra').filter(
@@ -68,7 +119,7 @@ function porMarca(pedidos: Registro[]): Map<string, number> {
     for (const item of (p.itens as Record<string, unknown>[] | undefined) ?? []) {
       const marca = String(item.produtoMarca ?? '').trim()
       if (!marca) continue
-      const valor = num(item.totalLiquido) || num(item.total)
+      const valor = item.totalLiquido == null && item.total == null ? totaisDoItem(item).liquido : num(item.totalLiquido) || num(item.total)
       mapa.set(marca.toLowerCase(), (mapa.get(marca.toLowerCase()) ?? 0) + valor)
     }
   }

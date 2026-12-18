@@ -194,7 +194,7 @@ import {
 import { limparRegraPremiacao, validarRegraPremiacao } from '@/lib/rh/premiacoes'
 import { ErroNcm, conferirNcmDoProduto, garantirNcmsDosProdutos, tratarNcms } from '@/lib/servidor/ncms'
 import { ErroSugestao, tratarSugestaoCompras } from '@/lib/servidor/sugestao-compras'
-import { ErroCompras, STATUS_COMPROMETIDO, conferirAprovacaoPedido, tratarConfigCompras } from '@/lib/servidor/compras-gestao'
+import { ErroCompras, STATUS_COMPROMETIDO, completarPedidoCompra, conferirAprovacaoPedido, tratarConfigCompras } from '@/lib/servidor/compras-gestao'
 import { rotuloStatusUi } from '@/lib/status-pedido-compra'
 import { pedidosComEsperaVencida, voltarPedidosComEsperaVencida } from '@/lib/servidor/espera-pagamento'
 import {
@@ -1031,9 +1031,17 @@ async function rotaEspecial(
 
   // Pedido de compra: a aprovação confere o limite de compras do mês e a alçada.
   if (segmentos[0] === 'pedidos-compra' && segmentos[1] && !['pendencias-fornecedor', 'creditos-fornecedor'].includes(segmentos[1])) {
-    const aprovar = metodo === 'POST' && segmentos[2] === 'aprovar'
-    const mudaStatus = (metodo === 'PUT' || metodo === 'PATCH') && !segmentos[2] && typeof corpo.status === 'string'
-    if (aprovar || mudaStatus) {
+    // Aprovar por POST, PUT ou PATCH passa sempre pela mesma conferência (o "aprovar" genérico do CRUD pulava o limite).
+    const aprovar = ['POST', 'PUT', 'PATCH'].includes(metodo) && segmentos[2] === 'aprovar'
+    const edicao = (metodo === 'PUT' || metodo === 'PATCH') && !segmentos[2]
+    const mudaStatus = edicao && typeof corpo.status === 'string'
+    // Mudar itens ou totais de um pedido já aprovado confere o limite de novo com o valor novo.
+    const mudaValor = edicao && ['itens', 'valorFrete', 'creditoAplicado', 'totalLiquido', 'totalPedido'].some((campo) => campo in corpo)
+    // "Parcial" e "recebido" só a Entrada de Notas grava, junto com a entrada no estoque.
+    if (edicao && ['parcial', 'recebido'].includes(String(corpo.status ?? ''))) {
+      return erro('A situação "parcial" ou "recebido" só muda pela Entrada de Notas, com a entrada da mercadoria no estoque. Nada foi gravado.', 409)
+    }
+    if (aprovar || mudaStatus || mudaValor) {
       const resultado = await alterarBanco((banco) => {
         const pedido = colecao(banco, 'pedidosCompra').find((p) => p.id === segmentos[1])
         if (!pedido) return { erro: 'Pedido de compra não encontrado.', status: 404 }
@@ -1043,10 +1051,19 @@ async function rotaEspecial(
         }
         // "Enviado" só pede a aprovação: o limite e a alçada são conferidos quando o pedido é aprovado.
         const comprometia = STATUS_COMPROMETIDO.has(String(pedido.status))
-        const passaAComprometer = aprovar || STATUS_COMPROMETIDO.has(String(corpo.status))
-        if (comprometia || !passaAComprometer) return { seguir: true }
-        // Confere com o valor que vai ficar (no PUT, o corpo pode trazer itens/totais novos).
+        const statusFinal = typeof corpo.status === 'string' ? corpo.status : String(pedido.status)
+        const passaAComprometer = aprovar || STATUS_COMPROMETIDO.has(statusFinal)
+        if (!passaAComprometer) return { seguir: true }
+        // Já comprometido e o valor não muda: nada novo a conferir.
+        if (comprometia && !aprovar && !mudaValor) return { seguir: true }
+        // Confere com o valor que vai ficar, calculado aqui pelos itens (no PUT, o corpo pode trazer itens novos).
         const comoFica = aprovar ? pedido : { ...pedido, ...corpo }
+        const valorAntes = comprometia && !aprovar ? Number(pedido.totalLiquido) || Number(pedido.totalPedido) || 0 : 0
+        completarPedidoCompra(banco, comoFica)
+        // Pedido já aprovado que não aumenta de valor: diminuir nunca é barrado pelo limite.
+        if (comprometia && !aprovar && (Number(comoFica.totalLiquido) || Number(comoFica.totalPedido) || 0) <= valorAntes + 0.005) {
+          return { seguir: true }
+        }
         // Limite do cargo de quem aprova (Limites e funções do cargo).
         const limiteCompra = limiteValorDaPessoa(banco, usuario, 'pedidoCompra')
         const valorDoPedido = Number(comoFica.totalLiquido) || Number(comoFica.totalPedido) || 0
@@ -1056,7 +1073,10 @@ async function rotaEspecial(
         const conferencia = conferirAprovacaoPedido(banco, comoFica, montarPerfilPessoa(banco, usuario).ehAdmin)
         if (conferencia.erro) return { erro: conferencia.erro, status: conferencia.status ?? 409 }
         if (!aprovar) {
-          corpo.aprovadoEm = new Date().toISOString()
+          if (!comprometia) {
+            corpo.aprovadoEm = new Date().toISOString()
+            corpo.aprovadoPor = String(usuario.nome ?? '')
+          }
           return { seguir: true }
         }
         pedido.status = 'aprovado'
@@ -2248,7 +2268,15 @@ async function crud(
         }
         if (recurso.colecao === 'clientes' && !novo.statusAprovacao) novo.statusAprovacao = 'ativo'
         if (recurso.colecao === 'clientes') novo.codigo = proximoCodigoCliente(banco)
-        if (recurso.colecao === 'pedidosCompra') novo.status = novo.status ?? 'rascunho'
+        // Pedido novo nasce em rascunho ou enviado: aprovar passa pela conferência do limite (/pedidos-compra/:id/aprovar).
+        // "Concluir" na tela envia o rascunho para aprovação.
+        if (recurso.colecao === 'pedidosCompra') {
+          novo.status = novo.concluir || novo.status === 'enviado' ? 'enviado' : 'rascunho'
+          delete novo.concluir
+          delete novo.aprovadoEm
+          delete novo.aprovadoPor
+          completarPedidoCompra(banco, novo)
+        }
       }
       itens.push(novo)
       if (contasEnviadas !== undefined) gravarContasDaPessoa(banco, documentoDaPessoa(novo), contasEnviadas)
@@ -2360,6 +2388,11 @@ async function crud(
       item.status = 'aprovado'
     } else {
       Object.assign(item, corpo, { id: item.id })
+    }
+    if (recurso.colecao === 'pedidosCompra' && !acao) {
+      if (item.concluir && item.status === 'rascunho') item.status = 'enviado'
+      delete item.concluir
+      completarPedidoCompra(banco, item)
     }
     if (recurso.colecao === 'orcamentos' && !acao) {
       garantirIdsDosItens(item)
