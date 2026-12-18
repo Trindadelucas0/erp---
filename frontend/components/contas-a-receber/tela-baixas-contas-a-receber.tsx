@@ -41,19 +41,16 @@ import Link from 'next/link'
 import { cn } from '@/lib/utils'
 import { hojeLocal } from '@/lib/logistica'
 
-const TH = 'px-2 py-1.5 font-medium whitespace-nowrap'
-const TD = 'px-2 py-1 whitespace-nowrap'
-const STICKY_LEFT = 'sticky left-0 z-10 bg-inherit shadow-[1px_0_0_0_hsl(var(--border))]'
-// Colunas de valor presas à direita só em tela larga (em tela estreita cobririam a lista).
-// Cada uma mede 6.25rem (campo de 5.25rem + respiro) e a do botão Ver, 3.5rem.
-const COLUNA_VALOR = 'w-[6.25rem] min-w-[6.25rem]'
-const STICKY_RIGHT_VER = 'xl:sticky xl:right-0 xl:z-10 bg-inherit'
-const STICKY_RIGHT_DESCONTO = `${COLUNA_VALOR} xl:sticky xl:right-[3.5rem] xl:z-10 bg-inherit`
-const STICKY_RIGHT_MULTA = `${COLUNA_VALOR} xl:sticky xl:right-[9.75rem] xl:z-10 bg-inherit`
-const STICKY_RIGHT_JUROS = `${COLUNA_VALOR} xl:sticky xl:right-[16rem] xl:z-10 bg-inherit`
-const STICKY_RIGHT_PRINCIPAL = `${COLUNA_VALOR} xl:sticky xl:right-[22.25rem] xl:z-10 bg-inherit xl:shadow-[-1px_0_0_0_hsl(var(--border))]`
+const TH = 'px-2 py-2 font-medium whitespace-nowrap'
+const TD = 'px-2 py-1.5 whitespace-nowrap'
+// O pagador ocupa a sobra e corta o nome com reticências; documento e forma só aparecem
+// quando a tabela tem largura para eles (medida da própria tabela).
+const COL_PAGADOR = 'w-full min-w-[8rem] max-w-0 truncate'
+const COL_VENCIMENTO = 'hidden @[57rem]:table-cell'
+const COL_FORMA = 'hidden @[64rem]:table-cell'
+const COL_DOCUMENTO = 'hidden @[71rem]:table-cell'
 const INPUT_VALOR =
-  'h-7 w-[5.25rem] rounded-md border border-input bg-background px-1.5 text-right text-sm tabular-nums'
+  'h-8 w-[5rem] rounded-md border border-input bg-background px-1.5 text-right text-sm tabular-nums'
 
 type Opcao = { id: string; nome: string; codigo?: string }
 
@@ -310,47 +307,58 @@ export function TelaBaixasContasAReceber({ clientes, planos, aoBaixar }: Props) 
 
       <fieldset className="min-w-0 rounded-md border border-border p-3">
         <legend className="px-1 text-sm font-semibold">Filtrar títulos para baixa</legend>
-        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          <InputPadrao
-            id="baixa-filtro-busca"
-            name="baixa-filtro-busca"
-            rotulo="Busca (código, doc, pagador, cliente)"
-            value={filtros.busca}
-            onChange={(e) => mudarFiltro({ busca: e.target.value })}
-          />
-          <SelectPadrao
-            id="baixa-filtro-forma"
-            rotulo="Forma de recebimento"
-            valor={filtros.forma}
-            aoMudar={(forma) => mudarFiltro(forma.startsWith('cartao_') || !forma ? { forma } : { forma, cartaoId: '' })}
-            opcoes={OPCOES_FORMA_RECEBIMENTO.filter((o) => o.value)}
-            placeholder="Todas"
-          />
-          <SelectPadrao
-            id="baixa-filtro-cartao"
-            rotulo="Cartão"
-            valor={filtros.cartaoId}
-            aoMudar={(cartaoId) => mudarFiltro({ cartaoId })}
-            opcoes={opcoesCartao}
-            placeholder={opcoesCartao.length === 0 ? 'Nenhum título de cartão em aberto' : 'Todos'}
-            disabled={opcoesCartao.length === 0}
-          />
-          <InputPadrao
-            id="baixa-filtro-vencimento-de"
-            name="baixa-filtro-vencimento-de"
-            rotulo="Vencimento de"
-            type="date"
-            value={filtros.vencimentoDe}
-            onChange={(e) => mudarFiltro({ vencimentoDe: e.target.value })}
-          />
-          <InputPadrao
-            id="baixa-filtro-vencimento-ate"
-            name="baixa-filtro-vencimento-ate"
-            rotulo="Vencimento até"
-            type="date"
-            value={filtros.vencimentoAte}
-            onChange={(e) => mudarFiltro({ vencimentoAte: e.target.value })}
-          />
+        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          <div className="min-w-0">
+            <InputPadrao
+              id="baixa-filtro-busca"
+              name="baixa-filtro-busca"
+              rotulo="Busca"
+              placeholder="Código, doc. ou nome"
+              value={filtros.busca}
+              onChange={(e) => mudarFiltro({ busca: e.target.value })}
+            />
+          </div>
+          <div className="min-w-0">
+            <SelectPadrao
+              id="baixa-filtro-forma"
+              rotulo="Forma de recebimento"
+              valor={filtros.forma}
+              aoMudar={(forma) => mudarFiltro(forma.startsWith('cartao_') || !forma ? { forma } : { forma, cartaoId: '' })}
+              opcoes={OPCOES_FORMA_RECEBIMENTO.filter((o) => o.value)}
+              placeholder="Todas"
+            />
+          </div>
+          <div className="min-w-0">
+            <SelectPadrao
+              id="baixa-filtro-cartao"
+              rotulo="Cartão"
+              valor={filtros.cartaoId}
+              aoMudar={(cartaoId) => mudarFiltro({ cartaoId })}
+              opcoes={opcoesCartao}
+              placeholder={opcoesCartao.length === 0 ? 'Nenhum em aberto' : 'Todos'}
+              disabled={opcoesCartao.length === 0}
+            />
+          </div>
+          <div className="min-w-0">
+            <InputPadrao
+              id="baixa-filtro-vencimento-de"
+              name="baixa-filtro-vencimento-de"
+              rotulo="Vencimento de"
+              type="date"
+              value={filtros.vencimentoDe}
+              onChange={(e) => mudarFiltro({ vencimentoDe: e.target.value })}
+            />
+          </div>
+          <div className="min-w-0">
+            <InputPadrao
+              id="baixa-filtro-vencimento-ate"
+              name="baixa-filtro-vencimento-ate"
+              rotulo="Vencimento até"
+              type="date"
+              value={filtros.vencimentoAte}
+              onChange={(e) => mudarFiltro({ vencimentoAte: e.target.value })}
+            />
+          </div>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
           <Button
@@ -516,11 +524,13 @@ export function TelaBaixasContasAReceber({ clientes, planos, aoBaixar }: Props) 
         </p>
       )}
 
-      <div className="min-w-0 overflow-x-auto rounded-md border">
-        <table className="w-full min-w-[1120px] text-left text-sm">
+      {/* Só o necessário para decidir a baixa, numa linha por título: documento e forma somem
+          quando a tabela fica estreita; o código abre o título completo. */}
+      <div className="@container min-w-0 overflow-x-auto rounded-md border">
+        <table className="w-full text-left text-sm">
           <thead className="bg-muted/50 text-muted-foreground">
             <tr>
-              <th className={cn(TH, STICKY_LEFT, 'w-10 bg-muted/50')}>
+              <th className={cn(TH, 'w-10')}>
                 <Checkbox
                   checked={visiveis.length > 0 && visiveis.every((l) => l.selecionado)}
                   onCheckedChange={(v) => alternarTodas(v === true)}
@@ -528,28 +538,23 @@ export function TelaBaixasContasAReceber({ clientes, planos, aoBaixar }: Props) 
                 />
               </th>
               <th className={TH}>Código</th>
-              <th className={TH}>Vencimento</th>
-              <th className={cn(TH, 'max-w-[12rem]')}>Pagador / cliente</th>
-              <th className={TH}>Documento</th>
-              <th className={TH}>Forma</th>
-              <th className={cn(TH, 'text-right')}>Valor</th>
+              <th className={cn(TH, COL_VENCIMENTO)}>Vencimento</th>
+              <th className={cn(TH, COL_PAGADOR)}>Pagador / cliente</th>
+              <th className={cn(TH, COL_DOCUMENTO)}>Documento</th>
+              <th className={cn(TH, COL_FORMA)}>Forma</th>
               <th className={cn(TH, 'text-right')}>Saldo</th>
-              <th className={TH}>Tipo / Status</th>
-              <th className={cn(TH, STICKY_RIGHT_PRINCIPAL, 'bg-muted/50 text-right')}>
-                Principal
-              </th>
-              <th className={cn(TH, STICKY_RIGHT_JUROS, 'bg-muted/50 text-right')}>Juros</th>
-              <th className={cn(TH, STICKY_RIGHT_MULTA, 'bg-muted/50 text-right')}>Multa</th>
-              <th className={cn(TH, STICKY_RIGHT_DESCONTO, 'bg-muted/50 text-right')}>Desconto</th>
-              <th className={cn(TH, STICKY_RIGHT_VER, 'bg-muted/50 w-[3.5rem] min-w-[3.5rem]')}> </th>
+              <th className={cn(TH, 'text-right')}>Principal</th>
+              <th className={cn(TH, 'text-right')}>Juros</th>
+              <th className={cn(TH, 'text-right')}>Multa</th>
+              <th className={cn(TH, 'text-right')}>Desconto</th>
             </tr>
           </thead>
           <tbody>
             {carregando ? (
-              <LinhasSkeletonTabela colunas={14} linhas={6} />
+              <LinhasSkeletonTabela colunas={8} linhas={6} />
             ) : visiveis.length === 0 ? (
               <tr>
-                <td colSpan={14} className="px-3 py-8 text-center text-muted-foreground">
+                <td colSpan={11} className="px-3 py-8 text-center text-muted-foreground">
                   {linhas.length === 0
                     ? 'Nenhum título aberto para baixa.'
                     : 'Nenhum título em aberto com estes filtros.'}
@@ -560,7 +565,11 @@ export function TelaBaixasContasAReceber({ clientes, planos, aoBaixar }: Props) 
                 const dias = diasAteVencimento(linha.conta.vencimento)
                 const vencido = tituloVencido(linha.conta.status, linha.conta.vencimento)
                 const baseClass = classeLinhaStatusContaReceber(linha.conta.status, vencido)
-                const nomeCliente = linha.conta.pessoa?.nome ?? '—'
+                const codigo = linha.conta.codigoExibicao ?? formatarCodigoContaReceber(linha.conta.codigo)
+                const pagador = [linha.conta.pessoa?.nome ?? '—', linha.conta.cartao?.clienteNome]
+                  .filter(Boolean)
+                  .join(' · ')
+                const forma = rotuloFormaRecebimento(linha.conta.formaRecebimento)
                 return (
                   <tr
                     key={linha.parcelaId}
@@ -571,20 +580,27 @@ export function TelaBaixasContasAReceber({ clientes, planos, aoBaixar }: Props) 
                         : baseClass
                     )}
                   >
-                    <td className={cn(TD, STICKY_LEFT, 'w-10')}>
+                    <td className={cn(TD, 'w-10')}>
                       <Checkbox
                         checked={linha.selecionado}
-                        aria-label={`Selecionar título ${linha.conta.codigoExibicao ?? formatarCodigoContaReceber(linha.conta.codigo)}`}
+                        aria-label={`Selecionar título ${codigo}`}
                         onCheckedChange={(v) =>
                           patchLinha(linha.parcelaId, { selecionado: v === true })
                         }
                       />
                     </td>
                     <td className={cn(TD, 'font-medium')}>
-                      {linha.conta.codigoExibicao ??
-                        formatarCodigoContaReceber(linha.conta.codigo)}
+                      <button
+                        type="button"
+                        name="ver-titulo"
+                        className="rounded py-1 text-left underline decoration-dotted underline-offset-2 hover:text-primary focus-visible:outline focus-visible:outline-2"
+                        aria-label={`Ver título ${codigo}`}
+                        onClick={() => setDetalhe({ conta: linha.conta, form: contaParaForm(linha.conta) })}
+                      >
+                        {codigo}
+                      </button>
                     </td>
-                    <td className={TD}>
+                    <td className={cn(TD, COL_VENCIMENTO)}>
                       <CelulaVencimentoContaReceber
                         status={linha.conta.status}
                         vencimento={linha.conta.vencimento}
@@ -592,96 +608,74 @@ export function TelaBaixasContasAReceber({ clientes, planos, aoBaixar }: Props) 
                         dias={dias}
                       />
                     </td>
-                    <td className={cn(TD, 'max-w-[12rem]')}>
-                      <span className="block truncate" title={nomeCliente}>
-                        {nomeCliente}
+                    <td className={cn(TD, COL_PAGADOR)} title={pagador}>
+                      {pagador}
+                    </td>
+                    <td className={cn(TD, COL_DOCUMENTO)}>
+                      <span className="block max-w-[8rem] truncate" title={linha.conta.numeroDocumento || undefined}>
+                        {linha.conta.numeroDocumento || '—'}
                       </span>
-                      {linha.conta.cartao?.clienteNome ? (
-                        <span className="block truncate text-xs text-muted-foreground" title={linha.conta.cartao.clienteNome}>
-                          Cliente: {linha.conta.cartao.clienteNome}
-                        </span>
-                      ) : null}
                     </td>
-                    <td className={TD}>{linha.conta.numeroDocumento || '—'}</td>
-                    <td className={TD}>
-                      {rotuloFormaRecebimento(linha.conta.formaRecebimento)}
-                      {linha.conta.cartao?.nome ? (
-                        <span className="block text-xs text-muted-foreground">{linha.conta.cartao.nome}</span>
-                      ) : null}
-                    </td>
-                    <td className={cn(TD, 'text-right tabular-nums')}>
-                      {formatarMoedaBr(linha.conta.valorTotal)}
+                    <td
+                      className={cn(TD, COL_FORMA)}
+                      title={[forma, linha.conta.cartao?.nome].filter(Boolean).join(' · ')}
+                    >
+                      {forma}
                     </td>
                     <td className={cn(TD, 'text-right tabular-nums font-medium')}>
                       {formatarMoedaBr(linha.conta.saldoDevedor ?? 0)}
                     </td>
-                    <td className={TD}>
-                      <div className="flex flex-col items-start gap-0.5">
-                        <BadgeTipoContaReceber tipo={linha.conta.tipo} className="text-xs" />
-                        <BadgeStatusContaReceber status={linha.conta.status} className="text-xs" />
-                      </div>
-                    </td>
-                    <td className={cn(TD, STICKY_RIGHT_PRINCIPAL)}>
+                    <td className={cn(TD, 'text-right')}>
                       <input
                         className={INPUT_VALOR}
+                        name="baixa-principal"
+                        inputMode="decimal"
                         value={linha.valorPrincipal}
                         disabled={!podeEditar}
-                        aria-label={`Principal do título ${formatarCodigoContaReceber(linha.conta.codigo)}`}
+                        aria-label={`Principal do título ${codigo}`}
                         onChange={(e) =>
                           patchLinha(linha.parcelaId, { valorPrincipal: e.target.value })
                         }
                       />
                     </td>
-                    <td className={cn(TD, STICKY_RIGHT_JUROS)}>
+                    <td className={cn(TD, 'text-right')}>
                       <input
                         className={INPUT_VALOR}
+                        name="baixa-juros"
+                        inputMode="decimal"
                         value={linha.valorJuros}
                         disabled={!podeEditar}
-                        aria-label={`Juros do título ${formatarCodigoContaReceber(linha.conta.codigo)}`}
+                        aria-label={`Juros do título ${codigo}`}
                         onChange={(e) =>
                           patchLinha(linha.parcelaId, { valorJuros: e.target.value })
                         }
                       />
                     </td>
-                    <td className={cn(TD, STICKY_RIGHT_MULTA)}>
+                    <td className={cn(TD, 'text-right')}>
                       <input
                         className={INPUT_VALOR}
+                        name="baixa-multa"
+                        inputMode="decimal"
                         value={linha.valorMulta}
                         disabled={!podeEditar}
-                        aria-label={`Multa do título ${formatarCodigoContaReceber(linha.conta.codigo)}`}
+                        aria-label={`Multa do título ${codigo}`}
                         onChange={(e) =>
                           patchLinha(linha.parcelaId, { valorMulta: e.target.value })
                         }
                       />
                     </td>
-                    <td className={cn(TD, STICKY_RIGHT_DESCONTO)}>
+                    <td className={cn(TD, 'text-right')}>
                       <input
                         className={INPUT_VALOR}
                         name="baixa-desconto"
                         inputMode="decimal"
                         value={linha.valorDesconto}
                         disabled={!podeEditar}
-                        aria-label={`Desconto do título ${formatarCodigoContaReceber(linha.conta.codigo)}`}
+                        aria-label={`Desconto do título ${codigo}`}
                         onChange={(e) =>
                           patchLinha(linha.parcelaId, { valorDesconto: e.target.value })
                         }
                       />
-                    </td>
-                    <td className={cn(TD, STICKY_RIGHT_VER, 'w-[3.5rem] min-w-[3.5rem]')}>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 px-2"
-                        onClick={() =>
-                          setDetalhe({
-                            conta: linha.conta,
-                            form: contaParaForm(linha.conta),
-                          })
-                        }
-                      >
-                        Ver
-                      </Button>
                     </td>
                   </tr>
                 )

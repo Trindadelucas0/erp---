@@ -77,10 +77,11 @@ export function CelulaVencimentoContaReceber({
 }: PropsVenc) {
   const vencido = tituloVencido(status, vencimento)
   return (
-    <div className="min-w-0">
-      <div className={cn('font-medium', vencido && 'text-destructive')}>{dataFormatada}</div>
+    // Uma linha só: a data e, ao lado, quantos dias faltam ou está em atraso.
+    <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+      <span className={cn('font-medium', vencido && 'text-destructive')}>{dataFormatada}</span>
       {dias != null && status !== 'pago' && status !== 'cancelado' && (
-        <div
+        <span
           className={cn(
             'text-xs',
             vencido
@@ -91,11 +92,11 @@ export function CelulaVencimentoContaReceber({
           )}
         >
           {vencido
-            ? `${Math.abs(dias)} dia${Math.abs(dias) === 1 ? '' : 's'} em atraso`
+            ? `${Math.abs(dias)} d em atraso`
             : dias === 0
-              ? 'Vence hoje'
-              : `${dias} dia${dias === 1 ? '' : 's'}`}
-        </div>
+              ? 'vence hoje'
+              : `em ${dias} d`}
+        </span>
       )}
     </div>
   )

@@ -100,6 +100,14 @@ const FILTROS_VAZIOS: Filtros = {
 
 const DEBOUNCE_FILTRO_TEXTO_MS = 400
 
+// Colunas da tabela de títulos. O pagador ocupa a sobra e corta o nome com reticências; as
+// demais só aparecem quando a tabela tem largura para elas (medida da própria tabela).
+const COL_PAGADOR = 'w-full min-w-[9rem] max-w-0 truncate'
+const COL_BRUTO = 'hidden @[44rem]:table-cell'
+const COL_FORMA = 'hidden @[54rem]:table-cell'
+const COL_DOCUMENTO = 'hidden @[64rem]:table-cell'
+const COL_RETENCAO = 'hidden @[72rem]:table-cell'
+
 const ABAS_CONTAS_RECEBER = [
   { id: 'titulos', rotulo: 'Títulos' },
   { id: 'baixas', rotulo: 'Baixas' },
@@ -376,22 +384,23 @@ function ConteudoContasAReceber() {
     )
   }
 
-  function cabecalhoOrdenavel(coluna: ColunaOrdenacaoContaReceber, rotulo: string, aDireita = false) {
+  function cabecalhoOrdenavel(coluna: ColunaOrdenacaoContaReceber, rotulo: string, aDireita = false, classe = '') {
     const ativa = ordenacao?.coluna === coluna ? ordenacao.sentido : null
     return (
       <th
-        className={`px-3 py-2 font-medium ${aDireita ? 'text-right' : ''}`}
+        className={`whitespace-nowrap px-3 py-2 font-medium ${aDireita ? 'text-right' : ''} ${classe}`}
         aria-sort={ativa === 'asc' ? 'ascending' : ativa === 'desc' ? 'descending' : 'none'}
       >
         <button
           type="button"
           name={`ordenar-${coluna}`}
-          className="rounded px-1 py-1 font-medium hover:text-foreground focus-visible:outline focus-visible:outline-2"
+          className={`rounded py-1 font-medium hover:text-foreground focus-visible:outline focus-visible:outline-2 ${ativa ? 'text-foreground' : ''}`}
           title={`Ordenar por ${rotulo}`}
           onClick={() => ordenarPor(coluna)}
         >
           {rotulo}
-          <span className="ml-1 text-xs">{ativa === 'asc' ? '▲ crescente' : ativa === 'desc' ? '▼ decrescente' : '↕'}</span>
+          <span className="ml-1 text-xs" aria-hidden="true">{ativa === 'asc' ? '▲' : ativa === 'desc' ? '▼' : '↕'}</span>
+          {ativa ? <span className="sr-only">{ativa === 'asc' ? ', ordem crescente' : ', ordem decrescente'}</span> : null}
         </button>
       </th>
     )
@@ -500,7 +509,7 @@ function ConteudoContasAReceber() {
           })}
         </div>
 
-        <div className="mb-4 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="mb-4 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="min-w-0">
             <ComboboxPessoa
               rotulo="Cliente"
@@ -531,7 +540,6 @@ function ConteudoContasAReceber() {
               valor={filtros.tipo}
               aoMudar={(tipo) => aplicarFiltro({ tipo })}
               opcoes={[{ value: '', label: 'Todos' }, ...OPCOES_TIPO_CONTA_RECEBER]}
-              compacto
             />
           </div>
           <div className="min-w-0">
@@ -540,7 +548,6 @@ function ConteudoContasAReceber() {
               valor={filtros.status}
               aoMudar={(status) => aplicarFiltro({ status })}
               opcoes={OPCOES_STATUS_CONTA_RECEBER}
-              compacto
             />
           </div>
           <div className="min-w-0">
@@ -553,7 +560,6 @@ function ConteudoContasAReceber() {
               }
               opcoes={OPCOES_FORMA_RECEBIMENTO.filter((o) => o.value)}
               placeholder="Todas"
-              compacto
             />
           </div>
           <div className="min-w-0">
@@ -565,7 +571,6 @@ function ConteudoContasAReceber() {
               opcoes={cartoes}
               placeholder={formaAceitaCartao(filtros.forma) ? 'Todos' : 'Só para forma de cartão'}
               disabled={!formaAceitaCartao(filtros.forma)}
-              compacto
             />
           </div>
           <div className="min-w-0">
@@ -598,7 +603,7 @@ function ConteudoContasAReceber() {
               onChange={(e) => aplicarFiltro({ vencimentoAte: e.target.value })}
             />
           </div>
-          <div className="flex min-w-0 flex-wrap items-end gap-2 sm:col-span-2 xl:col-span-3">
+          <div className="flex min-w-0 items-end">
             <Button type="button" variant="outline" onClick={limparFiltros}>
               Limpar
             </Button>
@@ -611,30 +616,29 @@ function ConteudoContasAReceber() {
           </p>
         )}
 
-        <div className="min-w-0 overflow-x-auto rounded-md border">
-          <table className="w-full min-w-[1080px] text-left text-sm">
+        {/* Só as colunas principais, numa linha cada: o que não couber na largura some da tabela
+            (o título aberto mostra tudo) em vez de quebrar linha ou criar barra de rolagem. */}
+        <div className="@container min-w-0 overflow-x-auto rounded-md border">
+          <table className="w-full text-left text-sm">
             <thead className="bg-muted/50 text-muted-foreground">
               <tr>
                 {cabecalhoOrdenavel('codigo', 'Código')}
-                {cabecalhoOrdenavel('dataEmissao', 'Emissão')}
                 {cabecalhoOrdenavel('vencimento', 'Vencimento')}
-                {cabecalhoOrdenavel('pessoa', 'Pagador / cliente')}
-                {cabecalhoOrdenavel('numeroDocumento', 'Documento')}
-                {cabecalhoOrdenavel('forma', 'Forma')}
-                {cabecalhoOrdenavel('valorTotal', 'Bruto', true)}
-                {cabecalhoOrdenavel('valorDesconto', 'Retenção / desconto', true)}
-                {cabecalhoOrdenavel('saldo', 'Saldo a receber', true)}
-                <th className="px-3 py-2 font-medium">Tipo</th>
-                <th className="px-3 py-2 font-medium">Origem</th>
+                {cabecalhoOrdenavel('pessoa', 'Pagador / cliente', false, COL_PAGADOR)}
+                {cabecalhoOrdenavel('numeroDocumento', 'Documento', false, COL_DOCUMENTO)}
+                {cabecalhoOrdenavel('forma', 'Forma', false, COL_FORMA)}
+                {cabecalhoOrdenavel('valorTotal', 'Bruto', true, COL_BRUTO)}
+                {cabecalhoOrdenavel('valorDesconto', 'Retenção', true, COL_RETENCAO)}
+                {cabecalhoOrdenavel('saldo', 'Saldo', true)}
                 {cabecalhoOrdenavel('status', 'Status')}
               </tr>
             </thead>
             <tbody>
               {carregando ? (
-                <LinhasSkeletonTabela colunas={12} linhas={6} />
+                <LinhasSkeletonTabela colunas={4} linhas={6} />
               ) : contas.length === 0 ? (
                 <tr>
-                  <td colSpan={12} className="px-3 py-8 text-center text-muted-foreground">
+                  <td colSpan={9} className="px-3 py-8 text-center text-muted-foreground">
                     Nenhum título encontrado.
                   </td>
                 </tr>
@@ -643,10 +647,23 @@ function ConteudoContasAReceber() {
                   const vencido = tituloVencido(conta.status, conta.vencimento)
                   const dias = diasAteVencimento(conta.vencimento)
                   const saldo = conta.saldoDevedor ?? conta.valorTotal
+                  const pagador = [conta.pessoa?.nome ?? '—', conta.cartao?.clienteNome].filter(Boolean).join(' · ')
+                  const forma = rotuloFormaRecebimento(conta.formaRecebimento)
+                  const detalheForma = conta.cartao
+                    ? [
+                        forma,
+                        conta.cartao.nome,
+                        conta.cartao.totalParcelas
+                          ? `parcela ${conta.cartao.parcela ?? 1}/${conta.cartao.totalParcelas}`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : forma
                   return (
                   <tr
                     key={conta.id}
-                    className={`cursor-pointer border-t ${classeLinhaStatusContaReceber(conta.status, vencido)}`}
+                    className={`cursor-pointer whitespace-nowrap border-t ${classeLinhaStatusContaReceber(conta.status, vencido)}`}
                     onClick={() => abrirEdicao(conta)}
                   >
                     <td className="px-3 py-2 font-medium">
@@ -663,7 +680,6 @@ function ConteudoContasAReceber() {
                         {conta.codigoExibicao ?? formatarCodigoContaReceber(conta.codigo)}
                       </button>
                     </td>
-                    <td className="px-3 py-2">{formatarDataBr(conta.dataEmissao)}</td>
                     <td className="px-3 py-2">
                       <CelulaVencimentoContaReceber
                         status={conta.status}
@@ -672,44 +688,25 @@ function ConteudoContasAReceber() {
                         dias={dias}
                       />
                     </td>
-                    <td className="px-3 py-2">
-                      {conta.pessoa?.nome ?? '—'}
-                      {conta.cartao?.clienteNome ? (
-                        <span className="block text-xs text-muted-foreground">
-                          Cartão · cliente {conta.cartao.clienteNome}
-                        </span>
-                      ) : null}
+                    <td className={`px-3 py-2 ${COL_PAGADOR}`} title={pagador}>
+                      {pagador}
                     </td>
-                    <td className="px-3 py-2">{conta.numeroDocumento || '—'}</td>
-                    <td className="px-3 py-2">
-                      {rotuloFormaRecebimento(conta.formaRecebimento)}
-                      {conta.cartao ? (
-                        <span className="block text-xs text-muted-foreground">
-                          {[
-                            conta.cartao.nome,
-                            conta.cartao.totalParcelas
-                              ? `parcela ${conta.cartao.parcela ?? 1}/${conta.cartao.totalParcelas}`
-                              : null,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </span>
-                      ) : null}
+                    <td className={`px-3 py-2 ${COL_DOCUMENTO}`}>
+                      <span className="block max-w-[9rem] truncate" title={conta.numeroDocumento || undefined}>
+                        {conta.numeroDocumento || '—'}
+                      </span>
                     </td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatarMoedaBr(conta.valorTotal)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">
+                    <td className={`px-3 py-2 ${COL_FORMA}`} title={detalheForma}>
+                      {forma}
+                    </td>
+                    <td className={`px-3 py-2 text-right tabular-nums ${COL_BRUTO}`}>{formatarMoedaBr(conta.valorTotal)}</td>
+                    <td className={`px-3 py-2 text-right tabular-nums text-muted-foreground ${COL_RETENCAO}`}>
                       {Number(conta.valorDesconto) > 0 ? formatarMoedaBr(conta.valorDesconto) : '—'}
                     </td>
                     <td className="px-3 py-2 text-right font-medium tabular-nums">
                       <span className={saldo <= 0.009 ? 'text-emerald-700' : undefined}>
                         {formatarMoedaBr(saldo)}
                       </span>
-                    </td>
-                    <td className="px-3 py-2">
-                      <BadgeTipoContaReceber tipo={conta.tipo} />
-                    </td>
-                    <td className="px-3 py-2">
-                      <BadgeOrigemContaReceber origem={conta.origem} />
                     </td>
                     <td className="px-3 py-2">
                       <BadgeStatusContaReceber status={conta.status} />
@@ -720,16 +717,20 @@ function ConteudoContasAReceber() {
               )}
             </tbody>
             {!carregando && contas.length > 0 && (
-              <tfoot className="border-t-2 bg-muted/50 font-semibold">
+              <tfoot className="whitespace-nowrap border-t-2 bg-muted/50 font-semibold">
                 <tr>
-                  <td colSpan={6} className="px-3 py-2">
-                    Total do filtro · {totais.quantidade} {totais.quantidade === 1 ? 'título' : 'títulos'}
-                    {totais.quantidade !== contas.length ? ' (cancelados não somam)' : ''}
+                  <td colSpan={2} className="px-3 py-2">
+                    Total · {totais.quantidade} {totais.quantidade === 1 ? 'título' : 'títulos'}
                   </td>
-                  <td className="px-3 py-2 text-right tabular-nums">{formatarMoedaBr(totais.bruto)}</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{formatarMoedaBr(totais.retencao)}</td>
+                  <td className={`px-3 py-2 font-normal text-muted-foreground ${COL_PAGADOR}`}>
+                    {totais.quantidade !== contas.length ? 'Cancelados não somam' : ''}
+                  </td>
+                  <td className={COL_DOCUMENTO} />
+                  <td className={COL_FORMA} />
+                  <td className={`px-3 py-2 text-right tabular-nums ${COL_BRUTO}`}>{formatarMoedaBr(totais.bruto)}</td>
+                  <td className={`px-3 py-2 text-right tabular-nums ${COL_RETENCAO}`}>{formatarMoedaBr(totais.retencao)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{formatarMoedaBr(totais.saldo)}</td>
-                  <td colSpan={3} />
+                  <td />
                 </tr>
               </tfoot>
             )}

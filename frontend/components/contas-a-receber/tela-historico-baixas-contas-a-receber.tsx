@@ -28,6 +28,15 @@ type Props = {
   recarregarToken?: number
 }
 
+const TH = 'px-3 py-2 font-medium whitespace-nowrap'
+const TD = 'px-3 py-2 whitespace-nowrap'
+// O pagador ocupa a sobra e corta o nome com reticências; as demais só aparecem quando a
+// tabela tem largura para elas (medida da própria tabela).
+const COL_PAGADOR = 'w-full min-w-[8rem] max-w-0 truncate'
+const COL_ACRESCIMOS = 'hidden @[59rem]:table-cell'
+const COL_FORMA = 'hidden @[67rem]:table-cell'
+const COL_DOCUMENTO = 'hidden @[74rem]:table-cell'
+
 export function TelaHistoricoBaixasContasAReceber({ recarregarToken = 0 }: Props) {
   const [linhas, setLinhas] = useState<HistoricoBaixaLista[]>([])
   const [carregando, setCarregando] = useState(true)
@@ -104,7 +113,7 @@ export function TelaHistoricoBaixasContasAReceber({ recarregarToken = 0 }: Props
   return (
     <div className="min-w-0 space-y-4">
       <p className="text-sm text-muted-foreground">
-        Histórico do que já foi recebido (principal, juros e multa). Clique em uma linha para ver o
+        Histórico do que já foi recebido. Clique em uma linha para ver o
         título completo: valor original, o que já recebeu e o que ainda falta. Use{' '}
         <strong className="text-foreground">Estornar</strong> para desfazer um recebimento lançado na aba
         Baixas; o que foi recebido no caixa se desfaz pela devolução da venda.
@@ -130,7 +139,8 @@ export function TelaHistoricoBaixasContasAReceber({ recarregarToken = 0 }: Props
           onChange={(e) => setPagoEmAte(e.target.value)}
         />
         <InputPadrao
-          rotulo="Busca (código, doc, cliente)"
+          rotulo="Busca"
+          placeholder="Código, documento ou cliente"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
@@ -172,98 +182,99 @@ export function TelaHistoricoBaixasContasAReceber({ recarregarToken = 0 }: Props
         </p>
       )}
 
-      <div className="min-w-0 overflow-x-auto rounded-md border">
-        <table className="w-full min-w-[1180px] text-left text-sm">
+      {/* Uma linha por recebimento, só com o principal: documento, forma e acréscimos somem quando a
+          tabela fica estreita; clicar na linha abre o título com saldo e situação. */}
+      <div className="@container min-w-0 overflow-x-auto rounded-md border">
+        <table className="w-full text-left text-sm">
           <thead className="bg-muted/50 text-muted-foreground">
             <tr>
-              <th className="px-3 py-2 font-medium">Pago em</th>
-              <th className="px-3 py-2 font-medium">Conta</th>
-              <th className="px-3 py-2 font-medium">Código</th>
-              <th className="px-3 py-2 font-medium">Pagador / cliente</th>
-              <th className="px-3 py-2 font-medium">Documento</th>
-              <th className="px-3 py-2 font-medium">Forma</th>
-              <th className="px-3 py-2 font-medium">Principal</th>
-              <th className="px-3 py-2 font-medium">Juros</th>
-              <th className="px-3 py-2 font-medium">Multa</th>
-              <th className="px-3 py-2 font-medium">Desconto</th>
-              <th className="px-3 py-2 font-medium">Total pago</th>
-              <th className="px-3 py-2 font-medium">Saldo título</th>
-              <th className="px-3 py-2 font-medium">Status</th>
-              <th className="px-3 py-2 font-medium">Recebimento</th>
+              <th className={TH}>Pago em</th>
+              <th className={TH}>Código</th>
+              <th className={`${TH} ${COL_PAGADOR}`}>Pagador / cliente</th>
+              <th className={`${TH} ${COL_DOCUMENTO}`}>Documento</th>
+              <th className={`${TH} ${COL_FORMA}`}>Forma</th>
+              <th className={`${TH} text-right`}>Principal</th>
+              <th className={`${TH} text-right ${COL_ACRESCIMOS}`}>Juros e multa</th>
+              <th className={`${TH} text-right ${COL_ACRESCIMOS}`}>Desconto</th>
+              <th className={`${TH} text-right`}>Recebido</th>
+              <th className={TH}>Situação</th>
             </tr>
           </thead>
           <tbody>
             {carregando ? (
-              <LinhasSkeletonTabela colunas={14} linhas={6} />
+              <LinhasSkeletonTabela colunas={8} linhas={6} />
             ) : linhas.length === 0 ? (
               <tr>
-                <td colSpan={14} className="px-3 py-8 text-center text-muted-foreground">
+                <td colSpan={10} className="px-3 py-8 text-center text-muted-foreground">
                   Nenhum recebimento encontrado.
                 </td>
               </tr>
             ) : (
-              linhas.map((linha) => (
-                <tr
-                  key={linha.id}
-                  className={`cursor-pointer border-t hover:bg-muted/40 ${linha.canceladaEm ? 'text-muted-foreground' : ''}`}
-                  onClick={() => void abrirDetalhe(linha.contaReceberId)}
-                >
-                  <td className="px-3 py-2">{formatarDataBr(linha.pagoEm)}</td>
-                  <td className="px-3 py-2">{linha.conta?.nome ?? '—'}</td>
-                  <td className="px-3 py-2 font-medium">
-                    {linha.codigoExibicao ?? formatarCodigoContaReceber(linha.codigo)}
-                  </td>
-                  <td className="px-3 py-2">
-                    {linha.pessoa?.nome ?? '—'}
-                    {linha.cartao?.clienteNome ? (
-                      <span className="block text-xs text-muted-foreground">
-                        Cliente: {linha.cartao.clienteNome}
+              linhas.map((linha) => {
+                const codigo = linha.codigoExibicao ?? formatarCodigoContaReceber(linha.codigo)
+                const pagador = [linha.pessoa?.nome ?? '—', linha.cartao?.clienteNome].filter(Boolean).join(' · ')
+                const acrescimos = Number(linha.valorJuros || 0) + Number(linha.valorMulta || 0)
+                return (
+                  <tr
+                    key={linha.id}
+                    className={`cursor-pointer border-t hover:bg-muted/40 ${linha.canceladaEm ? 'text-muted-foreground' : ''}`}
+                    onClick={() => void abrirDetalhe(linha.contaReceberId)}
+                  >
+                    <td className={TD}>{formatarDataBr(linha.pagoEm)}</td>
+                    <td className={`${TD} font-medium`}>{codigo}</td>
+                    <td className={`${TD} ${COL_PAGADOR}`} title={pagador}>
+                      {pagador}
+                    </td>
+                    <td className={`${TD} ${COL_DOCUMENTO}`}>
+                      <span className="block max-w-[8rem] truncate" title={linha.numeroDocumento || undefined}>
+                        {linha.numeroDocumento || '—'}
                       </span>
-                    ) : null}
-                  </td>
-                  <td className="px-3 py-2">{linha.numeroDocumento || '—'}</td>
-                  <td className="px-3 py-2">{rotuloFormaRecebimento(linha.formaRecebimento)}</td>
-                  <td className="px-3 py-2 tabular-nums">
-                    {formatarMoedaBr(linha.valorPrincipal)}
-                  </td>
-                  <td className="px-3 py-2 tabular-nums">{formatarMoedaBr(linha.valorJuros)}</td>
-                  <td className="px-3 py-2 tabular-nums">{formatarMoedaBr(linha.valorMulta)}</td>
-                  <td className="px-3 py-2 tabular-nums">{formatarMoedaBr(linha.valorDesconto ?? 0)}</td>
-                  <td className="px-3 py-2 tabular-nums font-medium">
-                    {formatarMoedaBr(linha.valorTotalPago)}
-                  </td>
-                  <td className="px-3 py-2 tabular-nums">
-                    {formatarMoedaBr(linha.saldoDevedorTitulo)}
-                  </td>
-                  <td className="px-3 py-2">
-                    <BadgeStatusContaReceber status={linha.statusConta} />
-                  </td>
-                  <td className="px-3 py-2">
-                    {linha.canceladaEm ? (
-                      <span className="text-sm font-medium">Estornado em {formatarDataBr(linha.canceladaEm)}</span>
-                    ) : linha.doCaixa ? (
-                      <span className="text-xs text-muted-foreground">Recebido no caixa</span>
-                    ) : podeEditar ? (
-                      <Button
-                        type="button"
-                        name="estornar-recebimento"
-                        size="sm"
-                        variant="outline"
-                        aria-label={`Estornar recebimento do título ${linha.codigoExibicao ?? formatarCodigoContaReceber(linha.codigo)}`}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          setAviso(null)
-                          setEstornando(linha)
-                        }}
-                      >
-                        Estornar
-                      </Button>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">Válido</span>
-                    )}
-                  </td>
-                </tr>
-              ))
+                    </td>
+                    <td className={`${TD} ${COL_FORMA}`}>{rotuloFormaRecebimento(linha.formaRecebimento)}</td>
+                    <td className={`${TD} text-right tabular-nums`}>{formatarMoedaBr(linha.valorPrincipal)}</td>
+                    <td
+                      className={`${TD} text-right tabular-nums ${COL_ACRESCIMOS}`}
+                      title={`Juros ${formatarMoedaBr(linha.valorJuros)} · multa ${formatarMoedaBr(linha.valorMulta)}`}
+                    >
+                      {acrescimos > 0 ? formatarMoedaBr(acrescimos) : '—'}
+                    </td>
+                    <td className={`${TD} text-right tabular-nums ${COL_ACRESCIMOS}`}>
+                      {Number(linha.valorDesconto) > 0 ? formatarMoedaBr(linha.valorDesconto ?? 0) : '—'}
+                    </td>
+                    <td
+                      className={`${TD} text-right font-medium tabular-nums`}
+                      title={linha.conta?.nome ? `Entrou na conta ${linha.conta.nome}` : undefined}
+                    >
+                      {formatarMoedaBr(linha.valorTotalPago)}
+                    </td>
+                    <td className={TD}>
+                      {linha.canceladaEm ? (
+                        <span className="text-xs font-medium">Estornado em {formatarDataBr(linha.canceladaEm)}</span>
+                      ) : linha.doCaixa ? (
+                        <span className="text-xs text-muted-foreground">Recebido no caixa</span>
+                      ) : podeEditar ? (
+                        <Button
+                          type="button"
+                          name="estornar-recebimento"
+                          size="sm"
+                          variant="outline"
+                          className="h-7"
+                          aria-label={`Estornar recebimento do título ${codigo}`}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setAviso(null)
+                            setEstornando(linha)
+                          }}
+                        >
+                          Estornar
+                        </Button>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">Válido</span>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })
             )}
           </tbody>
         </table>
