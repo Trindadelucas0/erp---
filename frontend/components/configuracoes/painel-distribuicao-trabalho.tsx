@@ -196,7 +196,7 @@ export function PainelDistribuicaoTrabalho({ podeAlterar }: Props) {
                         <p className="font-medium">{v.nome}</p>
                         <p className="text-muted-foreground">{v.quando}</p>
                       </div>
-                      <div role="radiogroup" aria-label={`Urgência de ${v.nome}`} className="flex shrink-0 flex-wrap gap-2">
+                      <div role="radiogroup" aria-label={`Urgência de ${v.nome}`} className="grid w-full shrink-0 grid-cols-4 gap-2 sm:w-[28rem]">
                         {URGENCIAS.map((u) => {
                           const id = `urgencia-${v.chave}-${u.valor}`
                           const marcado = atual === u.valor
@@ -205,7 +205,7 @@ export function PainelDistribuicaoTrabalho({ podeAlterar }: Props) {
                               key={u.valor}
                               htmlFor={id}
                               className={cn(
-                                'flex min-h-10 min-w-20 cursor-pointer items-center justify-center gap-1 rounded-md border px-3 text-sm transition-colors focus-within:ring-2 focus-within:ring-ring',
+                                'flex min-h-10 w-full cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-md border px-2 text-sm transition-colors focus-within:ring-2 focus-within:ring-ring',
                                 !marcado && 'border-input bg-background hover:bg-muted',
                                 marcado && u.valor === 1 && 'border-red-700 bg-red-700 font-semibold text-white',
                                 marcado && u.valor !== 1 && 'border-foreground bg-muted font-semibold',
