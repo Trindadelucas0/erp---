@@ -197,7 +197,7 @@ import { ErroNcm, conferirNcmDoProduto, garantirNcmsDosProdutos, tratarNcms } fr
 import { ErroSugestao, tratarSugestaoCompras } from '@/lib/servidor/sugestao-compras'
 import { ErroCompras, STATUS_COMPROMETIDO, completarPedidoCompra, conferirAprovacaoPedido, tratarConfigCompras } from '@/lib/servidor/compras-gestao'
 import { rotuloStatusUi } from '@/lib/status-pedido-compra'
-import { pedidosComEsperaVencida, voltarPedidosComEsperaVencida } from '@/lib/servidor/espera-pagamento'
+import { pedidosComEsperaVencida, voltarPedidosComEsperaVencida, voltouDoCaixaPorPrazo } from '@/lib/servidor/espera-pagamento'
 import {
   COLECOES_DE_TITULO,
   ajustarTituloEditado,
@@ -1593,8 +1593,9 @@ async function rotaEspecial(
         if (doc && Number(c.codigo)) codigoPorDocumento.set(doc, Number(c.codigo))
       }
       // Em aberto: orçamentos ainda não fechados e pedidos que o vendedor fechou e o cliente não pagou.
+      // O que voltou a orçamento pelo prazo de pagamento é do vendedor até ele fechar de novo.
       const orcamentos = colecao(banco, 'orcamentos')
-        .filter((o) => (o.status ?? 'em_aberto') === 'em_aberto' || pedidoAguardandoPagamento(pedidos, o))
+        .filter((o) => ((o.status ?? 'em_aberto') === 'em_aberto' && !voltouDoCaixaPorPrazo(o)) || pedidoAguardandoPagamento(pedidos, o))
         .sort((a, b) => Number(b.numero) - Number(a.numero))
         .map((o) => ({
           id: o.id,
@@ -1700,6 +1701,12 @@ async function rotaEspecial(
           const telasDeQuemRecebe = perfilDeQuemRecebe.paginasPermitidas.map((p) => p.chave)
           // Com a tela do caixa mas sem "Receber pagamento" ligado, também recebe como vendedor.
           const peloVendedor = corpo.origem === 'vendedor' || !operaCaixa(perfilParaAutorizar(perfilDeQuemRecebe))
+          if (!peloVendedor && voltouDoCaixaPorPrazo(o)) {
+            return {
+              erro: `O orçamento nº ${o.numero} voltou ao vendedor: o pedido nº ${(o.voltouDoRecebimento as { pedidoNumero?: string }).pedidoNumero ?? ''} passou do prazo sem pagamento. O vendedor precisa fechar de novo para o caixa receber.`,
+              status: 409,
+            }
+          }
           if (peloVendedor) {
             const liberado =
               perfilDeQuemRecebe.ehAdmin ||
@@ -2140,6 +2147,8 @@ async function rotaEspecial(
         }
         if (conferido.liberado) orcamento.descontoLiberado = conferido.liberado
         orcamento.status = 'convertido'
+        // Fechado de novo pelo vendedor: volta para o caixa.
+        delete orcamento.voltouDoRecebimento
         orcamento.pedidoVenda = gerarPedidoVenda(banco, orcamento)
         const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === (orcamento.pedidoVenda as { id: string }).id)
         if (pedido) {

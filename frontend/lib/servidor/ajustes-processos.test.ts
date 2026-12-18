@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { esperaDePagamentoVencida, horasDeEsperaRestantes, normalizarParametrosVendas, validarParametrosVendas } from '@/lib/entrega-agendada'
 import { etapaDoPedido, ROTULO_ETAPA } from '@/lib/logistica'
 import type { Banco, Registro } from '@/lib/servidor/banco-json'
-import { voltarPedidosComEsperaVencida } from './espera-pagamento'
+import { voltarPedidosComEsperaVencida, voltouDoCaixaPorPrazo } from './espera-pagamento'
 import { proximoCodigo } from './financeiro-vendas'
 import { adotarDataDaVenda, ajustarSeparacaoAposDevolucao } from './logistica'
 
@@ -85,6 +85,10 @@ describe('pedido fechado e não pago', () => {
     expect(pedido(b, 'velho')).toMatchObject({ status: 'cancelado', cancelamento: { voltouParaOrcamento: true } })
     const [o1, o2, o3] = b.orcamentos as Registro[]
     expect([o1.status, o1.pedidoVenda, (o1.voltouDoRecebimento as Registro).pedidoNumero]).toEqual(['em_aberto', undefined, '1'])
+    // Volta para o vendedor: sai do caixa até ser fechado de novo.
+    expect(voltouDoCaixaPorPrazo(o1)).toBe(true)
+    expect(voltouDoCaixaPorPrazo({ id: 'o9', status: 'em_aberto' })).toBe(false)
+    expect(voltouDoCaixaPorPrazo({ ...o1, status: 'convertido' })).toBe(false)
     expect((b.contasAReceber as Registro[])[0]).toMatchObject({ status: 'cancelado', saldoDevedor: 0 })
     // Dentro do prazo, com sinal recebido ou já pago: ficam como estão.
     expect([pedido(b, 'novo').status, pedido(b, 'sinal').status, pedido(b, 'pago').status]).toEqual([

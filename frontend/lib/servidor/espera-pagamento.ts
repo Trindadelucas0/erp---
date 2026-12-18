@@ -24,6 +24,14 @@ export function recebeuAlgo(banco: Banco, pedido: Registro): boolean {
   )
 }
 
+/**
+ * Orçamento que voltou do caixa pelo prazo de pagamento e ainda não foi fechado de novo: é do
+ * vendedor. Sai da lista do caixa e o caixa não recebe até o vendedor fechar outra vez.
+ */
+export function voltouDoCaixaPorPrazo(orcamento: Registro): boolean {
+  return (orcamento.status ?? 'em_aberto') === 'em_aberto' && !!orcamento.voltouDoRecebimento
+}
+
 /** Pedidos fechados, sem nenhum recebimento, com o prazo de espera vencido. */
 export function pedidosComEsperaVencida(banco: Banco, agora: Date): Registro[] {
   const horas = normalizarParametrosVendas(banco.parametrosVendas).horasEsperaPagamento
