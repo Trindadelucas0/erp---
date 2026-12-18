@@ -6,6 +6,7 @@ import { useParams, useSearchParams } from 'next/navigation'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { clienteHttp } from '@/services/api'
+import { useCampoSenhaSemSalvar } from '@/hooks/use-campo-senha-sem-salvar'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { blobParecePdf, dispararDownloadArquivo } from '@/lib/disparar-download-arquivo'
 import { CardPadrao } from '@/components/ui/card-padrao'
@@ -938,6 +939,7 @@ function CardProblemaNota({
 }
 
 function ConteudoDetalheEntrada() {
+  const campoSenha = useCampoSenhaSemSalvar()
   const params = useParams()
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -2552,7 +2554,7 @@ function ConteudoDetalheEntrada() {
                   <Label htmlFor="senha-criticas-f">Senha gerente</Label>
                   <input
                     id="senha-criticas-f"
-                    type="password"
+                    {...campoSenha}
                     className="mt-1 block w-full max-w-xs min-w-0 rounded-md border bg-background px-3 py-2 text-sm"
                     value={senha}
                     onChange={(e) => setSenha(e.target.value)}
@@ -2670,7 +2672,7 @@ function ConteudoDetalheEntrada() {
                   Liberar críticas (senha)
                 </Button>
                 <input
-                  type="password"
+                  {...campoSenha}
                   className="rounded-md border bg-background px-3 py-2 text-sm"
                   placeholder="Senha gerente"
                   value={senha}
@@ -3311,7 +3313,7 @@ function ConteudoDetalheEntrada() {
                       <Label htmlFor="senha-consolidar">Senha gerente</Label>
                       <input
                         id="senha-consolidar"
-                        type="password"
+                        {...campoSenha}
                         className="mt-1 block w-full max-w-xs min-w-0 rounded-md border bg-background px-3 py-2 text-sm"
                         value={senha}
                         onChange={(e) => setSenha(e.target.value)}
@@ -3694,7 +3696,7 @@ function ConteudoDetalheEntrada() {
                           <Label htmlFor="senha-desbloqueio">Senha gerente</Label>
                           <input
                             id="senha-desbloqueio"
-                            type="password"
+                            {...campoSenha}
                             className="mt-1 block w-full max-w-xs min-w-0 rounded-md border bg-background px-3 py-2 text-sm"
                             value={senhaDivergencia}
                             onChange={(e) => setSenhaDivergencia(e.target.value)}
@@ -3972,7 +3974,7 @@ function ConteudoDetalheEntrada() {
                           <Label htmlFor="senha-consolidar-contagem">Senha gerente</Label>
                           <input
                             id="senha-consolidar-contagem"
-                            type="password"
+                            {...campoSenha}
                             className="mt-1 block w-full max-w-xs min-w-0 rounded-md border bg-background px-3 py-2 text-sm"
                             value={senha}
                             onChange={(e) => setSenha(e.target.value)}
@@ -3998,7 +4000,7 @@ function ConteudoDetalheEntrada() {
                           <Label htmlFor="senha-baixar-ok">Senha gerente</Label>
                           <input
                             id="senha-baixar-ok"
-                            type="password"
+                            {...campoSenha}
                             className="mt-1 block w-full max-w-xs min-w-0 rounded-md border bg-background px-3 py-2 text-sm"
                             value={senha}
                             onChange={(e) => setSenha(e.target.value)}
@@ -4032,7 +4034,7 @@ function ConteudoDetalheEntrada() {
                           <Label htmlFor="senha-consolidar-contagem">Senha gerente</Label>
                           <input
                             id="senha-consolidar-contagem"
-                            type="password"
+                            {...campoSenha}
                             className="mt-1 block w-full max-w-xs min-w-0 rounded-md border bg-background px-3 py-2 text-sm"
                             value={senha}
                             onChange={(e) => setSenha(e.target.value)}

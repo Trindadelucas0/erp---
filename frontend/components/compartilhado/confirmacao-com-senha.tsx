@@ -7,6 +7,7 @@ import { salvarTokenReauth } from '@/lib/reauth-assinatura'
 import { InputPadrao } from '@/components/ui/input-padrao'
 import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { Button } from '@/components/ui/button'
+import { useCampoSenhaSemSalvar } from '@/hooks/use-campo-senha-sem-salvar'
 
 /** Cabeçalho que libera uma ação irreversível na API (token de uso único da senha conferida). */
 export function cabecalhoConfirmacao(tokenConfirmacao: string) {
@@ -33,6 +34,7 @@ export function ConfirmacaoComSenha({
   const [senha, setSenha] = useState('')
   const [erro, setErro] = useState('')
   const [verificando, setVerificando] = useState(false)
+  const campoSenha = useCampoSenhaSemSalvar()
 
   async function aoConfirmar() {
     if (!senha) {
@@ -84,7 +86,8 @@ export function ConfirmacaoComSenha({
 
       <InputPadrao
         rotulo="Confirme sua senha"
-        type="password"
+        name="confirmacao-senha"
+        {...campoSenha}
         value={senha}
         onChange={(e) => setSenha(e.target.value)}
         onKeyDown={(e) => e.key === 'Enter' && aoConfirmar()}

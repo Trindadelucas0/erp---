@@ -8,6 +8,7 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { InputPadrao } from '@/components/ui/input-padrao'
 import { Modal } from '@/components/ui/modal'
+import { useCampoSenhaSemSalvar } from '@/hooks/use-campo-senha-sem-salvar'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { CODIGO_DESCONTO_ACIMA, type LiberacaoDesconto } from '@/lib/descontos'
 
@@ -26,6 +27,7 @@ export function CamposLiberacaoDesconto({
   aoMudar: (v: LiberacaoDesconto) => void
   desabilitado?: boolean
 }) {
+  const campoSenha = useCampoSenhaSemSalvar()
   return (
     <fieldset className="space-y-3 rounded-md border border-amber-500/50 bg-amber-500/5 p-3">
       <legend className="px-1 text-sm font-medium">Liberação do desconto</legend>
@@ -43,8 +45,7 @@ export function CamposLiberacaoDesconto({
       <InputPadrao
         rotulo="Senha de quem libera"
         name="liberacao-senha"
-        type="password"
-        autoComplete="new-password"
+        {...campoSenha}
         value={valor.senha}
         disabled={desabilitado}
         onChange={(e) => aoMudar({ ...valor, senha: e.target.value })}

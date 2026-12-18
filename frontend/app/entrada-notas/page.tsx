@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { clienteHttp } from '@/services/api'
+import { useCampoSenhaSemSalvar } from '@/hooks/use-campo-senha-sem-salvar'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { blobParecePdf, dispararDownloadArquivo } from '@/lib/disparar-download-arquivo'
 import { CardPadrao } from '@/components/ui/card-padrao'
@@ -294,6 +295,7 @@ function tituloPainel(painel: PainelEntrada): string {
 }
 
 function ConteudoEntradaNotas() {
+  const campoSenha = useCampoSenhaSemSalvar()
   const router = useRouter()
   const searchParams = useSearchParams()
   const { perfil } = useSessaoDoUsuario()
@@ -1605,8 +1607,7 @@ function ConteudoEntradaNotas() {
           <Label htmlFor="senha-baixar-lista">Senha gerente</Label>
           <input
             id="senha-baixar-lista"
-            type="password"
-            autoComplete="new-password"
+            {...campoSenha}
             className="mt-1 block w-full rounded-md border bg-background px-3 py-2 text-sm"
             value={senhaBaixar}
             onChange={(e) => setSenhaBaixar(e.target.value)}

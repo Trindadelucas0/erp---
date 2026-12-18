@@ -3,6 +3,7 @@
 import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { CardPadrao } from '@/components/ui/card-padrao'
 import { Label } from '@/components/ui/label'
+import { useCampoSenhaSemSalvar } from '@/hooks/use-campo-senha-sem-salvar'
 
 type Props = {
   senha: string
@@ -28,6 +29,7 @@ export function AcoesConsolidarDocumental({
   jaConsolidada,
   variante = 'servico',
 }: Props) {
+  const campoSenha = useCampoSenhaSemSalvar()
   if (jaConsolidada) {
     return (
       <CardPadrao titulo="Entrada consolidada">
@@ -66,7 +68,7 @@ export function AcoesConsolidarDocumental({
           <Label htmlFor="senha-consolidar-nfse">Senha gerente</Label>
           <input
             id="senha-consolidar-nfse"
-            type="password"
+            {...campoSenha}
             className="mt-1 block w-full max-w-xs min-w-0 rounded-md border bg-background px-3 py-2 text-sm"
             value={senha}
             disabled={desabilitado || acao}
