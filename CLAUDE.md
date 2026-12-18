@@ -2,8 +2,9 @@
 
 ## Branch de trabalho
 
-- Toda programação vai para a branch `cliente/design`. Nunca para a `main`.
-- Antes de editar, commitar ou fazer push, confirme que a branch atual é `cliente/design`. Se não for, mude para ela antes de continuar.
+- Toda programação vai para a branch `frontend` do `Trindadelucas0/erp---`. Nunca para a `main`.
+- Antes de editar, commitar ou fazer push, confirme que a branch atual é `frontend`. Se não for, mude para ela antes de continuar.
+- O servidor (VPS) atualiza pela `frontend`: depois do push, rode `cd /opt/erp && sudo bash deploy/atualizar.sh` nele (veja `deploy/LEIAME.md`).
 - Antes de subir qualquer coisa (commit ou push), sempre faça um code review das mudanças e corrija os problemas encontrados.
 
 ## Design das telas
