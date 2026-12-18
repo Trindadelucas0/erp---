@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="versao_instalada">Versão instalada: %1$s. As atualizações chegam pela Play Store.</string>
+    <string name="procurar_atualizacao">Como o aplicativo se atualiza</string>
+    <string name="atualizacao_pela_loja">Este aplicativo se atualiza pela Play Store. Para forçar, abra a Play Store, procure Coletor ERP e toque em Atualizar.</string>
+</resources>

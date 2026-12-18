@@ -1,0 +1,353 @@
+/**
+ * Baixas de contas a pagar e a receber na API local.
+ *
+ *   GET  /contas-a-{pagar|receber}/para-baixar        → títulos em aberto/parcial
+ *   POST /contas-a-{pagar|receber}/baixas              → { contaId, pagoEm, itens:[{ parcelaId, valorPrincipal, valorJuros, valorMulta, valorDesconto }] }
+ *   GET  /contas-a-{pagar|receber}/historico-baixas    → todas as baixas
+ *   POST /contas-a-{pagar|receber}/baixas/:id/cancelar → desfaz a baixa
+ *
+ * Cada título tem uma parcela (parcelaId = id do título). O principal reduz o saldo;
+ * juros e multa entram no valor pago sem reduzir o saldo. Cada baixa vira um movimento
+ * financeiro na conta (banco/caixa) escolhida.
+ */
+import { alterarBanco, colecao, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { limiteValorDaPessoa } from '@/lib/servidor/regras-cargo'
+import { mensagemLimite, passaDoLimiteValor } from '@/lib/regras-cargo'
+
+type Resposta = { corpo: unknown; status?: number }
+const falha = (mensagem: string, status = 400): Resposta => ({ corpo: { mensagem }, status })
+const arred = (v: number) => Math.round(v * 100) / 100
+const num = (v: unknown) => Number(String(v ?? '').replace(',', '.')) || 0
+
+type Baixa = {
+  id: string
+  pagoEm: string
+  valorPrincipal: number
+  valorJuros: number
+  valorMulta: number
+  valorDesconto: number
+  valorTotalPago: number
+  canceladaEm: string | null
+  observacao: string | null
+  createdAt: string
+  usuario: { id: string; name: string } | null
+  conta: { id: string; nome: string } | null
+  parcelaId: string
+  numeroParcela: number
+}
+
+function hojeLocal(): string {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/**
+ * Há dois formatos de baixa gravados: o desta tela (principal, juros, multa, conta) e o curto do
+ * caixa e do crédito do cliente ({ id, data, valor, forma }). Quem lê baixas usa estas funções
+ * para enxergar os dois do mesmo jeito.
+ */
+export const ehBaixaDoCaixa = (b: Record<string, unknown>) => typeof b.valorPrincipal !== 'number'
+export const dataDaBaixa = (b: Record<string, unknown>) => String(b.pagoEm ?? b.data ?? '').slice(0, 10)
+export const valorDaBaixa = (b: Record<string, unknown>) => num(b.valorTotalPago ?? b.valor)
+export const baixaCancelada = (b: Record<string, unknown>) => !!b.canceladaEm || b.cancelada === true
+
+function baixaCompleta(b: Record<string, unknown>, tituloId: string): Baixa & { forma: string | null; doCaixa: boolean } {
+  const doCaixa = ehBaixaDoCaixa(b)
+  return {
+    ...(b as unknown as Baixa),
+    pagoEm: dataDaBaixa(b),
+    valorPrincipal: doCaixa ? num(b.valor) : num(b.valorPrincipal),
+    valorJuros: num(b.valorJuros),
+    valorMulta: num(b.valorMulta),
+    valorDesconto: num(b.valorDesconto),
+    valorTotalPago: valorDaBaixa(b),
+    canceladaEm: (b.canceladaEm as string | null | undefined) ?? null,
+    observacao: (b.observacao as string | null | undefined) ?? null,
+    createdAt: String(b.createdAt ?? dataDaBaixa(b)),
+    usuario: (b.usuario as Baixa['usuario'] | undefined) ?? null,
+    conta: (b.conta as Baixa['conta'] | undefined) ?? null,
+    parcelaId: String(b.parcelaId ?? tituloId),
+    numeroParcela: Number(b.numeroParcela) || 1,
+    forma: b.forma ? String(b.forma) : null,
+    doCaixa,
+  }
+}
+
+function statusPeloSaldo(t: Registro): string {
+  const saldo = num(t.saldoDevedor)
+  const pago = num(t.valorPagoPrincipal)
+  if (saldo <= 0.004) return 'pago'
+  return pago > 0 ? 'parcial' : 'aberto'
+}
+
+/**
+ * Baixa automática de um título a receber pago por boleto (o banco avisou ou a consulta mostrou).
+ * O que vier acima do saldo entra como juros; o dinheiro vai para a conta do parâmetro de boleto.
+ */
+export function baixarTituloPorBoleto(
+  banco: Banco,
+  t: Registro,
+  dados: { valorRecebido: number | null; data: string; contaEmpresa: Registro; observacao: string }
+): string | null {
+  if (t.status !== 'aberto' && t.status !== 'parcial') return null
+  const saldo = arred(num(t.saldoDevedor))
+  const recebido = dados.valorRecebido != null && dados.valorRecebido > 0 ? arred(dados.valorRecebido) : saldo
+  const principal = Math.min(saldo, recebido)
+  if (principal <= 0) return null
+  const juros = arred(Math.max(0, recebido - principal))
+  const baixa: Baixa = {
+    id: novoId(),
+    pagoEm: dados.data,
+    valorPrincipal: principal,
+    valorJuros: juros,
+    valorMulta: 0,
+    valorDesconto: 0,
+    valorTotalPago: arred(principal + juros),
+    canceladaEm: null,
+    observacao: dados.observacao,
+    createdAt: new Date().toISOString(),
+    usuario: { id: 'sistema', name: 'Baixa automática do boleto' },
+    conta: { id: String(dados.contaEmpresa.id), nome: String(dados.contaEmpresa.nome ?? dados.contaEmpresa.descricao ?? '') },
+    parcelaId: String(t.id),
+    numeroParcela: 1,
+  }
+  t.baixas = [...((t.baixas as Baixa[] | undefined) ?? []), baixa]
+  t.valorPagoPrincipal = arred(num(t.valorPagoPrincipal) + principal)
+  t.saldoDevedor = arred(saldo - principal)
+  t.totalJurosBaixas = arred(num(t.totalJurosBaixas) + juros)
+  t.status = statusPeloSaldo(t)
+  t.updatedAt = new Date().toISOString()
+  registrarMovimento(banco, {
+    tipo: 'entrada',
+    contaId: String(dados.contaEmpresa.id),
+    valor: baixa.valorTotalPago,
+    data: dados.data,
+    descricao: `Boleto ${t.codigo}${t.numeroDocumento ? ` (${t.numeroDocumento})` : ''} — ${(t.pessoa as { nome?: string } | null)?.nome ?? ''}`,
+    origem: 'contas-a-receber',
+    origemId: baixa.id,
+  })
+  return baixa.id
+}
+
+export async function tratarBaixas(metodo: string, segmentos: string[], corpo: Record<string, unknown>, usuario: Registro): Promise<Resposta | null> {
+  const [recurso, acao, id, sub] = segmentos
+  if (recurso !== 'contas-a-pagar' && recurso !== 'contas-a-receber') return null
+  const nomeColecao = recurso === 'contas-a-pagar' ? 'contasAPagar' : 'contasAReceber'
+  const chaveId = recurso === 'contas-a-pagar' ? 'contaPagarId' : 'contaReceberId'
+
+  if (metodo === 'GET' && acao === 'para-baixar') {
+    const banco = await lerBanco()
+    const contas = colecao(banco, nomeColecao)
+      .filter((t) => t.status === 'aberto' || t.status === 'parcial')
+      .sort((a, b) => String(a.vencimento).localeCompare(String(b.vencimento)))
+      .map((t) => ({ ...t, parcelaId: t.id }))
+    return { corpo: { contas } }
+  }
+
+  if (metodo === 'GET' && acao === 'historico-baixas') {
+    const banco = await lerBanco()
+    const baixas = colecao(banco, nomeColecao)
+      .flatMap((t) =>
+        ((t.baixas as Record<string, unknown>[] | undefined) ?? []).map((b) => ({
+          ...baixaCompleta(b, String(t.id)),
+          [chaveId]: t.id,
+          codigo: t.codigo,
+          codigoExibicao: t.codigoExibicao ?? t.codigo,
+          numeroDocumento: t.numeroDocumento ?? null,
+          pessoa: t.pessoa ?? null,
+          origem: t.origem ?? 'manual',
+          statusConta: t.status,
+          valorTotalTitulo: num(t.valorTotal),
+          valorPagoPrincipalTitulo: num(t.valorPagoPrincipal),
+          saldoDevedorTitulo: num(t.saldoDevedor),
+          totalJurosBaixas: num(t.totalJurosBaixas),
+          totalMultaBaixas: num(t.totalMultaBaixas),
+        }))
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    return { corpo: { baixas } }
+  }
+
+  if (metodo === 'POST' && acao === 'baixas' && !id) {
+    const itens = Array.isArray(corpo.itens) ? (corpo.itens as Record<string, unknown>[]) : []
+    if (!itens.length) return falha('Selecione ao menos um título.')
+    const contaId = String(corpo.contaId ?? '')
+    const pagoEm = String(corpo.pagoEm || hojeLocal()).slice(0, 10)
+    return alterarBanco((banco): Resposta => {
+      const contaEmpresa = colecao(banco, 'contas').find((c) => c.id === contaId)
+      if (!contaEmpresa) return falha('Escolha a conta (banco/caixa) da baixa.')
+      const titulos = colecao(banco, nomeColecao)
+      // Confere tudo antes de gravar: ou baixa todos, ou nenhum.
+      for (const item of itens) {
+        const t = titulos.find((x) => x.id === item.parcelaId)
+        if (!t) return falha('Título não encontrado.', 404)
+        if (t.status !== 'aberto' && t.status !== 'parcial') return falha(`O título ${t.codigo} não está em aberto.`, 409)
+        const principal = num(item.valorPrincipal)
+        if (principal <= 0) return falha(`Informe o principal do título ${t.codigo}.`)
+        if (principal > num(t.saldoDevedor) + 0.009) return falha(`O principal do título ${t.codigo} passa do saldo (${num(t.saldoDevedor).toFixed(2)}).`)
+        if (num(item.valorJuros) < 0 || num(item.valorMulta) < 0) return falha('Juros e multa não podem ser negativos.')
+        // Limite do cargo: vale pelo valor total da conta (não dá para driblar com baixas parciais).
+        if (recurso === 'contas-a-pagar') {
+          const limite = limiteValorDaPessoa(banco, usuario, 'pagamento')
+          const valorConta = num(t.valorTotal) || principal
+          if (limite != null && passaDoLimiteValor(valorConta, limite)) return falha(`Conta ${t.codigo}: ${mensagemLimite('pagamento', valorConta, limite)}`, 403)
+        }
+      }
+      const feitas: Baixa[] = []
+      for (const item of itens) {
+        const t = titulos.find((x) => x.id === item.parcelaId)!
+        const principal = arred(num(item.valorPrincipal))
+        const juros = arred(num(item.valorJuros))
+        const multa = arred(num(item.valorMulta))
+        const desconto = arred(num(item.valorDesconto))
+        const baixa: Baixa = {
+          id: novoId(),
+          pagoEm,
+          valorPrincipal: principal,
+          valorJuros: juros,
+          valorMulta: multa,
+          valorDesconto: desconto,
+          valorTotalPago: arred(principal + juros + multa - desconto),
+          canceladaEm: null,
+          observacao: corpo.observacao ? String(corpo.observacao) : null,
+          createdAt: new Date().toISOString(),
+          usuario: { id: String(usuario.id), name: String(usuario.nome ?? '') },
+          conta: { id: String(contaEmpresa.id), nome: String(contaEmpresa.nome ?? contaEmpresa.descricao ?? '') },
+          parcelaId: t.id,
+          numeroParcela: 1,
+        }
+        t.baixas = [...((t.baixas as Baixa[] | undefined) ?? []), baixa]
+        t.valorPagoPrincipal = arred(num(t.valorPagoPrincipal) + principal)
+        t.saldoDevedor = arred(num(t.saldoDevedor) - principal)
+        t.totalJurosBaixas = arred(num(t.totalJurosBaixas) + juros)
+        t.totalMultaBaixas = arred(num(t.totalMultaBaixas) + multa)
+        t.status = statusPeloSaldo(t)
+        t.updatedAt = new Date().toISOString()
+        registrarMovimento(banco, {
+          tipo: recurso === 'contas-a-receber' ? 'entrada' : 'saida',
+          contaId: String(contaEmpresa.id),
+          valor: baixa.valorTotalPago,
+          data: pagoEm,
+          descricao: `Baixa ${t.codigo}${t.numeroDocumento ? ` (${t.numeroDocumento})` : ''} — ${(t.pessoa as { nome?: string } | null)?.nome ?? ''}`,
+          origem: recurso,
+          origemId: baixa.id,
+        })
+        feitas.push(baixa)
+      }
+      return { corpo: { ok: true, baixas: feitas }, status: 201 }
+    })
+  }
+
+  if (metodo === 'POST' && acao === 'baixas' && id && sub === 'cancelar') {
+    return alterarBanco((banco): Resposta => {
+      for (const t of colecao(banco, nomeColecao)) {
+        const baixa = ((t.baixas as Baixa[] | undefined) ?? []).find((b) => b.id === id)
+        if (!baixa) continue
+        if (baixa.canceladaEm) return falha('Esta baixa já foi cancelada.', 409)
+        const limiteEstorno = limiteValorDaPessoa(banco, usuario, 'estorno')
+        if (limiteEstorno != null && passaDoLimiteValor(num(baixa.valorTotalPago), limiteEstorno)) {
+          return falha(`Título ${t.codigo}: ${mensagemLimite('estorno', num(baixa.valorTotalPago), limiteEstorno)}`, 403)
+        }
+        // Baixa do caixa ou do crédito do cliente: o dinheiro entrou com a venda, não por esta tela.
+        if (ehBaixaDoCaixa(baixa as unknown as Record<string, unknown>)) {
+          return falha(
+            `A baixa do título ${t.codigo} veio do caixa (venda ou crédito do cliente) e não pode ser estornada aqui. Para desfazer a venda, registre a devolução (Vendas › Devolução de vendas).`,
+            409
+          )
+        }
+        // Baixa já conciliada com o extrato: o estorno deixaria a linha do banco ligada a um
+        // pagamento que não vale mais. Primeiro desvincula, depois estorna.
+        if (colecao(banco, 'movimentacoesFinanceiras').some((m) => m.origemId === baixa.id && !!m.conciliacaoId)) {
+          return falha(
+            `A baixa do título ${t.codigo} já foi conciliada com o extrato do banco. Desvincule a conciliação (Financeiro › Conciliação bancária) antes de estornar.`,
+            409
+          )
+        }
+        baixa.canceladaEm = new Date().toISOString()
+        t.valorPagoPrincipal = arred(num(t.valorPagoPrincipal) - baixa.valorPrincipal)
+        t.saldoDevedor = arred(num(t.saldoDevedor) + baixa.valorPrincipal)
+        t.totalJurosBaixas = arred(num(t.totalJurosBaixas) - baixa.valorJuros)
+        t.totalMultaBaixas = arred(num(t.totalMultaBaixas) - baixa.valorMulta)
+        t.status = statusPeloSaldo(t)
+        t.updatedAt = new Date().toISOString()
+        registrarMovimento(banco, {
+          tipo: recurso === 'contas-a-receber' ? 'saida' : 'entrada',
+          contaId: baixa.conta?.id ?? '',
+          valor: baixa.valorTotalPago,
+          data: hojeLocal(),
+          descricao: `Estorno da baixa ${t.codigo}`,
+          origem: recurso,
+          origemId: baixa.id,
+        })
+        return { corpo: { ok: true, baixa } }
+      }
+      return falha('Baixa não encontrada.', 404)
+    })
+  }
+
+  return null
+}
+
+/** Movimentações financeiras e fluxo de caixa (a partir das baixas). */
+export async function tratarConsultasFinanceiras(metodo: string, caminho: string, params: URLSearchParams): Promise<Resposta | null> {
+  if (metodo !== 'GET' || (caminho !== 'movimentacoes-financeiras' && caminho !== 'fluxo-de-caixa')) return null
+  const banco = await lerBanco()
+  const contaId = params.get('contaEmpresaId') || ''
+  const de = params.get('dataDe') || '0000-01-01'
+  const ate = params.get('dataAte') || '9999-12-31'
+  const contas = colecao(banco, 'contas')
+  const movimentos = colecao(banco, 'movimentacoesFinanceiras')
+    .filter((m) => (!contaId || m.contaId === contaId) && String(m.data) >= de && String(m.data) <= ate)
+    .sort((a, b) => String(a.data).localeCompare(String(b.data)) || String(a.createdAt).localeCompare(String(b.createdAt)))
+
+  if (caminho === 'movimentacoes-financeiras') {
+    const q = (params.get('q') ?? '').toLowerCase()
+    const conciliada = params.get('conciliada')
+    const lista = movimentos
+      .filter((m) => !conciliada || (m.conciliada === true) === (conciliada === 'sim'))
+      .map((m) => ({
+        id: m.id,
+        data: m.data,
+        contaNome: String(contas.find((c) => c.id === m.contaId)?.nome ?? ''),
+        origem: movimentoDeRecebimento(m) ? 'receber' : 'pagar',
+        documento: null,
+        descricao: String(m.descricao ?? ''),
+        pessoa: null,
+        valor: m.tipo === 'entrada' ? num(m.valor) : -num(m.valor),
+        conciliada: m.conciliada === true,
+      }))
+      .filter((m) => !q || `${m.descricao} ${m.contaNome}`.toLowerCase().includes(q))
+      .reverse()
+    return { corpo: { movimentacoes: lista } }
+  }
+
+  const porDia = new Map<string, { entradas: number; saidas: number }>()
+  for (const m of movimentos) {
+    const d = porDia.get(String(m.data)) ?? { entradas: 0, saidas: 0 }
+    if (m.tipo === 'entrada') d.entradas += num(m.valor)
+    else d.saidas += num(m.valor)
+    porDia.set(String(m.data), d)
+  }
+  let acumulado = 0
+  const dias = [...porDia.entries()].map(([data, d]) => {
+    const saldo = arred(d.entradas - d.saidas)
+    acumulado = arred(acumulado + saldo)
+    return { data, entradas: arred(d.entradas), saidas: arred(d.saidas), saldo, saldoAcumulado: acumulado }
+  })
+  return { corpo: { dias } }
+}
+
+/** Origem da movimentação do Pix recebido no caixa (entra direto na conta do banco). */
+export const ORIGEM_PIX_CAIXA = 'pix-caixa'
+
+/** Movimentação que veio de recebimento (e não de pagamento). */
+export function movimentoDeRecebimento(m: Registro): boolean {
+  return m.origem === 'contas-a-receber' || m.origem === 'turno-caixa' || m.origem === ORIGEM_PIX_CAIXA
+}
+
+export function registrarMovimento(
+  banco: Banco,
+  m: { tipo: 'entrada' | 'saida'; contaId: string; valor: number; data: string; descricao: string; origem: string; origemId: string }
+) {
+  colecao(banco, 'movimentacoesFinanceiras').push({ id: novoId(), ...m, createdAt: new Date().toISOString() })
+}

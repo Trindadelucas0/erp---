@@ -1,0 +1,12 @@
+frontend/node_modules/
+frontend/.next/
+frontend/tsconfig.tsbuildinfo
+frontend/.env*
+# Endereço público gravado pelo instalador do servidor
+/.env
+!.env.example
+# Banco JSON local (dados ficam só nesta máquina)
+frontend/dados/
+*.log
+.DS_Store
+Thumbs.db

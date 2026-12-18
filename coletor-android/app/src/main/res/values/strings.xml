@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nome_do_app">Coletor ERP</string>
+    <string name="endereco_padrao" translatable="false">https://conexaoatacadista.tech/separacao/missao</string>
+    <string name="configuracao">Configuração do coletor</string>
+    <string name="tentar_de_novo">Tentar de novo</string>
+    <string name="abrir_configuracao">Abrir a configuração</string>
+    <string name="sem_conexao">Não foi possível abrir o sistema em %1$s.\n\nConfira o Wi-Fi e tente de novo.\n\nDetalhe: %2$s</string>
+    <string name="rotulo_endereco">Endereço do sistema (começa com https://)</string>
+    <string name="erro_endereco">O endereço precisa começar com https://</string>
+    <string name="rotulo_leitor_direto">Leitura direta do leitor (sem teclado)</string>
+    <string name="ajuda_leitor_direto">Ligada: o leitor avisa o aplicativo e a leitura vale com o foco em qualquer lugar. No aparelho, deixe a saída do leitor só como aviso (broadcast/intent) e desligue a saída por teclado, para a leitura não chegar duas vezes. Desligada: só vale o leitor em modo teclado.</string>
+    <string name="ultima_leitura_nenhuma">Teste do leitor: bipe um código com esta tela aberta. Última leitura recebida: nenhuma.</string>
+    <string name="ultima_leitura">Teste do leitor: última leitura recebida: %1$s</string>
+    <string name="configurar_zebra">Configurar leitor Zebra (DataWedge)</string>
+    <string name="zebra_pedido_enviado">Pedido enviado ao DataWedge. Bipe um código para testar. Em aparelho de outra marca, nada muda.</string>
+    <string name="rotulo_acao_propria">Aviso próprio do leitor (ação), para marca fora da lista — opcional</string>
+    <string name="rotulo_extra_proprio">Nome do dado no aviso (extra) — opcional</string>
+    <string name="rotulo_travar">Prender o aplicativo na tela</string>
+    <string name="ajuda_travar">Ligado: o operador não sai do aplicativo sem destravar (o Android pede uma confirmação na primeira vez). Para voltar a esta configuração, aperte Voltar 5 vezes seguidas.</string>
+    <string name="salvar">Salvar</string>
+    <string name="configuracao_salva">Configuração salva.</string>
+    <string name="sair_da_conta">Sair da conta neste aparelho</string>
+    <string name="conta_removida">Conta removida deste aparelho. O sistema vai pedir o login de novo.</string>
+    <string name="atualizacao_titulo">Atualização do aplicativo</string>
+    <string name="atualizacao_pergunta">A versão %1$s já foi baixada.\n\nInstalar agora? O aplicativo fecha por alguns segundos; se não reabrir sozinho, toque no ícone dele. O login e as leituras guardadas continuam.</string>
+    <string name="atualizacao_obrigatoria">A versão %1$s é obrigatória: esta versão do aplicativo não é mais aceita pelo sistema.\n\nToque em Instalar agora. O aplicativo fecha por alguns segundos; se não reabrir sozinho, toque no ícone dele. O login e as leituras guardadas continuam.</string>
+    <string name="atualizacao_instalar">Instalar agora</string>
+    <string name="atualizacao_depois">Depois</string>
+    <string name="atualizacao_em_dia">O aplicativo já está na versão mais nova.</string>
+    <string name="atualizacao_falhou">Não foi possível atualizar o aplicativo: %1$s</string>
+    <string name="versao_instalada">Versão instalada: %1$s. O aplicativo procura versão nova sozinho ao abrir e a cada 30 minutos.</string>
+    <string name="procurar_atualizacao">Procurar atualização agora</string>
+    <string name="canal_convocacao">Convocações (nova missão)</string>
+    <string name="canal_ativo">Coletor ativo</string>
+    <string name="ativo_titulo">Coletor ativo</string>
+    <string name="ativo_texto">Aguardando convocação. Toque para abrir.</string>
+    <string name="senha_pedir">Senha da configuração</string>
+    <string name="senha_entrar">Entrar</string>
+    <string name="senha_errada">Senha errada.</string>
+    <string name="senha_esqueci">Esqueceu a senha? Em Ajustes do Android › Aplicativos › Coletor ERP › Armazenamento, limpe os dados do aplicativo: a configuração volta ao padrão e a senha some.</string>
+    <string name="senha_sem">Esta configuração está sem senha: qualquer pessoa com o aparelho pode mudar o endereço do sistema. Defina uma senha de supervisor abaixo.</string>
+    <string name="senha_com">Esta configuração está protegida por senha.</string>
+    <string name="senha_nova">Nova senha da configuração (4 a 12 números) — vazio mantém como está</string>
+    <string name="senha_invalida">A senha precisa ter de 4 a 12 números.</string>
+    <string name="senha_tirar">Tirar a senha da configuração</string>
+    <string name="senha_tirada">Senha removida. A configuração ficou sem proteção.</string>
+</resources>

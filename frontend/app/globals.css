@@ -1,0 +1,367 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.553 0.195 38.402);
+  --primary-foreground: oklch(0.98 0.016 73.684);
+  --secondary: oklch(0.967 0.001 286.375);
+  --muted: oklch(0.97 0 0);
+  --border: oklch(0.78 0 0);
+  --radius: 0.45rem;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --secondary-foreground: oklch(0.21 0.006 285.885);
+  --muted-foreground: oklch(0.48 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --input: oklch(0.80 0.012 50);
+  --ring: oklch(0.708 0 0);
+  --chart-1: oklch(0.837 0.128 66.29);
+  --chart-2: oklch(0.705 0.213 47.604);
+  --chart-3: oklch(0.646 0.222 41.116);
+  --chart-4: oklch(0.553 0.195 38.402);
+  --chart-5: oklch(0.47 0.157 37.304);
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.646 0.222 41.116);
+  --sidebar-primary-foreground: oklch(0.98 0.016 73.684);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
+}
+
+.dark {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --primary: oklch(0.47 0.157 37.304);
+  --secondary: oklch(0.274 0.006 286.033);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary-foreground: oklch(0.98 0.016 73.684);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.78 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 22%);
+  --input: oklch(1 0 0 / 28%);
+  --ring: oklch(0.556 0 0);
+  --chart-1: oklch(0.837 0.128 66.29);
+  --chart-2: oklch(0.705 0.213 47.604);
+  --chart-3: oklch(0.646 0.222 41.116);
+  --chart-4: oklch(0.553 0.195 38.402);
+  --chart-5: oklch(0.47 0.157 37.304);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.705 0.213 47.604);
+  --sidebar-primary-foreground: oklch(0.98 0.016 73.684);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 22%);
+  --sidebar-ring: oklch(0.556 0 0);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --color-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --font-heading: var(--font-sans);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --radius-lg: var(--radius);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+  button:not(:disabled), [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+  html {
+    font-size: 14px;
+    @apply font-sans;
+  }
+
+  select option {
+    background-color: var(--background);
+    color: var(--foreground);
+  }
+
+  /* Item de grade pode encolher até a largura da coluna: sem isto, um campo com texto longo
+     (ex.: lista de opções) alarga a coluna e o conteúdo sai da tela no celular. */
+  .grid > * {
+    min-width: 0;
+  }
+
+  /* Celular: letra do tamanho normal de leitura (no computador a tela é mais densa, 14px). */
+  @media (max-width: 767px) {
+    html {
+      font-size: 16px;
+    }
+  }
+
+  /* Tela de toque: botões, campos e links-botão com altura boa para o dedo (44px). */
+  @media (pointer: coarse) {
+    button:not([role='switch']):not([role='checkbox']):not([role='radio']):not([role='tab']),
+    [role='button'],
+    select,
+    input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']) {
+      min-height: 2.75rem;
+    }
+
+    button:not([role='switch']):not([role='checkbox']):not([role='radio']):not([role='tab']) {
+      min-width: 2.75rem;
+    }
+
+    input[type='checkbox'],
+    input[type='radio'] {
+      min-width: 1.25rem;
+      min-height: 1.25rem;
+    }
+  }
+}
+
+/* Celular: campo com letra de 16px, senão o iPhone dá zoom na tela ao tocar no campo.
+   Botão com texto comprido quebra em duas linhas em vez de sair da tela. */
+@media (max-width: 767px) {
+  [data-slot='button'] {
+    height: auto;
+    max-width: 100%;
+    padding-block: 0.375rem;
+    white-space: normal;
+  }
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* Viewport da GradeRolavel: esconde a barra nativa (overlay do Windows) e deixa a barra desenhada. */
+.grade-rolavel-viewport {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.grade-rolavel-viewport::-webkit-scrollbar {
+  display: none;
+  height: 0;
+  width: 0;
+}
+
+/* Primeira coluna (produto) fica visível enquanto desliza as outras. */
+.grade-rolavel-viewport table th:first-child,
+.grade-rolavel-viewport table td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--card);
+  box-shadow: 4px 0 8px -4px color-mix(in oklch, var(--foreground) 18%, transparent);
+}
+
+.grade-rolavel-viewport table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--card);
+}
+
+.grade-rolavel-viewport table thead th:first-child {
+  z-index: 3;
+}
+
+/* Uma faixa por item (Precificar legado / LinhaRolavel): esconde a barra nativa. */
+.grade-linha-viewport {
+  min-width: 0;
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.grade-linha-viewport::-webkit-scrollbar {
+  display: none;
+  height: 0;
+}
+
+/* Coluna produto fixa na Grade da nota (Precificar) com GradeRolavel única. */
+.grade-rolavel-viewport .grade-fixo-esquerda {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--card);
+  box-shadow: 4px 0 8px -4px color-mix(in oklch, var(--foreground) 18%, transparent);
+}
+
+/* Impressão do orçamento: só o documento (folha branca), sem a tela do sistema. */
+.documento-impressao {
+  display: none;
+}
+
+@media print {
+  body:has(> .documento-impressao) > :not(.documento-impressao) {
+    display: none !important;
+  }
+
+  body:has(> .documento-impressao) {
+    background: #fff !important;
+  }
+
+  .documento-impressao {
+    display: block;
+  }
+}
+/* ---------------------------------------------------------------------------------------------
+   Modo coletor (app Android da logística, ou ?coletor=1): telas pensadas para a mão e o polegar.
+   A barra de cima da casca já diz em que tela a pessoa está, então o título da página some.
+   --------------------------------------------------------------------------------------------- */
+[data-modo='coletor'] main h1,
+[data-modo='coletor'] main h1 + p {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Alvos de toque de pelo menos 44 px e texto de 16 px nos campos (menor que isso o Android dá zoom ao focar). */
+[data-modo='coletor'] main :is(button, [role='button'], a[data-slot='button'], select, summary),
+[data-modo='coletor'] main input:not([type='checkbox']):not([type='radio']) {
+  min-height: 2.75rem;
+}
+[data-modo='coletor'] main :is(input, select, textarea) {
+  font-size: 1rem;
+}
+[data-modo='coletor'] main input:is([type='checkbox'], [type='radio']) {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+/* Tabelas largas: rolam de lado dentro do próprio quadro, com a primeira coluna sempre à vista. */
+[data-modo='coletor'] main table {
+  font-size: 0.9375rem;
+}
+[data-modo='coletor'] main :is(th, td) {
+  padding-inline: 0.5rem;
+}
+
+/* Minha missão: a tela pisca verde a cada leitura certa (some sozinha, não recebe toque). */
+.piscada-leitura-certa {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  background: rgb(16 185 129 / 0.45);
+  animation: piscada-leitura 0.45s ease-out forwards;
+}
+@keyframes piscada-leitura {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* Modo coletor: listas em tabela viram cartões (a casca escreve o nome da coluna em cada célula). */
+[data-modo='coletor'] main table[data-cartoes] {
+  display: block;
+  width: 100%;
+  min-width: 0 !important;
+  border: 0;
+}
+[data-modo='coletor'] main table[data-cartoes] thead {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+[data-modo='coletor'] main table[data-cartoes] tbody {
+  display: block;
+}
+[data-modo='coletor'] main table[data-cartoes] tbody tr {
+  display: block;
+  margin-bottom: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 2px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--card);
+}
+[data-modo='coletor'] main table[data-cartoes] tbody td {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: auto;
+  padding: 0.25rem 0;
+  border: 0;
+  text-align: right;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+[data-modo='coletor'] main table[data-cartoes] tbody td[data-rotulo]::before {
+  content: attr(data-rotulo);
+  flex-shrink: 0;
+  max-width: 45%;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-align: left;
+  color: var(--muted-foreground);
+}
+[data-modo='coletor'] main table[data-cartoes] tbody td[data-rotulo='']::before {
+  content: none;
+}

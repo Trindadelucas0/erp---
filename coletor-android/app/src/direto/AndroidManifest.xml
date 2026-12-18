@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Só na versão instalada por fora da loja: atualização do próprio app, baixada do servidor do sistema. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- A convocação acende a tela bloqueada. Na loja o Google reserva isto a apps de alarme e chamada. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+
+    <application>
+        <receiver
+            android:name=".InstalacaoReceiver"
+            android:exported="false" />
+    </application>
+</manifest>
