@@ -192,6 +192,30 @@ describe('títulos lançados pela tela', () => {
     expect(noBanco('contasAPagar', id)).toMatchObject({ status: 'aberto', saldoDevedor: 120, valorPagoPrincipal: 0 })
     expect((await chamar('DELETE', `/contas-a-pagar/${id}`, undefined, { confirmar: 'adm' })).status).toBe(200)
   })
+
+  it('conta parcelada ou mensal lança todas de uma vez, cada uma com código, vencimento e saldo', async () => {
+    const base = { pessoaId: 'f1', planoFinanceiroId: 'pl-desp', vencimento: '2027-01-31', numeroDocumento: 'NF 10', status: 'pago', saldoDevedor: 0 }
+    const parcelada = await chamar('POST', '/contas-a-pagar/lote', { ...base, valorTotal: 100, repeticao: 'parcelar', quantidade: 3 })
+    expect(parcelada.status).toBe(201)
+    const contas = parcelada.json.contas as { id: string; codigo: string }[]
+    expect(contas).toHaveLength(3)
+    expect(new Set(contas.map((c) => c.codigo)).size).toBe(3)
+    expect(contas.map((c) => noBanco('contasAPagar', c.id))).toMatchObject([
+      { vencimento: '2027-01-31', valorTotal: 33.33, saldoDevedor: 33.33, status: 'aberto', numeroDocumento: 'NF 10 · 1/3', origem: 'manual', pessoa: { nome: 'Cimentos Beta Ltda' } },
+      { vencimento: '2027-02-28', valorTotal: 33.33, saldoDevedor: 33.33, status: 'aberto', numeroDocumento: 'NF 10 · 2/3' },
+      { vencimento: '2027-03-31', valorTotal: 33.34, saldoDevedor: 33.34, status: 'aberto', numeroDocumento: 'NF 10 · 3/3' },
+    ])
+
+    const mensal = await chamar('POST', '/contas-a-pagar/lote', { ...base, numeroDocumento: '', valorTotal: 250, repeticao: 'mensal', quantidade: 2 })
+    expect((mensal.json.contas as { valorTotal: number; numeroDocumento: string }[]).map((c) => [c.valorTotal, c.numeroDocumento])).toEqual([[250, '1/2'], [250, '2/2']])
+
+    // Sem fornecedor, sem plano, quantidade fora da faixa ou valor que não fecha: nada é gravado.
+    const antes = (await chamar('GET', '/contas-a-pagar')).json.contas as unknown[]
+    for (const errado of [{ pessoaId: '' }, { planoFinanceiroId: '' }, { quantidade: 1 }, { quantidade: 61 }, { valorTotal: 0 }, { valorTotal: 0.02 }, { vencimento: '' }, { repeticao: 'unica' }]) {
+      expect((await chamar('POST', '/contas-a-pagar/lote', { ...base, valorTotal: 100, repeticao: 'parcelar', quantidade: 3, ...errado })).status).toBe(400)
+    }
+    expect((await chamar('GET', '/contas-a-pagar')).json.contas).toHaveLength(antes.length)
+  })
 })
 
 describe('baixa do caixa', () => {

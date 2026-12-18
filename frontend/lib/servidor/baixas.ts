@@ -14,7 +14,8 @@ import { alterarBanco, colecao, lerBanco, novoId, type Banco, type Registro } fr
 import { limiteValorDaPessoa } from '@/lib/servidor/regras-cargo'
 import { mensagemLimite, passaDoLimiteValor } from '@/lib/regras-cargo'
 import { formaDoTitulo } from '@/lib/contas-a-receber'
-import { filtrarBaixas } from '@/lib/servidor/titulos'
+import { completarTituloNovo, filtrarBaixas } from '@/lib/servidor/titulos'
+import { MAXIMO_DE_REPETICOES, contasDaRepeticao } from '@/lib/contas-a-pagar'
 
 type Resposta = { corpo: unknown; status?: number }
 const falha = (mensagem: string, status = 400): Resposta => ({ corpo: { mensagem }, status })
@@ -182,6 +183,60 @@ export async function tratarBaixas(
   if (recurso !== 'contas-a-pagar' && recurso !== 'contas-a-receber') return null
   const nomeColecao = recurso === 'contas-a-pagar' ? 'contasAPagar' : 'contasAReceber'
   const chaveId = recurso === 'contas-a-pagar' ? 'contaPagarId' : 'contaReceberId'
+
+  // Conta parcelada ou que se repete todo mês: grava todas de uma vez (ou nenhuma).
+  if (metodo === 'POST' && recurso === 'contas-a-pagar' && acao === 'lote' && !id) {
+    const repeticao = corpo.repeticao === 'mensal' ? 'mensal' : corpo.repeticao === 'parcelar' ? 'parcelar' : ''
+    if (!repeticao) return falha('Escolha se a conta é parcelada ou se repete todo mês.')
+    const quantidade = Math.floor(num(corpo.quantidade))
+    if (quantidade < 2 || quantidade > MAXIMO_DE_REPETICOES) return falha(`A quantidade precisa ficar entre 2 e ${MAXIMO_DE_REPETICOES}.`)
+    const valor = arred(num(corpo.valorTotal))
+    if (valor <= 0) return falha('Informe o valor da conta.')
+    const primeiro = String(corpo.vencimento ?? '').slice(0, 10)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(primeiro) || Number.isNaN(Date.parse(primeiro))) return falha('Informe o primeiro vencimento.')
+    const tipo = corpo.tipo === 'tributos' ? 'tributos' : 'duplicata'
+    if (!corpo.pessoaId && tipo !== 'tributos') return falha('Escolha o fornecedor.')
+    if (!corpo.planoFinanceiroId) return falha('Escolha o plano financeiro.')
+    const partes = contasDaRepeticao(valor, primeiro, repeticao, quantidade)
+    if (partes.some((p) => p.valor <= 0)) return falha('O valor é pequeno demais para tantas parcelas.')
+    const texto = (v: unknown) => (v == null || String(v).trim() === '' ? null : String(v).trim())
+    return alterarBanco((banco): Resposta => {
+      const lista = colecao(banco, 'contasAPagar')
+      const agora = new Date().toISOString()
+      const lancamentoEmLoteId = novoId()
+      const criadas: Registro[] = []
+      for (const parte of partes) {
+        const novo: Registro = {
+          id: novoId(),
+          createdAt: agora,
+          updatedAt: agora,
+          ativo: true,
+          tipo,
+          tipoTributo: tipo === 'tributos' ? texto(corpo.tipoTributo) : null,
+          codigoReceita: tipo === 'tributos' ? texto(corpo.codigoReceita) : null,
+          numeroReferencia: tipo === 'tributos' ? texto(corpo.numeroReferencia) : null,
+          pessoaId: texto(corpo.pessoaId),
+          planoFinanceiroId: texto(corpo.planoFinanceiroId),
+          numeroDocumento: [texto(corpo.numeroDocumento), parte.rotulo].filter(Boolean).join(' · ') || null,
+          dataEmissao: texto(corpo.dataEmissao),
+          vencimento: parte.vencimento,
+          valorTotal: parte.valor,
+          valorDesconto: 0,
+          valorJuros: 0,
+          valorMulta: 0,
+          valorImpostoRetido: 0,
+          observacao: texto(corpo.observacao),
+          meioPagamento: texto(corpo.meioPagamento),
+          linhaDigitavel: null,
+          lancamentoEmLoteId,
+        }
+        completarTituloNovo(banco, 'contasAPagar', novo)
+        lista.push(novo)
+        criadas.push(novo)
+      }
+      return { corpo: { contas: criadas }, status: 201 }
+    })
+  }
 
   if (metodo === 'GET' && acao === 'para-baixar') {
     const banco = await lerBanco()
