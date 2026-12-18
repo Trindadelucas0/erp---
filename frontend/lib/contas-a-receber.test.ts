@@ -1,7 +1,41 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { diasAteVencimento, formatarDataBr, formContaReceberVazio, tituloVencido } from './contas-a-receber'
+import {
+  contaEhDoCliente,
+  diasAteVencimento,
+  filtrarCanceladosDaLista,
+  formatarDataBr,
+  formContaReceberVazio,
+  STATUS_TODOS_COM_CANCELADOS,
+  tituloVencido,
+} from './contas-a-receber'
 
 afterEach(() => vi.useRealTimers())
+
+describe('filtro por cliente com venda no cartão', () => {
+  it('traz a conta do cliente e as parcelas de cartão das vendas dele (que são da adquirente)', () => {
+    expect(contaEhDoCliente({ pessoaId: 'cli-1' }, 'cli-1')).toBe(true)
+    expect(contaEhDoCliente({ pessoaId: 'adq-1', cartao: { clienteId: 'cli-1' } }, 'cli-1')).toBe(true)
+  })
+
+  it('não traz conta de outro cliente nem parcela de cartão de outra venda', () => {
+    expect(contaEhDoCliente({ pessoaId: 'cli-2' }, 'cli-1')).toBe(false)
+    expect(contaEhDoCliente({ pessoaId: 'adq-1', cartao: { clienteId: 'cli-2' } }, 'cli-1')).toBe(false)
+    expect(contaEhDoCliente({ pessoaId: null, cartao: null }, 'cli-1')).toBe(false)
+  })
+})
+
+describe('cancelados na lista de contas a receber', () => {
+  const contas = [{ status: 'aberto' }, { status: 'cancelado' }, { status: 'pago' }]
+
+  it('sem status escolhido, esconde os cancelados', () => {
+    expect(filtrarCanceladosDaLista(contas, '').map((c) => c.status)).toEqual(['aberto', 'pago'])
+  })
+
+  it('"Todos, com cancelados" ou "Cancelado" mostram os cancelados', () => {
+    expect(filtrarCanceladosDaLista(contas, STATUS_TODOS_COM_CANCELADOS)).toHaveLength(3)
+    expect(filtrarCanceladosDaLista([{ status: 'cancelado' }], 'cancelado')).toHaveLength(1)
+  })
+})
 
 describe('formatarDataBr (contas a receber)', () => {
   it('data sem hora aparece no dia que foi gravado, em qualquer fuso', () => {

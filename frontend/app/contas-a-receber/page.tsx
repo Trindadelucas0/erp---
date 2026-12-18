@@ -33,6 +33,8 @@ import {
   ContaReceberLista,
   FormContaReceber,
   OPCOES_STATUS_CONTA_RECEBER,
+  STATUS_TODOS_COM_CANCELADOS,
+  filtrarCanceladosDaLista,
   OPCOES_TIPO_CONTA_RECEBER,
   classeLinhaStatusContaReceber,
   contaParaForm,
@@ -139,7 +141,7 @@ function ConteudoContasAReceber() {
       if (f.pessoaId) params.pessoaId = f.pessoaId
       if (f.planoFinanceiroId) params.planoFinanceiroId = f.planoFinanceiroId
       if (f.tipo) params.tipo = f.tipo
-      if (f.status) params.status = f.status
+      if (f.status && f.status !== STATUS_TODOS_COM_CANCELADOS) params.status = f.status
       if (f.codigo.trim()) params.codigo = f.codigo.trim()
       if (f.numeroDocumento.trim()) params.numeroDocumento = f.numeroDocumento.trim()
       if (f.vencimentoDe) params.vencimentoDe = f.vencimentoDe
@@ -151,7 +153,7 @@ function ConteudoContasAReceber() {
         '/contas-a-receber',
         { params }
       )
-      setContas(data.contas ?? [])
+      setContas(filtrarCanceladosDaLista(data.contas ?? [], f.status))
     } catch (e) {
       setErro(extrairMensagemApi(e, 'Falha ao listar contas a receber.'))
     } finally {
@@ -487,7 +489,14 @@ function ConteudoContasAReceber() {
                         dias={dias}
                       />
                     </td>
-                    <td className="px-3 py-2">{conta.pessoa?.nome ?? '—'}</td>
+                    <td className="px-3 py-2">
+                      {conta.pessoa?.nome ?? '—'}
+                      {conta.cartao?.clienteNome ? (
+                        <span className="block text-xs text-muted-foreground">
+                          Cartão · cliente {conta.cartao.clienteNome}
+                        </span>
+                      ) : null}
+                    </td>
                     <td className="px-3 py-2">{conta.numeroDocumento || '—'}</td>
                     <td className="px-3 py-2 tabular-nums">{formatarMoedaBr(conta.valorTotal)}</td>
                     <td className="px-3 py-2 tabular-nums">

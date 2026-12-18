@@ -30,6 +30,7 @@ import {
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
 import { exigeObservacaoInterna, faltaObservacaoInterna, tipoEntregaDoItem } from '@/lib/orcamento-layout'
 import { ehPedidoDividido } from '@/lib/pedido-dividido'
+import { contaEhDoCliente } from '@/lib/contas-a-receber'
 import { acharPedidoDaLogistica, dividirPedido, espelharNasPartes, nomeDoPedido, partesDoPedido, pedidoPaiDe, pedidosDaLogistica, tiposDoOrcamento } from '@/lib/servidor/partes-pedido'
 import { montarDocumentoOrcamento, telefonesParaEnvio } from '@/lib/servidor/orcamento-documento'
 import {
@@ -418,7 +419,8 @@ function listar(itens: Registro[], params: URLSearchParams) {
   params.forEach((valor, chave) => {
     if (!valor || ['q', 'busca', 'termo', 'pagina', 'limite'].includes(chave)) return
     if (!lista.some((item) => chave in item)) return
-    lista = lista.filter((item) => String(item[chave]) === valor)
+    // Parcela de cartão é da adquirente, mas o filtro por cliente também traz as das vendas dele.
+    lista = lista.filter((item) => (chave === 'pessoaId' ? contaEhDoCliente(item, valor) : String(item[chave]) === valor))
   })
   const total = lista.length
   const pagina = Number(params.get('pagina') ?? 0)

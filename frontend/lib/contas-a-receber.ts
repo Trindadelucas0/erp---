@@ -32,6 +32,8 @@ export type ContaReceberLista = {
   totalMultaBaixas?: number
   parcelaId?: string | null
   observacao: string | null
+  /** Parcela de venda no cartão: a conta é da adquirente; aqui fica o cliente da venda. */
+  cartao?: { clienteId?: string | null; clienteNome?: string | null; parcela?: number; totalParcelas?: number } | null
   parcelas?: Array<{
     id: string
     numeroParcela: number
@@ -207,8 +209,27 @@ export function tituloVencido(status: string, vencimento: string | null | undefi
   return dias != null && dias < 0
 }
 
+/** Filtro de status que traz tudo, inclusive os cancelados (o padrão esconde os cancelados). */
+export const STATUS_TODOS_COM_CANCELADOS = 'todos'
+
+/** Sem status escolhido, a lista não mostra títulos cancelados (ex.: pedido que voltou a orçamento). */
+export function filtrarCanceladosDaLista<T extends { status: string }>(contas: T[], status: string): T[] {
+  return status ? contas : contas.filter((c) => c.status !== 'cancelado')
+}
+
+/**
+ * A conta é do cliente? A dele mesmo (pessoaId) ou a parcela de cartão de uma venda dele, que
+ * fica no nome da adquirente.
+ */
+export function contaEhDoCliente(conta: Record<string, unknown>, clienteId: string): boolean {
+  if (!clienteId) return false
+  if (String(conta.pessoaId) === clienteId) return true
+  return (conta.cartao as { clienteId?: unknown } | null | undefined)?.clienteId === clienteId
+}
+
 export const OPCOES_STATUS_CONTA_RECEBER: { value: string; label: string }[] = [
-  { value: '', label: 'Todos os status' },
+  { value: '', label: 'Todos, sem cancelados' },
+  { value: STATUS_TODOS_COM_CANCELADOS, label: 'Todos, com cancelados' },
   { value: 'aberto', label: 'Aberto' },
   { value: 'parcial', label: 'Parcial' },
   { value: 'pago', label: 'Recebido' },
