@@ -14,8 +14,8 @@ describe('prêmios do mês para o contracheque', () => {
     ],
     metasVendas: { '2026-11': { competencia: '2026-11', geral: 1000, porVendedor: { v1: 100, v2: 500 }, observacoes: '' } },
     pedidosVenda: [
-      { id: 'pv1', status: 'faturado', data: '2026-11-10', vendedorId: 'v1', itens: [{ total: 120 }] },
-      { id: 'pv2', status: 'faturado', data: '2026-11-11', vendedorId: 'v2', itens: [{ total: 200 }] },
+      { id: 'pv1', status: 'entregue', data: '2026-11-10', vendedorId: 'v1', itens: [{ total: 120 }] },
+      { id: 'pv2', status: 'entregue', data: '2026-11-11', vendedorId: 'v2', itens: [{ total: 200 }] },
     ],
     devolucoesVenda: [],
     missoesSeparacao: [],

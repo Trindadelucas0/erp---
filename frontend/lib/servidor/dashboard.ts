@@ -12,6 +12,7 @@
 import { acompanhamento, mesAtualLocal } from '@/lib/servidor/compras-gestao'
 import { colecao, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
+import { pedidoRecebido } from '@/lib/logistica'
 
 const num = (v: unknown) => Number(String(v ?? '').replace(',', '.')) || 0
 const arred = (v: number) => Math.round(v * 100) / 100
@@ -23,7 +24,7 @@ function somaVendas(banco: Banco, p: Periodo) {
   let total = 0
   let pedidos = 0
   for (const pv of colecao(banco, 'pedidosVenda')) {
-    if (pv.status === 'cancelado') continue
+    if (!pedidoRecebido(pv)) continue
     const data = String(pv.data ?? pv.createdAt ?? '').slice(0, 10)
     if (data < p.de || data > p.ate) continue
     total += num(pv.total)

@@ -41,7 +41,7 @@ import { erroProdutosRepetidos } from '@/lib/orcamento-layout'
 import { normalizarParametrizacao } from '@/lib/parametrizacao-custos'
 import { erroClienteSemCadastro, erroVendaPessoaFisica, normalizarParametrosVendas } from '@/lib/entrega-agendada'
 import { documentoDoPedido, erroClienteNaoAprovado } from '@/lib/servidor/credito-cliente'
-import { etapaDoPedido } from '@/lib/logistica'
+import { etapaDoPedido, pedidoRecebido } from '@/lib/logistica'
 import {
   atualizarPrecosDoOrcamento,
   descreverAlteracoes,
@@ -199,7 +199,7 @@ function metasDoBanco(banco: Banco): Record<string, MetaMes> {
 export type DetalheRealizado = { produtos: number; devolucoes: number; frete: number }
 
 /**
- * Vendido no mês (produtos dos pedidos não cancelados, sem frete) menos as devoluções.
+ * Vendido no mês (produtos dos pedidos já recebidos no caixa, sem frete) menos as devoluções.
  * `detalhePorVendedor` separa produtos, devoluções e o frete cobrado (que não conta na meta).
  */
 export function realizadoDoMes(
@@ -216,7 +216,7 @@ export function realizadoDoMes(
   }
   const pedidos = colecao(banco, 'pedidosVenda')
   for (const p of pedidos) {
-    if (p.status === 'cancelado' || !String(p.data ?? '').startsWith(competencia)) continue
+    if (!pedidoRecebido(p) || !String(p.data ?? '').startsWith(competencia)) continue
     const valor = ((p.itens as Registro[] | undefined) ?? []).reduce((s, i) => s + num(i.total), 0)
     const vendedor = vendedorDoPedido(banco, p)
     somar(vendedor, valor)
@@ -769,7 +769,7 @@ function relatorioDre(banco: Banco, query: URLSearchParams): Resposta {
   let vendas = 0
   let custo = 0
   for (const ped of colecao(banco, 'pedidosVenda')) {
-    if (ped.status === 'cancelado' || !dentro(ped.data, p)) continue
+    if (!pedidoRecebido(ped) || !dentro(ped.data, p)) continue
     for (const item of (ped.itens as Registro[] | undefined) ?? []) {
       vendas += num(item.total)
       const prod = produtos.find((x) => x.id === item.produtoId || (item.codigo && x.sku === item.codigo))
@@ -791,7 +791,7 @@ function relatorioDre(banco: Banco, query: URLSearchParams): Resposta {
 }
 
 /**
- * Relatórios › Vendas: pedidos de venda fechados no período (sem os cancelados), pela data
+ * Relatórios › Vendas: pedidos de venda já recebidos no caixa (sem os cancelados), pela data
  * do pedido. Valores dos produtos sem frete. O vendedor vê só as próprias vendas.
  */
 function relatorioVendas(banco: Banco, query: URLSearchParams, usuario: Registro): Resposta {
@@ -821,7 +821,7 @@ function relatorioVendas(banco: Banco, query: URLSearchParams, usuario: Registro
 
   const pedidos = colecao(banco, 'pedidosVenda')
   for (const ped of pedidos) {
-    if (ped.status === 'cancelado' || !dentro(ped.data, p)) continue
+    if (!pedidoRecebido(ped) || !dentro(ped.data, p)) continue
     const vendedor = vendedorDoPedido(banco, ped)
     if (restrito && vendedor !== usuario.id) continue
     let valorPedido = 0
@@ -968,7 +968,8 @@ function vendasPorVendedor(banco: Banco, config: ConfigComissaoVendas, p: { inic
   }
   const pedidos = colecao(banco, 'pedidosVenda')
   for (const ped of pedidos) {
-    if (ped.status === 'cancelado') continue
+    // Só venda recebida no caixa gera comissão; a regra escolhe só a data (pagamento ou fechamento).
+    if (!pedidoRecebido(ped)) continue
     const vendedor = vendedorDoPedido(banco, ped)
     if (!vendedor || (soDoVendedor && vendedor !== soDoVendedor)) continue
     const pago = ped.pagamento as { recebidoEm?: string } | undefined
@@ -1079,7 +1080,7 @@ function relatorioEstoque(banco: Banco): Resposta {
   const vendidos90 = new Map<string, number>()
   const produtos = colecao(banco, 'produtos')
   for (const ped of colecao(banco, 'pedidosVenda')) {
-    if (ped.status === 'cancelado') continue
+    if (!pedidoRecebido(ped)) continue
     const data = String(ped.data ?? '')
     if (data < de90) continue
     for (const item of (ped.itens as Registro[] | undefined) ?? []) {

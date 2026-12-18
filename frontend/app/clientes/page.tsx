@@ -174,6 +174,11 @@ const INDICADORES_IE = [
   { value: '9', label: '9 — Não contribuinte' },
 ]
 
+/** PF é aprovado na hora; PJ vai para Aprovação de clientes. */
+function rotuloCadastrarCliente(tipo: string): string {
+  return tipo === 'PF' ? 'Cadastrar cliente' : 'Enviar para aprovação'
+}
+
 const FORM_VAZIO: FormCliente = {
   tipo: 'PF',
   documento: '',
@@ -1197,8 +1202,12 @@ function ConteudoDaPaginaDeClientes() {
         await clienteHttp.put(`/clientes/${idEmEdicao}`, corpo)
         setMensagemDeSucesso('Cliente atualizado!')
       } else {
-        await clienteHttp.post('/clientes', corpo)
-        setMensagemDeSucesso('Cadastro enviado para aprovação!')
+        const { data } = await clienteHttp.post<{ statusAprovacao?: string }>('/clientes', corpo)
+        setMensagemDeSucesso(
+          data?.statusAprovacao === 'pendente_aprovacao'
+            ? 'Cadastro enviado para aprovação! Pessoa jurídica só compra depois de aprovada.'
+            : 'Cliente cadastrado e aprovado automaticamente (pessoa física).'
+        )
       }
       fecharModal()
       await carregarClientes()
@@ -1373,14 +1382,14 @@ function ConteudoDaPaginaDeClientes() {
           ) : (
             <RodapeModalFormulario
               formId="form-cliente"
-              rotuloSalvar={modoEdicao ? 'Salvar' : 'Enviar para aprovação'}
+              rotuloSalvar={modoEdicao ? 'Salvar' : rotuloCadastrarCliente(form.tipo)}
               salvando={salvando}
               podeSalvar={
                 formularioValido &&
                 !(abaAtiva === 'endereco' && recemChegouAoEndereco)
               }
               titleSalvar={tituloComAtalho(
-                modoEdicao ? 'Salvar' : 'Enviar para aprovação',
+                modoEdicao ? 'Salvar' : rotuloCadastrarCliente(form.tipo),
                 teclaSalvar
               )}
               aoAnterior={aoVoltar}

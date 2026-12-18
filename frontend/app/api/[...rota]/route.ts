@@ -2266,7 +2266,12 @@ async function crud(
           aplicarCondicaoNoOrcamento(banco, novo)
           novo.total = totalOrcamento(novo)
         }
-        if (recurso.colecao === 'clientes' && !novo.statusAprovacao) novo.statusAprovacao = 'ativo'
+        // Pessoa física é aprovada na hora; pessoa jurídica (ou sem documento) vai para Aprovação de clientes.
+        if (recurso.colecao === 'clientes') {
+          const pessoaFisica = ehPessoaFisica(novo)
+          novo.statusAprovacao = pessoaFisica ? 'ativo' : 'pendente_aprovacao'
+          novo.aprovacaoAutomatica = pessoaFisica
+        }
         if (recurso.colecao === 'clientes') novo.codigo = proximoCodigoCliente(banco)
         // Pedido novo nasce em rascunho ou enviado: aprovar passa pela conferência do limite (/pedidos-compra/:id/aprovar).
         // "Concluir" na tela envia o rascunho para aprovação.
@@ -2388,6 +2393,11 @@ async function crud(
       item.status = 'aprovado'
     } else {
       Object.assign(item, corpo, { id: item.id })
+    }
+    // Cliente aprovado sozinho por ser pessoa física que virou pessoa jurídica: volta para a aprovação.
+    if (recurso.colecao === 'clientes' && !acao && item.aprovacaoAutomatica && !ehPessoaFisica(item)) {
+      item.statusAprovacao = 'pendente_aprovacao'
+      item.aprovacaoAutomatica = false
     }
     if (recurso.colecao === 'pedidosCompra' && !acao) {
       if (item.concluir && item.status === 'rascunho') item.status = 'enviado'
@@ -2603,6 +2613,7 @@ async function tratarRequisicao(req: NextRequest, contexto: { params: Promise<{ 
   if (segmentos[0] === 'clientes' && segmentos.length <= 2 && ['POST', 'PUT', 'PATCH'].includes(req.method)) {
     delete corpo.statusAprovacao
     delete corpo.motivoReprovacao
+    delete corpo.aprovacaoAutomatica
     if (segmentos[1] && req.method !== 'POST' && !perfil.ehAdmin) {
       const gravado = colecao(banco, 'clientes').find((c) => c.id === segmentos[1])
       const podeEditarAprovado =

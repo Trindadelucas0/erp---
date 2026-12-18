@@ -614,7 +614,7 @@ export function PainelComissaoVendas({ aoSalvar, embutido }: { aoSalvar?: () => 
               {(
                 [
                   ['pago', 'O cliente paga o pedido (recomendado: não paga comissão de venda não recebida)'],
-                  ['fechado', 'O pedido é fechado (mesmo antes de o cliente pagar)'],
+                  ['fechado', 'O pedido é fechado (conta na data do fechamento, depois que o cliente paga)'],
                 ] as const
               ).map(([valor, rotulo]) => (
                 <div key={valor} className="flex items-center gap-2">

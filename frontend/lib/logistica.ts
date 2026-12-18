@@ -66,6 +66,15 @@ export function etapaDoPedido(pedido: Record<string, unknown>): EtapaLogistica {
 }
 
 
+/**
+ * Pedido de venda já recebido no caixa e não cancelado. Só ele conta em relatórios, metas,
+ * comissão e dashboard: o pedido fechado que ainda aguarda pagamento não é venda.
+ */
+export function pedidoRecebido(pedido: Record<string, unknown>): boolean {
+  const etapa = etapaDoPedido(pedido)
+  return etapa !== 'aguardando_pagamento' && etapa !== 'cancelado'
+}
+
 /** Normaliza um código bipado ou digitado (espaços, caixa). */
 export function normalizarCodigo(valor: unknown): string {
   return String(valor ?? '')

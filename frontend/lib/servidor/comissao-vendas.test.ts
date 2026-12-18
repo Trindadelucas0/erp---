@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { comissaoDoFuncionario } from './vendas-gestao'
 import type { Banco } from './banco-json'
 
-/** Banco em memória: dois pedidos fechados da Ana em dezembro, um para cada cliente. */
+/** Banco em memória: dois pedidos da Ana fechados e recebidos em dezembro, um para cada cliente. */
 function bancoDeTeste(calculaComissaoDoCliente2: boolean | undefined): Banco {
   return {
     configComissaoVendas: {
@@ -18,8 +18,8 @@ function bancoDeTeste(calculaComissaoDoCliente2: boolean | undefined): Banco {
       { id: 'c2', nome: 'Cliente 2', ...(calculaComissaoDoCliente2 === undefined ? {} : { calculaComissao: calculaComissaoDoCliente2 }) },
     ],
     pedidosVenda: [
-      { id: 'pv1', numero: '1', data: '2026-12-05', vendedorId: 'ana', clienteId: 'c1', itens: [{ produtoId: 'p1', total: 1000 }] },
-      { id: 'pv2', numero: '2', data: '2026-12-06', vendedorId: 'ana', clienteId: 'c2', itens: [{ produtoId: 'p1', total: 1000 }] },
+      { id: 'pv1', numero: '1', data: '2026-12-05', status: 'entregue', vendedorId: 'ana', clienteId: 'c1', itens: [{ produtoId: 'p1', total: 1000 }] },
+      { id: 'pv2', numero: '2', data: '2026-12-06', status: 'entregue', vendedorId: 'ana', clienteId: 'c2', itens: [{ produtoId: 'p1', total: 1000 }] },
     ],
     devolucoesVenda: [{ id: 'd1', pedidoId: 'pv2', data: '2026-12-07', status: 'concluida', total: 500 }],
   } as unknown as Banco
@@ -31,7 +31,7 @@ describe('Comissão do funcionário (contracheque e relatório)', () => {
     expect(comissaoDoFuncionario(bancoDeTeste(false), 'ana', '2026-12')).toMatchObject({ base: 1000, comissao: 20 })
   })
 
-  it('"quando a venda conta" é de cada regra (pedido não pago só conta na regra "fechado")', () => {
+  it('"quando a venda conta" é de cada regra; pedido não pago nunca conta', () => {
     const banco = bancoDeTeste(true) as unknown as Record<string, unknown>
     banco.configComissaoVendas = {
       regras: [
@@ -40,14 +40,18 @@ describe('Comissão do funcionário (contracheque e relatório)', () => {
       ],
     }
     banco.funcionarios = [{ id: 'ana', nome: 'Ana' }, { id: 'bia', nome: 'Bia' }]
-    // Pedidos da Bia iguais aos da Ana, nenhum pago.
+    // Ana: pedidos fechados em dezembro, mas recebidos em janeiro.
+    for (const pedido of banco.pedidosVenda as Record<string, unknown>[]) pedido.pagamento = { recebidoEm: '2027-01-10T10:00:00.000Z' }
+    // Bia: um pedido fechado e recebido (pago em janeiro) e outro fechado que ainda aguarda pagamento.
     banco.pedidosVenda = [
       ...(banco.pedidosVenda as Record<string, unknown>[]),
-      { id: 'pv3', numero: '3', data: '2026-12-05', vendedorId: 'bia', clienteId: 'c1', itens: [{ produtoId: 'p1', total: 1000 }] },
+      { id: 'pv3', numero: '3', data: '2026-12-05', status: 'entregue', pagamento: { recebidoEm: '2027-01-10T10:00:00.000Z' }, vendedorId: 'bia', clienteId: 'c1', itens: [{ produtoId: 'p1', total: 1000 }] },
+      { id: 'pv4', numero: '4', data: '2026-12-08', status: 'aguardando_pagamento', vendedorId: 'bia', clienteId: 'c1', itens: [{ produtoId: 'p1', total: 700 }] },
     ]
-    // Ana: regra "pago" e nada foi pago → nenhuma venda conta no mês, então nem aparece linha de comissão.
+    // Ana: regra "pago" → as vendas contam em janeiro, não em dezembro (a devolução, de dezembro, não abate em janeiro).
     expect(comissaoDoFuncionario(banco as unknown as Banco, 'ana', '2026-12')).toBeNull()
-    // Bia: regra "fechado" → o pedido fechado em dezembro conta.
+    expect(comissaoDoFuncionario(banco as unknown as Banco, 'ana', '2027-01')).toMatchObject({ base: 2000, comissao: 40 })
+    // Bia: regra "fechado" → conta em dezembro (data do fechamento), só o pedido já recebido.
     expect(comissaoDoFuncionario(banco as unknown as Banco, 'bia', '2026-12')).toMatchObject({ base: 1000, comissao: 20 })
   })
 

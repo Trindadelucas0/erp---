@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   confereEndereco,
+  pedidoRecebido,
   confereProduto,
   entregaLiberadaParaSeparar,
   estaNoTurno,
@@ -94,5 +95,17 @@ describe('estaNoTurno', () => {
     expect(estaNoTurno(['08:00', '12:00', '13:00'])).toBe(true)
     expect(estaNoTurno([])).toBe(false)
     expect(estaNoTurno(undefined)).toBe(false)
+  })
+})
+
+describe('pedidoRecebido (relatórios e metas)', () => {
+  it('conta só o pedido pago no caixa e não cancelado', () => {
+    expect(pedidoRecebido({ status: 'aguardando_pagamento' })).toBe(false)
+    expect(pedidoRecebido({ status: 'cancelado' })).toBe(false)
+    expect(pedidoRecebido({})).toBe(false)
+    expect(pedidoRecebido({ status: 'pago' })).toBe(true)
+    expect(pedidoRecebido({ status: 'aguardando_separacao' })).toBe(true)
+    expect(pedidoRecebido({ status: 'entregue' })).toBe(true)
+    expect(pedidoRecebido({ status: 'devolvido' })).toBe(true)
   })
 })
