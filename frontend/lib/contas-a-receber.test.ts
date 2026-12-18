@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   contaEhDoCliente,
   atalhoAtivo,
+  FILTROS_BAIXA_VAZIOS,
+  repartirDesconto,
+  tituloPassaNoFiltroDeBaixa,
   contemTexto,
   csvContasReceber,
   diaLocalIso,
@@ -174,5 +177,40 @@ describe('aba Títulos: atalhos, ordenação, totais e planilha', () => {
     const [cabecalho, linha] = csv.split('\r\n')
     expect(cabecalho.split(';')).toHaveLength(15)
     expect(linha).toBe(`CR00010;;17/01/2027;"Adquirente; ""Teste""";Hélio;'=1+1;Cartão de crédito;Elo Crédito;1/4;50,11;2,00;48,11;Duplicata;Pedido de venda;Aberto`)
+  })
+})
+describe('aba Baixas: filtros e diferença do repasse', () => {
+  const titulo = (extra: Record<string, unknown>) => ({ id: 'x', codigo: 'CR00010', numeroDocumento: 'PV 47 1/4', vencimento: '2027-01-17', pessoa: { nome: 'Adquirente Teste' }, formaRecebimento: 'cartao_credito', cartao: { cartaoId: 'elo', nome: 'Elo Crédito', clienteNome: 'Hélio Braz' }, ...extra }) as never
+  const f = (extra: Record<string, string>) => ({ ...FILTROS_BAIXA_VAZIOS, ...extra })
+
+  it('sem filtro passa; busca olha código, documento, pagador, cliente e cartão', () => {
+    expect(tituloPassaNoFiltroDeBaixa(titulo({}), FILTROS_BAIXA_VAZIOS)).toBe(true)
+    for (const busca of ['cr0001', 'pv 47', 'adquirente', 'helio', 'elo']) expect(tituloPassaNoFiltroDeBaixa(titulo({}), f({ busca }))).toBe(true)
+    expect(tituloPassaNoFiltroDeBaixa(titulo({}), f({ busca: 'visa' }))).toBe(false)
+  })
+
+  it('forma, cartão e período de vencimento', () => {
+    expect(tituloPassaNoFiltroDeBaixa(titulo({}), f({ forma: 'cartao_credito', cartaoId: 'elo' }))).toBe(true)
+    expect(tituloPassaNoFiltroDeBaixa(titulo({}), f({ forma: 'boleto' }))).toBe(false)
+    expect(tituloPassaNoFiltroDeBaixa(titulo({}), f({ cartaoId: 'visa' }))).toBe(false)
+    expect(tituloPassaNoFiltroDeBaixa(titulo({ formaRecebimento: null, cartao: null }), f({ forma: 'sem_forma' }))).toBe(true)
+    expect(tituloPassaNoFiltroDeBaixa(titulo({}), f({ vencimentoDe: '2027-01-17', vencimentoAte: '2027-01-17' }))).toBe(true)
+    expect(tituloPassaNoFiltroDeBaixa(titulo({}), f({ vencimentoAte: '2027-01-16' }))).toBe(false)
+    expect(tituloPassaNoFiltroDeBaixa(titulo({ vencimento: null }), f({ vencimentoDe: '2020-01-01' }))).toBe(false)
+  })
+
+  it('reparte a diferença na proporção do principal e fecha nos centavos', () => {
+    expect(repartirDesconto([100, 100, 100], 1)).toEqual([0.33, 0.33, 0.34])
+    expect(repartirDesconto([48.11, 24.88, 1.47], 0.21)).toEqual([0.13, 0.07, 0.01])
+    expect(repartirDesconto([50, 0, 50], 0.01)).toEqual([0, 0, 0.01])
+    const partes = repartirDesconto([33.33, 66.67], 10)
+    expect(Math.round(partes.reduce((s, p) => s + p, 0) * 100)).toBe(1000)
+  })
+
+  it('sem diferença, com sobra ou diferença maior que o total: nenhum desconto', () => {
+    expect(repartirDesconto([100, 50], 0)).toEqual([0, 0])
+    expect(repartirDesconto([100, 50], -5)).toEqual([0, 0])
+    expect(repartirDesconto([100, 50], 151)).toEqual([0, 0])
+    expect(repartirDesconto([], 5)).toEqual([])
   })
 })

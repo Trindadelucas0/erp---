@@ -245,6 +245,12 @@ export async function tratarBaixas(
         if (principal <= 0) return falha(`Informe o principal do título ${t.codigo}.`)
         if (principal > num(t.saldoDevedor) + 0.009) return falha(`O principal do título ${t.codigo} passa do saldo (${num(t.saldoDevedor).toFixed(2)}).`)
         if (num(item.valorJuros) < 0 || num(item.valorMulta) < 0) return falha('Juros e multa não podem ser negativos.')
+        // Desconto: o principal quita o título, mas entra (ou sai) menos dinheiro na conta.
+        const desconto = num(item.valorDesconto)
+        if (desconto < 0) return falha('O desconto não pode ser negativo.')
+        if (desconto > principal + num(item.valorJuros) + num(item.valorMulta) + 0.004) {
+          return falha(`O desconto do título ${t.codigo} passa do valor da baixa.`)
+        }
         // Limite do cargo: vale pelo valor total da conta (não dá para driblar com baixas parciais).
         if (recurso === 'contas-a-pagar') {
           const limite = limiteValorDaPessoa(banco, usuario, 'pagamento')
@@ -280,6 +286,7 @@ export async function tratarBaixas(
         t.saldoDevedor = arred(num(t.saldoDevedor) - principal)
         t.totalJurosBaixas = arred(num(t.totalJurosBaixas) + juros)
         t.totalMultaBaixas = arred(num(t.totalMultaBaixas) + multa)
+        if (desconto > 0 || t.totalDescontoBaixas != null) t.totalDescontoBaixas = arred(num(t.totalDescontoBaixas) + desconto)
         t.status = statusPeloSaldo(t)
         t.updatedAt = new Date().toISOString()
         registrarMovimento(banco, {
@@ -327,6 +334,7 @@ export async function tratarBaixas(
         t.saldoDevedor = arred(num(t.saldoDevedor) + baixa.valorPrincipal)
         t.totalJurosBaixas = arred(num(t.totalJurosBaixas) - baixa.valorJuros)
         t.totalMultaBaixas = arred(num(t.totalMultaBaixas) - baixa.valorMulta)
+        if (t.totalDescontoBaixas != null) t.totalDescontoBaixas = arred(Math.max(0, num(t.totalDescontoBaixas) - num(baixa.valorDesconto)))
         t.status = statusPeloSaldo(t)
         t.updatedAt = new Date().toISOString()
         registrarMovimento(banco, {

@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { clienteHttp } from '@/services/api'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
+import { usePermissao } from '@/hooks/use-permissao'
+import { ModalConfirmacaoComSenha } from '@/components/compartilhado/modal-confirmacao-com-senha'
+import { cabecalhoConfirmacao } from '@/components/compartilhado/confirmacao-com-senha'
 import { Button } from '@/components/ui/button'
 import { InputPadrao } from '@/components/ui/input-padrao'
 import { LinhasSkeletonTabela } from '@/components/ui/linhas-skeleton-tabela'
@@ -17,6 +20,7 @@ import {
   formatarCodigoContaReceber,
   formatarDataBr,
   formatarMoedaBr,
+  rotuloFormaRecebimento,
 } from '@/lib/contas-a-receber'
 
 type Props = {
@@ -33,6 +37,30 @@ export function TelaHistoricoBaixasContasAReceber({ recarregarToken = 0 }: Props
   const [q, setQ] = useState('')
   const [detalhe, setDetalhe] = useState<ContaReceberLista | null>(null)
   const [carregandoDetalhe, setCarregandoDetalhe] = useState(false)
+  const podeEditar = usePermissao('financeiro:edit')
+  const [estornando, setEstornando] = useState<HistoricoBaixaLista | null>(null)
+  const [enviandoEstorno, setEnviandoEstorno] = useState(false)
+  const [aviso, setAviso] = useState<string | null>(null)
+
+  async function confirmarEstorno(tokenConfirmacao: string) {
+    if (!estornando) return
+    setEnviandoEstorno(true)
+    try {
+      await clienteHttp.post(`/contas-a-receber/baixas/${estornando.id}/cancelar`, {}, cabecalhoConfirmacao(tokenConfirmacao))
+      setAviso(
+        `Recebimento de ${formatarMoedaBr(estornando.valorTotalPago)} do título ${
+          estornando.codigoExibicao ?? formatarCodigoContaReceber(estornando.codigo)
+        } estornado. O título voltou a ter saldo em aberto.`
+      )
+      setEstornando(null)
+      await carregar()
+    } catch (e) {
+      // A janela de confirmação mostra o motivo (limite do cargo, baixa conciliada, baixa do caixa…).
+      throw new Error(extrairMensagemApi(e, 'Não foi possível estornar o recebimento.'))
+    } finally {
+      setEnviandoEstorno(false)
+    }
+  }
 
   const carregar = useCallback(async () => {
     setCarregando(true)
@@ -77,8 +105,16 @@ export function TelaHistoricoBaixasContasAReceber({ recarregarToken = 0 }: Props
     <div className="min-w-0 space-y-4">
       <p className="text-sm text-muted-foreground">
         Histórico do que já foi recebido (principal, juros e multa). Clique em uma linha para ver o
-        título completo: valor original, o que já recebeu e o que ainda falta.
+        título completo: valor original, o que já recebeu e o que ainda falta. Use{' '}
+        <strong className="text-foreground">Estornar</strong> para desfazer um recebimento lançado na aba
+        Baixas; o que foi recebido no caixa se desfaz pela devolução da venda.
       </p>
+
+      {aviso && (
+        <p className="rounded-md border border-emerald-600/30 bg-emerald-500/10 px-3 py-2 text-sm" role="status">
+          {aviso}
+        </p>
+      )}
 
       <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <InputPadrao
@@ -137,28 +173,31 @@ export function TelaHistoricoBaixasContasAReceber({ recarregarToken = 0 }: Props
       )}
 
       <div className="min-w-0 overflow-x-auto rounded-md border">
-        <table className="w-full min-w-[960px] text-left text-sm">
+        <table className="w-full min-w-[1180px] text-left text-sm">
           <thead className="bg-muted/50 text-muted-foreground">
             <tr>
               <th className="px-3 py-2 font-medium">Pago em</th>
               <th className="px-3 py-2 font-medium">Conta</th>
               <th className="px-3 py-2 font-medium">Código</th>
-              <th className="px-3 py-2 font-medium">Cliente</th>
+              <th className="px-3 py-2 font-medium">Pagador / cliente</th>
               <th className="px-3 py-2 font-medium">Documento</th>
+              <th className="px-3 py-2 font-medium">Forma</th>
               <th className="px-3 py-2 font-medium">Principal</th>
               <th className="px-3 py-2 font-medium">Juros</th>
               <th className="px-3 py-2 font-medium">Multa</th>
+              <th className="px-3 py-2 font-medium">Desconto</th>
               <th className="px-3 py-2 font-medium">Total pago</th>
               <th className="px-3 py-2 font-medium">Saldo título</th>
               <th className="px-3 py-2 font-medium">Status</th>
+              <th className="px-3 py-2 font-medium">Recebimento</th>
             </tr>
           </thead>
           <tbody>
             {carregando ? (
-              <LinhasSkeletonTabela colunas={11} linhas={6} />
+              <LinhasSkeletonTabela colunas={14} linhas={6} />
             ) : linhas.length === 0 ? (
               <tr>
-                <td colSpan={11} className="px-3 py-8 text-center text-muted-foreground">
+                <td colSpan={14} className="px-3 py-8 text-center text-muted-foreground">
                   Nenhum recebimento encontrado.
                 </td>
               </tr>
@@ -166,7 +205,7 @@ export function TelaHistoricoBaixasContasAReceber({ recarregarToken = 0 }: Props
               linhas.map((linha) => (
                 <tr
                   key={linha.id}
-                  className="cursor-pointer border-t hover:bg-muted/40"
+                  className={`cursor-pointer border-t hover:bg-muted/40 ${linha.canceladaEm ? 'text-muted-foreground' : ''}`}
                   onClick={() => void abrirDetalhe(linha.contaReceberId)}
                 >
                   <td className="px-3 py-2">{formatarDataBr(linha.pagoEm)}</td>
@@ -174,13 +213,22 @@ export function TelaHistoricoBaixasContasAReceber({ recarregarToken = 0 }: Props
                   <td className="px-3 py-2 font-medium">
                     {linha.codigoExibicao ?? formatarCodigoContaReceber(linha.codigo)}
                   </td>
-                  <td className="px-3 py-2">{linha.pessoa?.nome ?? '—'}</td>
+                  <td className="px-3 py-2">
+                    {linha.pessoa?.nome ?? '—'}
+                    {linha.cartao?.clienteNome ? (
+                      <span className="block text-xs text-muted-foreground">
+                        Cliente: {linha.cartao.clienteNome}
+                      </span>
+                    ) : null}
+                  </td>
                   <td className="px-3 py-2">{linha.numeroDocumento || '—'}</td>
+                  <td className="px-3 py-2">{rotuloFormaRecebimento(linha.formaRecebimento)}</td>
                   <td className="px-3 py-2 tabular-nums">
                     {formatarMoedaBr(linha.valorPrincipal)}
                   </td>
                   <td className="px-3 py-2 tabular-nums">{formatarMoedaBr(linha.valorJuros)}</td>
                   <td className="px-3 py-2 tabular-nums">{formatarMoedaBr(linha.valorMulta)}</td>
+                  <td className="px-3 py-2 tabular-nums">{formatarMoedaBr(linha.valorDesconto ?? 0)}</td>
                   <td className="px-3 py-2 tabular-nums font-medium">
                     {formatarMoedaBr(linha.valorTotalPago)}
                   </td>
@@ -190,12 +238,57 @@ export function TelaHistoricoBaixasContasAReceber({ recarregarToken = 0 }: Props
                   <td className="px-3 py-2">
                     <BadgeStatusContaReceber status={linha.statusConta} />
                   </td>
+                  <td className="px-3 py-2">
+                    {linha.canceladaEm ? (
+                      <span className="text-sm font-medium">Estornado em {formatarDataBr(linha.canceladaEm)}</span>
+                    ) : linha.doCaixa ? (
+                      <span className="text-xs text-muted-foreground">Recebido no caixa</span>
+                    ) : podeEditar ? (
+                      <Button
+                        type="button"
+                        name="estornar-recebimento"
+                        size="sm"
+                        variant="outline"
+                        aria-label={`Estornar recebimento do título ${linha.codigoExibicao ?? formatarCodigoContaReceber(linha.codigo)}`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setAviso(null)
+                          setEstornando(linha)
+                        }}
+                      >
+                        Estornar
+                      </Button>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">Válido</span>
+                    )}
+                  </td>
                 </tr>
               ))
             )}
           </tbody>
         </table>
       </div>
+
+      <ModalConfirmacaoComSenha
+        aberto={Boolean(estornando)}
+        titulo="Estornar recebimento?"
+        mensagem={
+          estornando
+            ? `Estornar o recebimento de ${formatarDataBr(estornando.pagoEm)} do título ${
+                estornando.codigoExibicao ?? formatarCodigoContaReceber(estornando.codigo)
+              }${estornando.numeroDocumento ? ` (${estornando.numeroDocumento})` : ''}${
+                estornando.pessoa?.nome ? `, de ${estornando.pessoa.nome}` : ''
+              }. Voltam ${formatarMoedaBr(estornando.valorPrincipal)} ao saldo do título e saem ${formatarMoedaBr(
+                estornando.valorTotalPago
+              )} da conta ${estornando.conta?.nome ?? '—'}. O estorno fica no histórico e não pode ser desfeito: para receber de novo, lance outra baixa. Digite sua senha para confirmar.`
+            : ''
+        }
+        aoCancelar={() => {
+          if (!enviandoEstorno) setEstornando(null)
+        }}
+        aoConfirmar={confirmarEstorno}
+        ocupado={enviandoEstorno}
+      />
 
       <Modal
         aberto={Boolean(detalhe) || carregandoDetalhe}

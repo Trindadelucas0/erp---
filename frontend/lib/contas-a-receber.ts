@@ -96,6 +96,10 @@ export type HistoricoBaixaLista = ContaReceberBaixaItem & {
   totalMultaBaixas: number
   formaRecebimento?: string | null
   cartao?: ContaReceberLista['cartao']
+  /** Preenchido quando a baixa foi estornada. */
+  canceladaEm?: string | null
+  /** Baixa que veio do caixa (venda): não se estorna por esta tela. */
+  doCaixa?: boolean
 }
 
 export type FormContaReceber = {
@@ -507,3 +511,38 @@ export function csvContasReceber(contas: ContaReceberLista[]): string {
 }
 
 export const TITULOS_POR_PAGINA = 25
+// ─── Aba Baixas: filtros e diferença do repasse ──────────────────────────────
+
+export type FiltrosBaixaContaReceber = { busca: string; forma: string; cartaoId: string; vencimentoDe: string; vencimentoAte: string }
+
+export const FILTROS_BAIXA_VAZIOS: FiltrosBaixaContaReceber = { busca: '', forma: '', cartaoId: '', vencimentoDe: '', vencimentoAte: '' }
+
+/** O título entra na lista de baixa com estes filtros? (busca: código, documento, pagador ou cliente da venda) */
+export function tituloPassaNoFiltroDeBaixa(c: ContaReceberLista, f: FiltrosBaixaContaReceber): boolean {
+  const vencimento = String(c.vencimento ?? '').slice(0, 10)
+  if (f.vencimentoDe && !(vencimento && vencimento >= f.vencimentoDe)) return false
+  if (f.vencimentoAte && !(vencimento && vencimento <= f.vencimentoAte)) return false
+  if (f.forma && (f.forma === FORMA_NAO_INFORMADA ? !!c.formaRecebimento : c.formaRecebimento !== f.forma)) return false
+  if (f.cartaoId && c.cartao?.cartaoId !== f.cartaoId) return false
+  if (!f.busca.trim()) return true
+  return [c.codigo, c.codigoExibicao, c.numeroDocumento, c.pessoa?.nome, c.cartao?.clienteNome, c.cartao?.nome].some((v) => contemTexto(v, f.busca))
+}
+
+/**
+ * Reparte uma diferença (o banco creditou menos que a soma dos títulos) em desconto, na
+ * proporção do principal de cada um; o último leva os centavos que sobram. Nenhum desconto
+ * passa do principal do título. Diferença zero, negativa ou maior que o total: tudo zero.
+ */
+export function repartirDesconto(principais: number[], diferenca: number): number[] {
+  const centavos = principais.map((p) => Math.max(0, Math.round(p * 100)))
+  const total = centavos.reduce((s, c) => s + c, 0)
+  const alvo = Math.round(diferenca * 100)
+  if (alvo <= 0 || total <= 0 || alvo > total) return principais.map(() => 0)
+  let resto = alvo
+  const ultimo = centavos.reduce((u, c, i) => (c > 0 ? i : u), -1)
+  return centavos.map((c, i) => {
+    const parte = i === ultimo ? resto : Math.min(c, Math.floor((alvo * c) / total))
+    resto -= parte
+    return parte / 100
+  })
+}

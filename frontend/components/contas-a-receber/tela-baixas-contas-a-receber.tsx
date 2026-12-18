@@ -25,6 +25,12 @@ import {
   formatarDataBr,
   formatarMoedaBr,
   tituloVencido,
+  FILTROS_BAIXA_VAZIOS,
+  OPCOES_FORMA_RECEBIMENTO,
+  repartirDesconto,
+  rotuloFormaRecebimento,
+  tituloPassaNoFiltroDeBaixa,
+  type FiltrosBaixaContaReceber,
 } from '@/lib/contas-a-receber'
 import { SelectPadrao } from '@/components/ui/select-padrao'
 import {
@@ -38,11 +44,14 @@ import { hojeLocal } from '@/lib/logistica'
 const TH = 'px-2 py-1.5 font-medium whitespace-nowrap'
 const TD = 'px-2 py-1 whitespace-nowrap'
 const STICKY_LEFT = 'sticky left-0 z-10 bg-inherit shadow-[1px_0_0_0_hsl(var(--border))]'
-const STICKY_RIGHT_VER = 'sticky right-0 z-10 bg-inherit'
-const STICKY_RIGHT_MULTA = 'sticky right-[3.25rem] z-10 bg-inherit'
-const STICKY_RIGHT_JUROS = 'sticky right-[8rem] z-10 bg-inherit'
-const STICKY_RIGHT_PRINCIPAL =
-  'sticky right-[12.75rem] z-10 bg-inherit shadow-[-1px_0_0_0_hsl(var(--border))]'
+// Colunas de valor presas à direita só em tela larga (em tela estreita cobririam a lista).
+// Cada uma mede 6.25rem (campo de 5.25rem + respiro) e a do botão Ver, 3.5rem.
+const COLUNA_VALOR = 'w-[6.25rem] min-w-[6.25rem]'
+const STICKY_RIGHT_VER = 'xl:sticky xl:right-0 xl:z-10 bg-inherit'
+const STICKY_RIGHT_DESCONTO = `${COLUNA_VALOR} xl:sticky xl:right-[3.5rem] xl:z-10 bg-inherit`
+const STICKY_RIGHT_MULTA = `${COLUNA_VALOR} xl:sticky xl:right-[9.75rem] xl:z-10 bg-inherit`
+const STICKY_RIGHT_JUROS = `${COLUNA_VALOR} xl:sticky xl:right-[16rem] xl:z-10 bg-inherit`
+const STICKY_RIGHT_PRINCIPAL = `${COLUNA_VALOR} xl:sticky xl:right-[22.25rem] xl:z-10 bg-inherit xl:shadow-[-1px_0_0_0_hsl(var(--border))]`
 const INPUT_VALOR =
   'h-7 w-[5.25rem] rounded-md border border-input bg-background px-1.5 text-right text-sm tabular-nums'
 
@@ -55,8 +64,11 @@ type LinhaBaixa = {
   valorPrincipal: string
   valorJuros: string
   valorMulta: string
+  valorDesconto: string
   conta: ContaReceberLista
 }
+
+const numeroParaCampo = (v: number) => v.toFixed(2).replace('.', ',')
 
 type Props = {
   clientes: Opcao[]
@@ -83,6 +95,9 @@ export function TelaBaixasContasAReceber({ clientes, planos, aoBaixar }: Props) 
   const [detalhe, setDetalhe] = useState<{ conta: ContaReceberLista; form: FormContaReceber } | null>(
     null
   )
+  const [filtros, setFiltros] = useState<FiltrosBaixaContaReceber>(FILTROS_BAIXA_VAZIOS)
+  const [valorCreditado, setValorCreditado] = useState('')
+  const [avisoRepasse, setAvisoRepasse] = useState<string | null>(null)
 
   const carregarContasEmpresa = useCallback(async () => {
     try {
@@ -117,6 +132,7 @@ export function TelaBaixasContasAReceber({ clientes, planos, aoBaixar }: Props) 
             valorPrincipal: String(c.saldoDevedor ?? c.valorTotal).replace('.', ','),
             valorJuros: '0',
             valorMulta: '0',
+            valorDesconto: '0',
             conta: c,
           }))
       )
@@ -132,28 +148,92 @@ export function TelaBaixasContasAReceber({ clientes, planos, aoBaixar }: Props) 
     void carregarContasEmpresa()
   }, [carregar, carregarContasEmpresa])
 
-  const selecionadas = useMemo(() => linhas.filter((l) => l.selecionado), [linhas])
+  // Só o que está na lista filtrada pode ser recebido: o que o filtro esconde não entra na baixa.
+  const visiveis = useMemo(
+    () => linhas.filter((l) => tituloPassaNoFiltroDeBaixa(l.conta, filtros)),
+    [linhas, filtros]
+  )
+  const selecionadas = useMemo(() => visiveis.filter((l) => l.selecionado), [visiveis])
+  const foraDoFiltro = useMemo(
+    () => linhas.filter((l) => l.selecionado).length - selecionadas.length,
+    [linhas, selecionadas]
+  )
+
+  const opcoesCartao = useMemo(() => {
+    const mapa = new Map<string, string>()
+    for (const l of linhas) {
+      const c = l.conta.cartao
+      if (c?.cartaoId) mapa.set(c.cartaoId, c.nome || 'Cartão')
+    }
+    return [...mapa.entries()]
+      .map(([value, label]) => ({ value, label }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'))
+  }, [linhas])
 
   const totais = useMemo(() => {
     let principal = 0
     let juros = 0
     let multa = 0
+    let desconto = 0
     for (const l of selecionadas) {
-      principal += parseNum(l.valorPrincipal)
-      juros += parseNum(l.valorJuros)
-      multa += parseNum(l.valorMulta)
+      principal += Math.round(parseNum(l.valorPrincipal) * 100)
+      juros += Math.round(parseNum(l.valorJuros) * 100)
+      multa += Math.round(parseNum(l.valorMulta) * 100)
+      desconto += Math.round(parseNum(l.valorDesconto) * 100)
     }
     return {
       qtd: selecionadas.length,
-      principal,
-      juros,
-      multa,
-      total: principal + juros + multa,
+      principal: principal / 100,
+      juros: juros / 100,
+      multa: multa / 100,
+      desconto: desconto / 100,
+      total: (principal + juros + multa - desconto) / 100,
     }
   }, [selecionadas])
 
+  function mudarFiltro(parcial: Partial<FiltrosBaixaContaReceber>) {
+    setFiltros((atual) => ({ ...atual, ...parcial }))
+    setAvisoRepasse(null)
+  }
+
+  /** Marca ou desmarca os títulos da lista filtrada; o que está fora do filtro fica desmarcado. */
   function alternarTodas(marcar: boolean) {
-    setLinhas((prev) => prev.map((l) => ({ ...l, selecionado: marcar })))
+    const ids = new Set(visiveis.map((l) => l.parcelaId))
+    setLinhas((prev) => prev.map((l) => ({ ...l, selecionado: marcar && ids.has(l.parcelaId) })))
+  }
+
+  /** Repasse do cartão: o banco creditou menos que a soma dos títulos; a diferença vira desconto. */
+  function ajustarPeloValorCreditado() {
+    setErro(null)
+    if (selecionadas.length === 0) {
+      setAvisoRepasse('Marque os títulos do repasse antes de informar o valor creditado.')
+      return
+    }
+    const creditado = parseNum(valorCreditado)
+    if (!valorCreditado.trim() || creditado <= 0) {
+      setAvisoRepasse('Informe o valor que o banco creditou.')
+      return
+    }
+    const bruto = totais.principal + totais.juros + totais.multa
+    const diferenca = Math.round((bruto - creditado) * 100) / 100
+    if (diferenca < 0) {
+      setAvisoRepasse(
+        `O valor creditado passa do selecionado em ${formatarMoedaBr(-diferenca)}. Lance a diferença em Juros no título correspondente.`
+      )
+      return
+    }
+    const partes = repartirDesconto(selecionadas.map((l) => parseNum(l.valorPrincipal)), diferenca)
+    const porParcela = new Map(selecionadas.map((l, i) => [l.parcelaId, partes[i]]))
+    setLinhas((prev) =>
+      prev.map((l) =>
+        porParcela.has(l.parcelaId) ? { ...l, valorDesconto: numeroParaCampo(porParcela.get(l.parcelaId) ?? 0) } : l
+      )
+    )
+    setAvisoRepasse(
+      diferenca === 0
+        ? 'O valor creditado bate com o selecionado: nenhum desconto lançado.'
+        : `Diferença de ${formatarMoedaBr(diferenca)} lançada como desconto nos ${selecionadas.length} títulos marcados. Confira e clique em Receber.`
+    )
   }
 
   function patchLinha(parcelaId: string, parcial: Partial<LinhaBaixa>) {
@@ -185,6 +265,11 @@ export function TelaBaixasContasAReceber({ clientes, planos, aoBaixar }: Props) 
         )
         return
       }
+      const desconto = parseNum(l.valorDesconto)
+      if (desconto < 0 || desconto > principal + parseNum(l.valorJuros) + parseNum(l.valorMulta) + 0.004) {
+        setErro(`Desconto do título ${formatarCodigoContaReceber(l.conta.codigo)} passa do valor da baixa.`)
+        return
+      }
     }
 
     setBaixando(true)
@@ -198,9 +283,11 @@ export function TelaBaixasContasAReceber({ clientes, planos, aoBaixar }: Props) 
           valorPrincipal: parseNum(l.valorPrincipal),
           valorJuros: parseNum(l.valorJuros),
           valorMulta: parseNum(l.valorMulta),
-          valorDesconto: 0,
+          valorDesconto: parseNum(l.valorDesconto),
         })),
       })
+      setValorCreditado('')
+      setAvisoRepasse(null)
       await carregar()
       aoBaixar?.()
     } catch (e) {
@@ -215,8 +302,110 @@ export function TelaBaixasContasAReceber({ clientes, planos, aoBaixar }: Props) 
       <div className="rounded-md border border-border bg-muted/20 px-3 py-2 text-sm text-muted-foreground">
         Marque os títulos e ajuste o <strong className="text-foreground">Principal</strong> (pode
         ser parcial). <strong className="text-foreground">Juros</strong> e{' '}
-        <strong className="text-foreground">Multa</strong> entram no recebimento sem reduzir o saldo.
+        <strong className="text-foreground">Multa</strong> entram no recebimento sem reduzir o saldo.{' '}
+        <strong className="text-foreground">Desconto</strong> é o que você deixou de receber (ex.:
+        diferença de taxa da adquirente): o título é quitado pelo principal e entra na conta o
+        principal menos o desconto.
       </div>
+
+      <fieldset className="min-w-0 rounded-md border border-border p-3">
+        <legend className="px-1 text-sm font-semibold">Filtrar títulos para baixa</legend>
+        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          <InputPadrao
+            id="baixa-filtro-busca"
+            name="baixa-filtro-busca"
+            rotulo="Busca (código, doc, pagador, cliente)"
+            value={filtros.busca}
+            onChange={(e) => mudarFiltro({ busca: e.target.value })}
+          />
+          <SelectPadrao
+            id="baixa-filtro-forma"
+            rotulo="Forma de recebimento"
+            valor={filtros.forma}
+            aoMudar={(forma) => mudarFiltro(forma.startsWith('cartao_') || !forma ? { forma } : { forma, cartaoId: '' })}
+            opcoes={OPCOES_FORMA_RECEBIMENTO.filter((o) => o.value)}
+            placeholder="Todas"
+          />
+          <SelectPadrao
+            id="baixa-filtro-cartao"
+            rotulo="Cartão"
+            valor={filtros.cartaoId}
+            aoMudar={(cartaoId) => mudarFiltro({ cartaoId })}
+            opcoes={opcoesCartao}
+            placeholder={opcoesCartao.length === 0 ? 'Nenhum título de cartão em aberto' : 'Todos'}
+            disabled={opcoesCartao.length === 0}
+          />
+          <InputPadrao
+            id="baixa-filtro-vencimento-de"
+            name="baixa-filtro-vencimento-de"
+            rotulo="Vencimento de"
+            type="date"
+            value={filtros.vencimentoDe}
+            onChange={(e) => mudarFiltro({ vencimentoDe: e.target.value })}
+          />
+          <InputPadrao
+            id="baixa-filtro-vencimento-ate"
+            name="baixa-filtro-vencimento-ate"
+            rotulo="Vencimento até"
+            type="date"
+            value={filtros.vencimentoAte}
+            onChange={(e) => mudarFiltro({ vencimentoAte: e.target.value })}
+          />
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+          <Button
+            type="button"
+            name="baixa-limpar-filtros"
+            variant="outline"
+            size="sm"
+            onClick={() => mudarFiltro(FILTROS_BAIXA_VAZIOS)}
+          >
+            Limpar filtros
+          </Button>
+          <span aria-live="polite">
+            Mostrando {visiveis.length} de {linhas.length} títulos em aberto.
+            {foraDoFiltro > 0
+              ? ` ${foraDoFiltro} marcado(s) fora do filtro não entram na baixa.`
+              : ''}
+          </span>
+        </div>
+      </fieldset>
+
+      <fieldset className="min-w-0 rounded-md border border-border p-3">
+        <legend className="px-1 text-sm font-semibold">Repasse do cartão (baixa em lote)</legend>
+        <p className="mb-2 text-sm text-muted-foreground">
+          Filtre pelo cartão e pelo vencimento, clique em <strong className="text-foreground">Marcar todos</strong>{' '}
+          e informe o valor que o banco creditou. Se veio menos que a soma dos títulos, a diferença é
+          repartida como desconto.
+        </p>
+        <div className="flex min-w-0 flex-wrap items-end gap-3">
+          <div className="w-44 shrink-0">
+            <InputPadrao
+              id="baixa-valor-creditado"
+              name="baixa-valor-creditado"
+              rotulo="Valor creditado (R$)"
+              inputMode="decimal"
+              placeholder="1.234,56"
+              value={valorCreditado}
+              onChange={(e) => setValorCreditado(e.target.value)}
+            />
+          </div>
+          <Button
+            type="button"
+            name="baixa-ajustar-diferenca"
+            variant="outline"
+            disabled={!podeEditar}
+            onClick={ajustarPeloValorCreditado}
+          >
+            Lançar diferença como desconto
+          </Button>
+        </div>
+        {avisoRepasse && (
+          <p className="mt-2 text-sm" role="status">
+            {avisoRepasse}
+          </p>
+        )}
+      </fieldset>
 
       <div className="flex min-w-0 flex-wrap items-end justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-end gap-3">
@@ -268,9 +457,9 @@ export function TelaBaixasContasAReceber({ clientes, planos, aoBaixar }: Props) 
               variant="outline"
               size="sm"
               onClick={() => alternarTodas(true)}
-              disabled={carregando || linhas.length === 0}
+              disabled={carregando || visiveis.length === 0}
             >
-              Marcar todos
+              Marcar todos ({visiveis.length})
             </Button>
             <Button
               type="button"
@@ -299,8 +488,11 @@ export function TelaBaixasContasAReceber({ clientes, planos, aoBaixar }: Props) 
               <span>
                 Multa: <strong className="text-foreground">{formatarMoedaBr(totais.multa)}</strong>
               </span>
+              <span>
+                Desconto: <strong className="text-foreground">{formatarMoedaBr(totais.desconto)}</strong>
+              </span>
               <span className="text-foreground">
-                Total:{' '}
+                Entra na conta:{' '}
                 <strong className="text-sm sm:text-base">{formatarMoedaBr(totais.total)}</strong>
               </span>
             </div>
@@ -325,20 +517,21 @@ export function TelaBaixasContasAReceber({ clientes, planos, aoBaixar }: Props) 
       )}
 
       <div className="min-w-0 overflow-x-auto rounded-md border">
-        <table className="w-full min-w-[920px] text-left text-sm">
+        <table className="w-full min-w-[1120px] text-left text-sm">
           <thead className="bg-muted/50 text-muted-foreground">
             <tr>
               <th className={cn(TH, STICKY_LEFT, 'w-10 bg-muted/50')}>
                 <Checkbox
-                  checked={linhas.length > 0 && linhas.every((l) => l.selecionado)}
+                  checked={visiveis.length > 0 && visiveis.every((l) => l.selecionado)}
                   onCheckedChange={(v) => alternarTodas(v === true)}
                   aria-label="Selecionar todos"
                 />
               </th>
               <th className={TH}>Código</th>
               <th className={TH}>Vencimento</th>
-              <th className={cn(TH, 'max-w-[12rem]')}>Cliente</th>
+              <th className={cn(TH, 'max-w-[12rem]')}>Pagador / cliente</th>
               <th className={TH}>Documento</th>
+              <th className={TH}>Forma</th>
               <th className={cn(TH, 'text-right')}>Valor</th>
               <th className={cn(TH, 'text-right')}>Saldo</th>
               <th className={TH}>Tipo / Status</th>
@@ -347,20 +540,23 @@ export function TelaBaixasContasAReceber({ clientes, planos, aoBaixar }: Props) 
               </th>
               <th className={cn(TH, STICKY_RIGHT_JUROS, 'bg-muted/50 text-right')}>Juros</th>
               <th className={cn(TH, STICKY_RIGHT_MULTA, 'bg-muted/50 text-right')}>Multa</th>
-              <th className={cn(TH, STICKY_RIGHT_VER, 'bg-muted/50 w-[3.25rem]')}> </th>
+              <th className={cn(TH, STICKY_RIGHT_DESCONTO, 'bg-muted/50 text-right')}>Desconto</th>
+              <th className={cn(TH, STICKY_RIGHT_VER, 'bg-muted/50 w-[3.5rem] min-w-[3.5rem]')}> </th>
             </tr>
           </thead>
           <tbody>
             {carregando ? (
-              <LinhasSkeletonTabela colunas={12} linhas={6} />
-            ) : linhas.length === 0 ? (
+              <LinhasSkeletonTabela colunas={14} linhas={6} />
+            ) : visiveis.length === 0 ? (
               <tr>
-                <td colSpan={12} className="px-3 py-8 text-center text-muted-foreground">
-                  Nenhum título aberto para baixa.
+                <td colSpan={14} className="px-3 py-8 text-center text-muted-foreground">
+                  {linhas.length === 0
+                    ? 'Nenhum título aberto para baixa.'
+                    : 'Nenhum título em aberto com estes filtros.'}
                 </td>
               </tr>
             ) : (
-              linhas.map((linha) => {
+              visiveis.map((linha) => {
                 const dias = diasAteVencimento(linha.conta.vencimento)
                 const vencido = tituloVencido(linha.conta.status, linha.conta.vencimento)
                 const baseClass = classeLinhaStatusContaReceber(linha.conta.status, vencido)
@@ -378,6 +574,7 @@ export function TelaBaixasContasAReceber({ clientes, planos, aoBaixar }: Props) 
                     <td className={cn(TD, STICKY_LEFT, 'w-10')}>
                       <Checkbox
                         checked={linha.selecionado}
+                        aria-label={`Selecionar título ${linha.conta.codigoExibicao ?? formatarCodigoContaReceber(linha.conta.codigo)}`}
                         onCheckedChange={(v) =>
                           patchLinha(linha.parcelaId, { selecionado: v === true })
                         }
@@ -399,8 +596,19 @@ export function TelaBaixasContasAReceber({ clientes, planos, aoBaixar }: Props) 
                       <span className="block truncate" title={nomeCliente}>
                         {nomeCliente}
                       </span>
+                      {linha.conta.cartao?.clienteNome ? (
+                        <span className="block truncate text-xs text-muted-foreground" title={linha.conta.cartao.clienteNome}>
+                          Cliente: {linha.conta.cartao.clienteNome}
+                        </span>
+                      ) : null}
                     </td>
                     <td className={TD}>{linha.conta.numeroDocumento || '—'}</td>
+                    <td className={TD}>
+                      {rotuloFormaRecebimento(linha.conta.formaRecebimento)}
+                      {linha.conta.cartao?.nome ? (
+                        <span className="block text-xs text-muted-foreground">{linha.conta.cartao.nome}</span>
+                      ) : null}
+                    </td>
                     <td className={cn(TD, 'text-right tabular-nums')}>
                       {formatarMoedaBr(linha.conta.valorTotal)}
                     </td>
@@ -446,7 +654,20 @@ export function TelaBaixasContasAReceber({ clientes, planos, aoBaixar }: Props) 
                         }
                       />
                     </td>
-                    <td className={cn(TD, STICKY_RIGHT_VER, 'w-[3.25rem]')}>
+                    <td className={cn(TD, STICKY_RIGHT_DESCONTO)}>
+                      <input
+                        className={INPUT_VALOR}
+                        name="baixa-desconto"
+                        inputMode="decimal"
+                        value={linha.valorDesconto}
+                        disabled={!podeEditar}
+                        aria-label={`Desconto do título ${formatarCodigoContaReceber(linha.conta.codigo)}`}
+                        onChange={(e) =>
+                          patchLinha(linha.parcelaId, { valorDesconto: e.target.value })
+                        }
+                      />
+                    </td>
+                    <td className={cn(TD, STICKY_RIGHT_VER, 'w-[3.5rem] min-w-[3.5rem]')}>
                       <Button
                         type="button"
                         size="sm"
