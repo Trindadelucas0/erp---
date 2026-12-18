@@ -123,40 +123,6 @@ function fraseFinanceiro(f: FinanceiroDaVenda | undefined): string {
   return partes.join(' ')
 }
 
-/**
- * Em tela larga, limita a altura de uma área ao que sobra da janela, para ela rolar por dentro e o
- * que vem depois (a barra do Receber) ficar sempre à vista. A medida vai numa variável de CSS; sem
- * ela (tela estreita, janela baixa demais, impressão) a área fica com a altura natural.
- */
-/**
- * Altura mínima (px) para a área rolar por dentro. Com menos que isso (zoom alto, monitor baixo)
- * a área vira uma caixinha que esconde as formas de pagamento: melhor a página inteira rolar.
- */
-const ALTURA_MINIMA_DA_ROLAGEM = 480
-
-function useAlturaAteORodape<T extends HTMLElement>(sobra: number, refazer: unknown) {
-  const ref = useRef<T | null>(null)
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const medir = () => {
-      const largo = window.matchMedia('(min-width: 1280px)').matches
-      const max = Math.floor(window.innerHeight - (el.getBoundingClientRect().top + window.scrollY) - sobra)
-      if (largo && max >= ALTURA_MINIMA_DA_ROLAGEM) el.style.setProperty('--altura-max', `${max}px`)
-      else el.style.removeProperty('--altura-max')
-    }
-    medir()
-    const observador = new ResizeObserver(medir)
-    observador.observe(document.body)
-    window.addEventListener('resize', medir)
-    return () => {
-      observador.disconnect()
-      window.removeEventListener('resize', medir)
-    }
-  }, [sobra, refazer])
-  return ref
-}
-
 const ICONE_DA_FORMA: Record<string, LucideIcon> = {
   dinheiro: Banknote,
   pix: QrCode,
@@ -363,9 +329,6 @@ function ConteudoDaPagina() {
     )
   }, [filtro, lista])
   const totalDaLista = useMemo(() => arred2(filtrados.reduce((s, item) => s + (Number(item.total) || 0), 0)), [filtrados])
-  // Lista e painel rolam por dentro; a barra do Receber fica fora da rolagem, sempre à vista.
-  const refLista = useAlturaAteORodape<HTMLUListElement>(48, filtrados.length > 0 && !carregando && !erro)
-  const refPainel = useAlturaAteORodape<HTMLDivElement>(88, carregandoDetalhe ? null : detalhe?.id ?? null)
   const itemAberto = useMemo(() => lista.find((item) => item.id === selecionadoId) ?? null, [lista, selecionadoId])
 
   // ─── Regras de custo da forma (Parâmetros de vendas) ───────────────────────
@@ -960,7 +923,7 @@ function ConteudoDaPagina() {
           ) : filtrados.length === 0 ? (
             <p className="text-sm text-muted-foreground">{filtro.trim() ? 'Nenhum orçamento com essa busca.' : 'Nenhum orçamento a receber.'}</p>
           ) : (
-            <ul ref={refLista} aria-label="Orçamentos a receber" className="-mx-1 space-y-2 px-1 py-0.5 xl:max-h-[var(--altura-max)] xl:overflow-y-auto">
+            <ul aria-label="Orçamentos a receber" className="space-y-2">
               {filtrados.map((item) => {
                 const aberto = selecionadoId === item.id
                 const vendedor = nomeDoVendedor(item.vendedorId, vendedores)
@@ -1039,7 +1002,7 @@ function ConteudoDaPagina() {
           ) : (
             <>
               <div className="print:hidden">
-                <div ref={refPainel} className="-mx-1 space-y-5 px-1 pb-4 xl:max-h-[var(--altura-max)] xl:overflow-y-auto">
+                <div className="space-y-5 pb-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-base font-semibold">
@@ -1441,7 +1404,7 @@ function ConteudoDaPagina() {
 
                 </div>
 
-                {/* Fora da área que rola: o Receber não some quando o painel é mais alto que a tela. */}
+                {/* Sem rolagem interna nos painéis: a página inteira rola e o Receber fica no fim do painel. */}
                 <div id="receber-barra" className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
                   {pago ? null : (
                     <BotaoPrimario
