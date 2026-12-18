@@ -1,0 +1,230 @@
+PENDÊNCIAS ORGANIZADAS DA MIGRAÇÃO ERP — MAIN2
+Atualizado em: 09/12/2026
+
+OBJETIVO
+
+Este arquivo é o inventário operacional das diferenças funcionais que ainda precisam ser adaptadas do front original para a main2.
+
+As telas já existem na main2. Nenhuma tela deve ser copiada inteira. O trabalho é refazer somente os comportamentos ausentes sobre a arquitetura, o banco e a segurança da main2.
+
+Este inventário não cria endpoints, tabelas ou contratos. Cada item será detalhado e implementado em uma unidade própria da migração.
+
+
+1. PREMISSAS OBRIGATÓRIAS
+
+- Backend oficial: API Fastify da main2.
+- Persistência oficial: PostgreSQL via Prisma.
+- Toda leitura e gravação deve respeitar a empresa ativa.
+- Toda ação deve validar a permissão da tela no servidor.
+- Não confiar em validação, cargo, senha de liberação ou valores enviados somente pelo frontend.
+- Não usar db.json, seed.json ou outro arquivo como banco operacional.
+- Não criar API genérica/catch-all no Next.js para substituir os módulos Fastify.
+- Não gravar dados de negócio em localStorage, sessionStorage ou IndexedDB.
+- Cargo pode orientar funções operacionais, mas não substitui os Papéis de acesso existentes.
+- A rota /relatorios-financeiros permanece exclusiva da main2. O front original não possui essa tela.
+- Presença de rota ou tela não significa paridade funcional.
+- Não executar migrations nem integrações externas fora do banco e do ambiente isolados da main2.
+
+
+2. JÁ ENTREGUE — NÃO REPETIR
+
+Telas/fluxos já existentes ou idênticos na main2:
+- Início.
+- Estoque.
+- Estrutura do estoque.
+- CFOPs.
+- Planos financeiros.
+- Auditoria.
+- Pedidos de compra.
+- Portal do fornecedor.
+- Requisição nova e detalhe.
+- Assinatura.
+
+Comportamentos já adaptados:
+- Sugestão de compras.
+- Saldo por endereço no escopo atualmente entregue.
+- Entregas e Totem no fluxo básico.
+- Devolução com estoque e crédito.
+- Caixa com turno, Pix, cartão e dinheiro.
+- Link público do orçamento.
+- Admissão, ponto, férias e vale-transporte no escopo atual.
+- Salários e contracheques no escopo atual.
+- Dashboard e DRE.
+- Comissão por faixa.
+- Desconto máximo configurado no Cargo.
+- Premiação na folha.
+
+Também não repetir o delta já incorporado pela MIG-040 até a origem 4cc8780, incluindo Vida do cliente, Vida do fornecedor, condições de pagamento, TEF local, agentes MCP, distribuição logística, premiações, espera de pagamento em horas, data civil em Contas a receber e título da parcela no pedido.
+
+
+3. PENDÊNCIAS QUE EXIGEM API, BANCO, REGRA OU SEGURANÇA
+
+Requisito comum a todos os itens desta seção:
+API Fastify + PostgreSQL/Prisma + isolamento por empresa + permissão validada no servidor + auditoria quando houver decisão sensível.
+
+CONFIGURAÇÕES
+
+CFG-01 [PENDENTE] [API] [BANCO] [PERMISSÃO] [REGRA]
+Frete: cadastrar tabela e regra de cálculo por empresa. A API deve calcular e devolver o resultado oficial; o frontend apenas informa os dados e exibe o cálculo.
+
+CFG-02 [PENDENTE] [API] [BANCO] [PERMISSÃO] [REGRA]
+Promoções: persistir configuração, vigência, condições e aplicação por empresa. Validade e preço final devem ser conferidos no servidor.
+
+CFG-03 [PENDENTE] [API] [BANCO] [PERMISSÃO]
+NCM na configuração: expor leitura e manutenção pela API, com dados separados por empresa e validação fiscal no servidor.
+
+CFG-04 [PENDENTE] [API] [BANCO] [PERMISSÃO]
+Metas de venda em Configurações: cadastrar metas por empresa e fornecer os dados oficiais para os indicadores comerciais.
+
+CFG-05 [PENDENTE] [API] [BANCO] [PERMISSÃO] [REGRA]
+Parâmetros de venda além da opção de cliente sem cadastro: reconciliar os parâmetros restantes do front original e persistir somente os que ainda não existem na main2.
+
+CFG-06 [PENDENTE] [API] [BANCO] [REGRA]
+Proposta automática de limite de compras: calcular a sugestão com o histórico real da empresa, sem substituir automaticamente uma decisão manual já registrada.
+
+CFG-07 [PENDENTE] [API] [BANCO] [PERMISSÃO] [REGRA]
+Funções de logística por Cargo: cadastrar atribuições operacionais por empresa. As autorizações continuam sendo decididas pelos Papéis de acesso no servidor.
+
+ORÇAMENTOS E VENDAS
+
+VND-01 [PENDENTE] [API] [BANCO] [PERMISSÃO] [REGRA]
+Copiar orçamento: criar uma nova versão/registro pela API, mantendo o original intacto e copiando somente dados permitidos para um novo orçamento.
+
+VND-04 [PENDENTE] [API] [BANCO] [PERMISSÃO] [REGRA]
+Importar pedido: validar origem, empresa, cliente, itens, quantidades e valores no servidor antes de criar ou atualizar registros.
+
+VND-08 [PENDENTE] [API] [BANCO] [PERMISSÃO] [REGRA] [AUDITORIA]
+Liberação de desconto com senha: a senha nunca pode ser validada no navegador. O servidor deve conferir autorização, limite, empresa e registrar responsável, motivo, data e valor liberado.
+
+CAIXA E FISCAL
+
+FIS-02 [PENDENTE] [API] [BANCO] [PERMISSÃO] [REGRA] [INTEGRAÇÃO]
+Nota na saída da mercadoria e nota da devolução: ligar os eventos reais de expedição/devolução ao fluxo fiscal, com idempotência e histórico persistido.
+
+FIS-03 [PENDENTE] [API] [BANCO] [PERMISSÃO] [REGRA] [INTEGRAÇÃO] [AUDITORIA]
+Cancelamento da nota: validar prazo, situação e autorização no servidor, transmitir o cancelamento e guardar protocolo, retorno e responsável.
+
+FIS-04 [PENDENTE] [API] [BANCO] [PERMISSÃO] [REGRA]
+Apuração automática: calcular a competência a partir das notas e regras fiscais persistidas. Manter rastreabilidade dos valores e uma etapa de conferência antes do fechamento.
+
+ESTOQUE E SEPARAÇÃO
+
+EST-02 [PENDENTE] [API] [BANCO] [PERMISSÃO] [REGRA] [AUDITORIA]
+Ajuste de inventário: implementar somente o que excede o ajuste já disponível em Saldo por endereço. Evitar um segundo fluxo para a mesma operação e preservar o histórico do estoque.
+
+EST-04 [PENDENTE] [API] [BANCO] [PERMISSÃO] [REGRA]
+Limite do lote: gravar tamanho e paridade por empresa e aplicar os limites no servidor durante a formação/reserva do lote.
+
+PESSOAS
+
+PES-01 [PENDENTE] [API] [BANCO] [PERMISSÃO] [REGRA]
+Ficha completa do funcionário: complementar o cadastro base com acesso, dados bancários, vínculo com mais de uma empresa e benefícios, protegendo dados sensíveis e respeitando o escopo de cada empresa.
+
+PES-02 [PENDENTE] [API] [BANCO] [PERMISSÃO] [REGRA]
+Acesso pelo Cargo: permitir associação administrativa entre Cargo e acessos sugeridos/operacionais sem remover nem contornar os Papéis de acesso atuais.
+
+PES-06 [PENDENTE] [API] [BANCO] [REGRA] [AUDITORIA]
+Comissão ligada à folha e comissão por produto: calcular por empresa, competência, vendedor, produto e devoluções; enviar resultado rastreável para a folha sem pagamento duplicado.
+
+PES-07 [PENDENTE] [API] [BANCO] [REGRA] [AUDITORIA]
+Faltas do ponto entrando automaticamente em férias e na folha: usar batidas, jornada, feriados e justificativas; manter divergências para conferência do RH.
+
+PES-08 [PENDENTE] [API] [BANCO] [REGRA]
+Indicador de desempenho vindo do ponto: calcular métricas objetivas do ponto por competência e separar o resultado automático da nota manual já existente.
+
+
+4. PENDÊNCIAS PREDOMINANTEMENTE DE INTERFACE E FLUXO
+
+Nenhum item desta seção pode criar uma fonte paralela no navegador. A interface deve consultar a API autorizada e exibir o estado persistido da empresa.
+
+VND-03 [PENDENTE] [INTERFACE] [API-CONSUMO] [PERMISSÃO]
+Foto do produto dentro do orçamento: reutilizar a foto protegida do cadastro por URL/endpoint autorizado, com estado para produto sem imagem.
+
+VND-06 [PENDENTE] [INTERFACE] [API-CONSUMO]
+Régua da meta do vendedor: exibir realizado, meta e percentual usando os valores oficiais retornados pela API da empresa e da competência selecionada.
+
+VND-07 [PENDENTE] [INTERFACE] [API-CONSUMO]
+Documento impresso do orçamento: montar a impressão com dados persistidos, identidade da empresa e totais oficiais, sem recalcular preços somente no navegador.
+
+VND-09 [PENDENTE] [INTERFACE] [API-CONSUMO] [PERMISSÃO]
+No pedido de venda, exibir o cartão da entrega e o cartão da nota com estados, ações permitidas e dados vindos das APIs correspondentes.
+
+EST-01 [PENDENTE] [INTERFACE] [API-CONSUMO] [PERMISSÃO]
+Abas de endereço e operações do armazém: incorporar somente os comportamentos ainda ausentes, aproveitando Saldo por endereço, separação e estoque já persistidos na main2.
+
+EST-03 [PENDENTE] [INTERFACE] [API-CONSUMO] [REGRA]
+Produtividade detalhada nos indicadores da separação: apresentar métricas calculadas no servidor, com filtros por empresa, período e operador.
+
+MNU-01 [PENDENTE] [INTERFACE] [API-CONSUMO] [PERMISSÃO]
+Atalho de aprovações pendentes no topo: mostrar contagem e destino apenas para quem pode consultar/aprovar, usando a situação atual da API.
+
+MNU-02 [PENDENTE] [INTERFACE] [API-CONSUMO] [PERMISSÃO]
+Cartão Meu ponto no canto do sistema: exibir estado da jornada e ações já autorizadas do ponto para o funcionário vinculado à sessão.
+
+
+5. PENDÊNCIAS COM DEPENDÊNCIA EXTERNA OU DE AMBIENTE
+
+Os itens abaixo continuam pendentes, mas não podem ser declarados concluídos apenas com interface ou teste simulado. Cada um exige fornecedor, credencial, ambiente, dispositivo ou fonte oficial, além da implementação interna segura.
+
+VND-02 [PENDENTE] [INTEGRAÇÃO EXTERNA] [API] [PERMISSÃO]
+Enviar orçamento pelo WhatsApp: definir o canal/provedor e as credenciais. O envio deve usar orçamento persistido e link autorizado, sem expor segredos no frontend.
+
+VND-05 [PENDENTE] [INTEGRAÇÃO EXTERNA] [API] [INTERFACE]
+Mapa da entrega no orçamento e em Entregas: definir provedor, credenciais, geocodificação e política de uso. Endereços e coordenadas devem pertencer à empresa e ser servidos pela API.
+
+FIS-01 [DEPENDÊNCIA EXTERNA] [INTEGRAÇÃO BANCÁRIA] [API] [BANCO] [PERMISSÃO]
+Emissão de boleto de verdade: a tela de parâmetros já existe, mas falta contratar/configurar a cobrança no banco e implementar emissão, consulta, baixa, retorno, idempotência e conciliação.
+
+FIS-05 [DEPENDÊNCIA DE AMBIENTE] [INTEGRAÇÃO FOCUS] [API]
+Envio real para homologação da nota: o contrato e o teste local já existem; falta uma empresa de homologação configurada e autorizada para validar a transmissão real.
+
+PES-03 [DEPENDÊNCIA EXTERNA] [BIOMETRIA] [API] [BANCO] [PERMISSÃO]
+Biometria no ponto: definir dispositivo/SDK, consentimento, retenção e proteção dos dados biométricos. A validação e o vínculo com a batida devem ocorrer no servidor.
+
+PES-04 [DEPENDÊNCIA NORMATIVA] [API] [EXPORTAÇÃO] [AUDITORIA]
+Arquivo oficial do ponto conforme Portaria 671: confirmar leiaute e obrigações vigentes antes da implementação; gerar o arquivo a partir dos registros imutáveis e auditados do ponto.
+
+PES-05 [DEPENDÊNCIA DE FONTE] [IMPORTAÇÃO] [API] [BANCO] [PERMISSÃO]
+Importar linhas do Distrito Federal no vale-transporte: definir e validar a fonte oficial e o formato; importar de forma repetível, sem duplicar linhas, preservando o trajeto já existente.
+
+
+6. ORDEM RECOMENDADA DE EXECUÇÃO
+
+1. Configurações compartilhadas
+   Frete, promoções, NCM, metas, parâmetros de venda, limite de compras e funções logísticas por Cargo.
+
+2. Orçamentos e pedidos de venda
+   Operações de orçamento, importação, desconto autorizado, apresentação comercial e dependências de WhatsApp/mapas.
+
+3. Logística, estoque e separação
+   Operações do armazém, inventário incremental, produtividade e limites de lote por empresa.
+
+4. Caixa e fiscal
+   Eventos fiscais de saída/devolução, cancelamento, apuração, homologação real e boleto após disponibilidade bancária.
+
+5. Pessoas, ponto e folha
+   Ficha completa, acessos por Cargo, biometria, arquivo oficial, linhas de transporte, comissões, faltas e desempenho automático.
+
+6. Atalhos e acabamento de interface
+   Aprovações no topo, Meu ponto e revisão final de consistência das telas existentes.
+
+
+7. CRITÉRIO PARA CONCLUIR CADA ITEM FUTURO
+
+- Comportamento reconciliado com o front original sem copiar a tela inteira.
+- Contrato implementado na API Fastify do módulo correto.
+- Dados persistidos no PostgreSQL da empresa, sem armazenamento paralelo.
+- Permissão e isolamento por empresa testados no servidor.
+- Operação sensível auditada e idempotente quando aplicável.
+- Frontend consumindo a API, com estados de carregamento, vazio, erro e sucesso.
+- Testes de regra, API, persistência e interface proporcionais ao risco.
+- DOCUMENTACAO-SISTEMA.md, guia, versão e checklist da migração atualizados na entrega funcional correspondente.
+- Dependência externa realmente validada antes de declarar integração concluída.
+
+
+CONTROLE DE COBERTURA DESTE INVENTÁRIO
+
+- 20 pendências centradas em API, banco, regras ou segurança.
+- 8 pendências predominantemente de interface e consumo de API.
+- 7 pendências dependentes de integração, ambiente, dispositivo, norma ou fonte externa.
+- Total: 35 pendências funcionais organizadas.

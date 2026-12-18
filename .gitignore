@@ -1,0 +1,86 @@
+node_modules/
+dist/
+.env
+*.log
+.next/
+*.tsbuildinfo
+docs/*
+!docs/migracao-erp/
+DDA/
+.cursor/
+.agents/
+archify-mapas/
+skills-lock.json
+.env.example 
+scripts/linear-connect.mjs
+package-lock.json
+
+# Testes
+tests/
+__tests__/
+*.test.*
+*.spec.*
+*-fixture.*
+!frontend/lib/tempo-transicao-telas.test.tsx
+frontend/__tests__/
+vitest.config.ts
+frontend/vitest.config.ts
+frontend/vitest.setup.ts
+
+# Cobertura de testes
+coverage/
+frontend/coverage/
+.vitest-cache/
+CADASTRO DE FORNECEDOR (1).docx
+CADASTRO DE TRANSPORTADORA.docx
+
+# Documentação, notas e deploy local
+deploy/cloudflared-ingress-exemplo.yml
+deploy/env.vps.exemplo
+documentação assinatura.docx
+EXPORTACAOBD.TXT
+MANUAL-ZAPSIGN.md
+MANUAL.md
+O que já funciona hoje.txt
+gerar-cronograma-word.py
+cronograma_implantacao_erp_v2.docx
+cronograma_implantacao_erp.docx
+DOCUMENTACAO-TECNICA.md
+GUIA-FLUXO-COMPRA.md
+GUIA-FLUXO-ENTRADA-NOTAS.md
+GUIA-FOCUS-CADASTRO-EMPRESA.md
+MANUAL-FOCUS-NFE.md
+PRIORIDAEDE/
+integração ia.md
+MENSAGEM-WHATSAPP-FLUXO-PORTAL.txt
+Pedido Policorda Conexão.pdf
+PLANO-PORTAL-FORNECEDOR-CONFERENCIA-IA.md
+PLANO-PORTAL-FORNECEDOR-CONFERENCIA-IA.pdf
+PROPOSTA ESATTA - CONEXÃO ATACADISTA.pdf
+uploads/
+
+# Planos do Cursor / notas de implementação
+*.plan.md
+**/*.plan.md
+03-07/
+
+# Snapshots e backups de desenvolvimento (não usados em runtime)
+**/*.full.bak.*
+**/*fase*.ts
+**/*fase*.tsx
+**/schema.fase*.prisma
+**/*.uploads-only.ts
+
+# Artefatos locais de Git / notas soltas
+.git-rewrite/
+gitpull.txt
+# Google Drive (sincronização local)
+.tmp.driveupload/
+.tmp.drivedownload/
+.
+
+# Verificação local do chamado de orçamentos
+/scripts/verificar-orcamento-local.ts
+/scripts/verificar-orcamento-ui-local.cjs
+/tmp/pdfs/orcamento-qa*
+/tmp/pdfs/orcamento-pdfium*
