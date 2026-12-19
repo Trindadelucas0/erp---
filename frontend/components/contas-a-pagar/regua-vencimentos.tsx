@@ -12,6 +12,8 @@ export const COR_DO_GRUPO: Record<string, { fundo: string; texto: string }> = {
   pagas: { fundo: 'bg-emerald-600 dark:bg-emerald-500', texto: 'text-emerald-700 dark:text-emerald-400' },
   canceladas: { fundo: 'bg-foreground/10', texto: 'text-muted-foreground' },
 }
+COR_DO_GRUPO.recebidos = COR_DO_GRUPO.pagas
+COR_DO_GRUPO.cancelados = COR_DO_GRUPO.canceladas
 
 type Props = {
   regua: ReguaVencimentos
@@ -20,25 +22,30 @@ type Props = {
   /** Há filtro aplicado: os números são só do que passou no filtro. */
   filtrado?: boolean
   carregando?: boolean
+  /** Textos de quem usa a régua fora do contas a pagar. */
+  rotuloTotal?: string
+  unidade?: [string, string]
+  nomes?: Partial<Record<GrupoVencimento, string>>
+  /** Números ao lado do total, no lugar da contagem. */
+  lado?: React.ReactNode
 }
-
-const contagem = (n: number) => `${n} ${n === 1 ? 'conta' : 'contas'}`
 
 /**
  * Régua de vencimentos: o total a pagar e como ele se reparte por prazo.
  * O comprimento de cada trecho é o peso em dinheiro; clicar num trecho filtra a lista.
  */
-export function ReguaVencimentos({ regua, grupoAtivo, aoEscolher, filtrado = false, carregando = false }: Props) {
+export function ReguaVencimentos({ regua, grupoAtivo, aoEscolher, filtrado = false, carregando = false, rotuloTotal = 'Total a pagar', unidade = ['conta', 'contas'], nomes, lado }: Props) {
+  const contagem = (n: number) => `${n} ${n === 1 ? unidade[0] : unidade[1]}`
   return (
     <section aria-label="Régua de vencimentos" className="rounded-xl border border-border/70 bg-card px-4 pb-3 pt-4 sm:px-5">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
         <div>
-          <p className="text-sm text-muted-foreground">Total a pagar{filtrado ? ' (com os filtros)' : ''}</p>
+          <p className="text-sm text-muted-foreground">{rotuloTotal}{filtrado ? ' (com os filtros)' : ''}</p>
           <p className="font-mono text-3xl font-medium tracking-tight tabular-nums" data-testid="regua-total">
             {carregando ? '—' : formatarMoedaBr(regua.total.valor)}
           </p>
         </div>
-        <p className="text-sm text-muted-foreground">{carregando ? 'Carregando…' : `${contagem(regua.total.quantidade)} em aberto`}</p>
+        {lado ?? <p className="text-sm text-muted-foreground">{carregando ? 'Carregando…' : `${contagem(regua.total.quantidade)} em aberto`}</p>}
       </div>
 
       <div className="my-3 flex h-2.5 gap-[3px]" aria-hidden>
@@ -69,7 +76,7 @@ export function ReguaVencimentos({ regua, grupoAtivo, aoEscolher, filtrado = fal
             >
               <span className="flex items-center gap-1.5 text-[13px] font-medium text-muted-foreground">
                 <i aria-hidden className={cn('size-2 shrink-0 rounded-[2px]', COR_DO_GRUPO[g.id].fundo)} />
-                {g.nome}
+                {nomes?.[g.id] ?? g.nome}
               </span>
               <span className="mt-0.5 block truncate font-mono text-[17px] font-medium tabular-nums">{formatarMoedaBr(regua[g.id].valor)}</span>
               <span className="block text-xs text-muted-foreground">

@@ -1,25 +1,26 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  aReceberPorOrigem,
   contaEhDoCliente,
-  atalhoAtivo,
-  FILTROS_BAIXA_VAZIOS,
-  repartirDesconto,
-  tituloPassaNoFiltroDeBaixa,
   contemTexto,
   csvContasReceber,
   diaLocalIso,
-  filtrosDoAtalho,
-  ordenarContasReceber,
-  totaisContasReceber,
   formaDoTitulo,
-  rotuloFormaRecebimento,
-  rotuloOrigemContaReceber,
-  diasAteVencimento,
-  filtrarCanceladosDaLista,
   formatarDataBr,
   formContaReceberVazio,
-  STATUS_TODOS_COM_CANCELADOS,
-  tituloVencido,
+  grupoDoTitulo,
+  itensDaLista,
+  mensagemDeCobranca,
+  nomeDoPagador,
+  repartirDesconto,
+  resumoPorPagador,
+  rotuloFormaRecebimento,
+  rotuloOrigemContaReceber,
+  titulosVencidosDoCliente,
+  tituloPassaNaBusca,
+  totaisDoRepasse,
+  validarFormContaReceber,
+  valorDaLinha,
 } from './contas-a-receber'
 
 afterEach(() => vi.useRealTimers())
@@ -75,19 +76,6 @@ describe('forma de recebimento do título', () => {
   })
 })
 
-describe('cancelados na lista de contas a receber', () => {
-  const contas = [{ status: 'aberto' }, { status: 'cancelado' }, { status: 'pago' }]
-
-  it('sem status escolhido, esconde os cancelados', () => {
-    expect(filtrarCanceladosDaLista(contas, '').map((c) => c.status)).toEqual(['aberto', 'pago'])
-  })
-
-  it('"Todos, com cancelados" ou "Cancelado" mostram os cancelados', () => {
-    expect(filtrarCanceladosDaLista(contas, STATUS_TODOS_COM_CANCELADOS)).toHaveLength(3)
-    expect(filtrarCanceladosDaLista([{ status: 'cancelado' }], 'cancelado')).toHaveLength(1)
-  })
-})
-
 describe('formatarDataBr (contas a receber)', () => {
   it('data sem hora aparece no dia que foi gravado, em qualquer fuso', () => {
     expect(formatarDataBr('2026-12-08')).toBe('08/12/2026')
@@ -106,18 +94,6 @@ describe('formatarDataBr (contas a receber)', () => {
   })
 })
 
-describe('diasAteVencimento (contas a receber)', () => {
-  it('título que vence hoje não está em atraso', () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date(2026, 11, 8, 15, 0))
-    expect(diasAteVencimento('2026-12-08')).toBe(0)
-    expect(diasAteVencimento('2026-12-07')).toBe(-1)
-    expect(diasAteVencimento('2026-12-10')).toBe(2)
-    expect(tituloVencido('aberto', '2026-12-08')).toBe(false)
-    expect(tituloVencido('aberto', '2026-12-07')).toBe(true)
-  })
-})
-
 describe('formContaReceberVazio', () => {
   it('emissão começa no dia do computador, mesmo à noite', () => {
     vi.useFakeTimers()
@@ -126,48 +102,13 @@ describe('formContaReceberVazio', () => {
   })
 })
 
-describe('aba Títulos: atalhos, ordenação, totais e planilha', () => {
+describe('dia do computador e planilha', () => {
   const hoje = new Date(2026, 11, 18, 22, 0)
   const conta = (extra: Record<string, unknown>) => ({ id: 'x', codigo: 'CR1', tipo: 'duplicata', origem: 'manual', status: 'aberto', pessoa: null, dataEmissao: null, vencimento: null, valorTotal: 0, valorDesconto: 0, ...extra }) as never
 
-  it('atalhos preenchem status e vencimento pelo dia do computador', () => {
+  it('dia do computador, somando dias', () => {
     expect(diaLocalIso(0, hoje)).toBe('2026-12-18')
     expect(diaLocalIso(14, hoje)).toBe('2027-01-01')
-    expect(filtrosDoAtalho('vencidos', hoje)).toEqual({ status: 'em_aberto', vencimentoDe: '', vencimentoAte: '2026-12-17' })
-    expect(filtrosDoAtalho('vence_hoje', hoje)).toEqual({ status: 'em_aberto', vencimentoDe: '2026-12-18', vencimentoAte: '2026-12-18' })
-    expect(filtrosDoAtalho('proximos_7', hoje)).toEqual({ status: 'em_aberto', vencimentoDe: '2026-12-18', vencimentoAte: '2026-12-25' })
-    expect(filtrosDoAtalho('recebidos', hoje).status).toBe('pago')
-  })
-
-  it('reconhece o atalho ativo pelos filtros', () => {
-    expect(atalhoAtivo(filtrosDoAtalho('proximos_7', hoje), hoje)).toBe('proximos_7')
-    expect(atalhoAtivo({ status: 'em_aberto', vencimentoDe: '', vencimentoAte: '' }, hoje)).toBe('em_aberto')
-    expect(atalhoAtivo({ status: '', vencimentoDe: '', vencimentoAte: '' }, hoje)).toBeNull()
-    expect(atalhoAtivo({ status: 'em_aberto', vencimentoDe: '2026-01-01', vencimentoAte: '' }, hoje)).toBeNull()
-  })
-
-  it('ordena por valor, por texto com número e mantém a ordem no empate', () => {
-    const lista = [
-      conta({ id: 'a', codigo: 'CR00010', valorTotal: 50, saldoDevedor: 48, vencimento: '2027-02-16' }),
-      conta({ id: 'b', codigo: 'CR00002', valorTotal: 5, saldoDevedor: 0, vencimento: '2026-12-13' }),
-      conta({ id: 'c', codigo: 'CR00011', valorTotal: 50, saldoDevedor: 50, vencimento: '2027-01-17' }),
-    ]
-    const ids = (o: Parameters<typeof ordenarContasReceber>[1]) => ordenarContasReceber(lista, o).map((c) => c.id)
-    expect(ids(null)).toEqual(['a', 'b', 'c'])
-    expect(ids({ coluna: 'valorTotal', sentido: 'asc' })).toEqual(['b', 'a', 'c'])
-    expect(ids({ coluna: 'saldo', sentido: 'desc' })).toEqual(['c', 'a', 'b'])
-    expect(ids({ coluna: 'vencimento', sentido: 'asc' })).toEqual(['b', 'c', 'a'])
-    expect(ids({ coluna: 'codigo', sentido: 'desc' })).toEqual(['c', 'a', 'b'])
-    expect(lista.map((c: { id: string }) => c.id)).toEqual(['a', 'b', 'c'])
-  })
-
-  it('total soma em centavos e deixa os cancelados de fora', () => {
-    const t = totaisContasReceber([
-      conta({ valorTotal: 0.1, valorDesconto: 0.01, saldoDevedor: 0.09 }),
-      conta({ valorTotal: 0.2, valorDesconto: 0.02, saldoDevedor: 0.18 }),
-      conta({ status: 'cancelado', valorTotal: 99, saldoDevedor: 0 }),
-    ])
-    expect(t).toEqual({ quantidade: 2, bruto: 0.3, retencao: 0.03, saldo: 0.27 })
   })
 
   it('planilha: ponto e vírgula, vírgula decimal, aspas e texto que viraria fórmula', () => {
@@ -179,26 +120,8 @@ describe('aba Títulos: atalhos, ordenação, totais e planilha', () => {
     expect(linha).toBe(`CR00010;;17/01/2027;"Adquirente; ""Teste""";Hélio;'=1+1;Cartão de crédito;Elo Crédito;1/4;50,11;2,00;48,11;Duplicata;Pedido de venda;Aberto`)
   })
 })
-describe('aba Baixas: filtros e diferença do repasse', () => {
-  const titulo = (extra: Record<string, unknown>) => ({ id: 'x', codigo: 'CR00010', numeroDocumento: 'PV 47 1/4', vencimento: '2027-01-17', pessoa: { nome: 'Adquirente Teste' }, formaRecebimento: 'cartao_credito', cartao: { cartaoId: 'elo', nome: 'Elo Crédito', clienteNome: 'Hélio Braz' }, ...extra }) as never
-  const f = (extra: Record<string, string>) => ({ ...FILTROS_BAIXA_VAZIOS, ...extra })
 
-  it('sem filtro passa; busca olha código, documento, pagador, cliente e cartão', () => {
-    expect(tituloPassaNoFiltroDeBaixa(titulo({}), FILTROS_BAIXA_VAZIOS)).toBe(true)
-    for (const busca of ['cr0001', 'pv 47', 'adquirente', 'helio', 'elo']) expect(tituloPassaNoFiltroDeBaixa(titulo({}), f({ busca }))).toBe(true)
-    expect(tituloPassaNoFiltroDeBaixa(titulo({}), f({ busca: 'visa' }))).toBe(false)
-  })
-
-  it('forma, cartão e período de vencimento', () => {
-    expect(tituloPassaNoFiltroDeBaixa(titulo({}), f({ forma: 'cartao_credito', cartaoId: 'elo' }))).toBe(true)
-    expect(tituloPassaNoFiltroDeBaixa(titulo({}), f({ forma: 'boleto' }))).toBe(false)
-    expect(tituloPassaNoFiltroDeBaixa(titulo({}), f({ cartaoId: 'visa' }))).toBe(false)
-    expect(tituloPassaNoFiltroDeBaixa(titulo({ formaRecebimento: null, cartao: null }), f({ forma: 'sem_forma' }))).toBe(true)
-    expect(tituloPassaNoFiltroDeBaixa(titulo({}), f({ vencimentoDe: '2027-01-17', vencimentoAte: '2027-01-17' }))).toBe(true)
-    expect(tituloPassaNoFiltroDeBaixa(titulo({}), f({ vencimentoAte: '2027-01-16' }))).toBe(false)
-    expect(tituloPassaNoFiltroDeBaixa(titulo({ vencimento: null }), f({ vencimentoDe: '2020-01-01' }))).toBe(false)
-  })
-
+describe('diferença do repasse de cartão', () => {
   it('reparte a diferença na proporção do principal e fecha nos centavos', () => {
     expect(repartirDesconto([100, 100, 100], 1)).toEqual([0.33, 0.33, 0.34])
     expect(repartirDesconto([48.11, 24.88, 1.47], 0.21)).toEqual([0.13, 0.07, 0.01])
@@ -212,5 +135,111 @@ describe('aba Baixas: filtros e diferença do repasse', () => {
     expect(repartirDesconto([100, 50], -5)).toEqual([0, 0])
     expect(repartirDesconto([100, 50], 151)).toEqual([0, 0])
     expect(repartirDesconto([], 5)).toEqual([])
+  })
+})
+
+describe('tela nova: clientes, cartões, repasses, quem paga e cobrança', () => {
+  const hoje = '2026-12-18'
+  const t = (extra: Record<string, unknown>) =>
+    ({ id: 'x', codigo: 'CR1', tipo: 'duplicata', origem: 'manual', status: 'aberto', pessoaId: 'cli-1', pessoa: { id: 'cli-1', nome: 'Hélio Braz' }, vencimento: '2026-12-20', valorTotal: 100, valorDesconto: 0, valorLiquido: 100, saldoDevedor: 100, ...extra }) as never
+  const parcela = (id: string, vencimento: string, bruto: number, retido: number, extra: Record<string, unknown> = {}) =>
+    t({ id, codigo: id, pessoaId: 'adq-1', pessoa: { id: 'adq-1', nome: 'Adquirente Teste' }, vencimento, valorTotal: bruto, valorDesconto: retido, valorLiquido: bruto - retido, saldoDevedor: bruto - retido, numeroDocumento: 'PV 47 1/4', cartao: { cartaoId: 'elo', nome: 'Elo Crédito', clienteId: 'cli-1', clienteNome: 'Hélio Braz', parcela: 1, totalParcelas: 4 }, ...extra })
+
+  it('quem paga: o cliente, ou a adquirente com o cartão', () => {
+    expect(nomeDoPagador(t({}))).toBe('Hélio Braz')
+    expect(nomeDoPagador(t({ pessoa: null }))).toBe('Sem cliente')
+    expect(nomeDoPagador(parcela('p1', '2026-12-20', 50, 2))).toBe('Adquirente Teste · Elo Crédito')
+  })
+
+  it('a linha mostra o saldo enquanto falta receber e o líquido depois de quitado', () => {
+    expect(valorDaLinha(t({ status: 'parcial', saldoDevedor: 40 }))).toBe(40)
+    expect(valorDaLinha(t({ status: 'pago', saldoDevedor: 0, valorLiquido: 95 }))).toBe(95)
+    // Quitado com desconto, juros ou pelo caixa: vale o que entrou, sem contar o estornado.
+    const baixas = [{ valorTotalPago: 60.1, canceladaEm: '2026-12-01' }, { valorTotalPago: 90.2 }, { valor: 3.3 }]
+    expect(valorDaLinha(t({ status: 'pago', saldoDevedor: 0, valorLiquido: 95, baixas }))).toBe(93.5)
+    expect(valorDaLinha(t({ status: 'cancelado', saldoDevedor: 0, valorLiquido: 95, baixas }))).toBe(95)
+  })
+
+  it('busca única: código, documento, pagador, cliente da venda e cartão, sem acento', () => {
+    const p = parcela('CR00010', '2026-12-20', 50, 2)
+    for (const busca of ['cr0001', 'pv 47', 'adquirente', 'helio', 'elo', '']) expect(tituloPassaNaBusca(p, busca)).toBe(true)
+    expect(tituloPassaNaBusca(p, 'visa')).toBe(false)
+  })
+
+  it('grupo do título: recebidos e cancelados à parte; o resto pelo vencimento', () => {
+    expect(grupoDoTitulo(t({ status: 'pago' }), hoje)).toBe('recebidos')
+    expect(grupoDoTitulo(t({ status: 'cancelado' }), hoje)).toBe('cancelados')
+    expect(grupoDoTitulo(t({ vencimento: '2026-12-17' }), hoje)).toBe('vencidas')
+    expect(grupoDoTitulo(t({ vencimento: '2026-12-18' }), hoje)).toBe('hoje')
+  })
+
+  it('a receber de clientes e de cartões (líquido), sem os quitados', () => {
+    expect(aReceberPorOrigem([t({ saldoDevedor: 0.1 }), t({ saldoDevedor: 0.2 }), parcela('p1', '2026-12-20', 50, 2), t({ status: 'pago', saldoDevedor: 0 })])).toEqual({ clientes: 0.3, cartoes: 48 })
+  })
+
+  it('parcelas de cartão do mesmo dia e cartão viram um repasse; o resto fica linha a linha', () => {
+    const itens = itensDaLista([
+      parcela('p1', '2026-12-20', 50, 2),
+      t({ id: 'c1' }),
+      parcela('p2', '2026-12-20T00:00:00.000Z', 30, 1.2),
+      parcela('p3', '2026-12-21', 30, 1.2),
+      parcela('p4', '2026-12-20', 10, 0.4, { status: 'pago', saldoDevedor: 0 }),
+      parcela('p5', '2026-12-20', 10, 0.4, { cartao: { cartaoId: 'visa', nome: 'Visa' } }),
+    ])
+    expect(itens.map((i) => (i.tipo === 'repasse' ? i.repasse.titulos.map((x) => x.id) : i.titulo.id))).toEqual([['p1', 'p2'], 'c1', 'p3', 'p4', 'p5'])
+    const repasse = itens[0].tipo === 'repasse' ? itens[0].repasse : null
+    expect(repasse?.nome).toBe('Adquirente Teste · Elo Crédito')
+    expect(totaisDoRepasse(repasse!.titulos)).toEqual({ bruto: 80, taxa: 3.2, liquido: 76.8 })
+  })
+
+  it('por quem paga: soma, vencido e o atraso mais antigo; quem deve em atraso vem primeiro', () => {
+    const resumo = resumoPorPagador(
+      [
+        t({ id: 'a', pessoaId: 'cli-2', pessoa: { id: 'cli-2', nome: 'Ana' }, saldoDevedor: 900 }),
+        t({ id: 'b', vencimento: '2026-12-08', saldoDevedor: 100.1 }),
+        t({ id: 'c', vencimento: '2026-11-18', status: 'parcial', saldoDevedor: 50.2 }),
+        t({ id: 'd', vencimento: '2026-12-30', saldoDevedor: 10 }),
+        parcela('p1', '2026-12-10', 50, 2),
+      ],
+      hoje
+    )
+    expect(resumo.map((r) => r.nome)).toEqual(['Hélio Braz', 'Adquirente Teste · Elo Crédito', 'Ana'])
+    expect(resumo[0]).toMatchObject({ cartao: false, pessoaId: 'cli-1', total: 160.3, vencido: 150.3, quantidadeVencida: 2, diasDoMaisAntigo: 30 })
+    expect(resumo[1]).toMatchObject({ cartao: true, vencido: 48, diasDoMaisAntigo: 8 })
+    expect(resumo[2]).toMatchObject({ vencido: 0, quantidadeVencida: 0, diasDoMaisAntigo: 0 })
+  })
+
+  it('cobrança: só os vencidos em aberto do cliente (sem cartão), do mais antigo ao mais novo, e a mensagem pronta', () => {
+    const vencidos = titulosVencidosDoCliente(
+      [
+        t({ id: 'b', vencimento: '2026-12-08', numeroDocumento: 'NF 10', saldoDevedor: 100.1 }),
+        t({ id: 'c', vencimento: '2026-11-18', codigoExibicao: 'CR00003', saldoDevedor: 50.2 }),
+        t({ id: 'hoje', vencimento: '2026-12-18' }),
+        t({ id: 'pago', vencimento: '2026-11-01', status: 'pago' }),
+        t({ id: 'outro', pessoaId: 'cli-2', vencimento: '2026-11-01' }),
+        parcela('p1', '2026-12-10', 50, 2),
+      ],
+      'cli-1',
+      hoje
+    )
+    expect(vencidos.map((c) => c.id)).toEqual(['c', 'b'])
+    const linhas = mensagemDeCobranca(vencidos, ' Loja Teste ').split('\n')
+    expect(linhas[0]).toBe('Olá! Aqui é do financeiro da Loja Teste.')
+    expect(linhas[1]).toBe('Constam em aberto no seu cadastro:')
+    expect(linhas[2]).toContain('CR00003 — venceu em 18/11/2026')
+    expect(linhas[3]).toContain('NF 10 — venceu em 08/12/2026')
+    expect(linhas[4].replace(/\s/g, ' ')).toBe('Total vencido: R$ 150,30')
+    expect(mensagemDeCobranca([vencidos[0]]).split('\n')).toHaveLength(4)
+    expect(mensagemDeCobranca([vencidos[0]])).toContain('Aqui é do financeiro.\nConsta em aberto')
+  })
+
+  it('cadastro curto: cliente, valor e vencimento; plano só quando a empresa tem planos', () => {
+    const form = { ...formContaReceberVazio(), pessoaId: 'cli-1', valorTotal: '1.250,50', vencimento: '2026-12-30' }
+    expect(validarFormContaReceber(form)).toBeNull()
+    expect(validarFormContaReceber(form, { exigirPlano: true })).toBe('Escolha o plano financeiro')
+    expect(validarFormContaReceber({ ...form, planoFinanceiroId: 'pl' }, { exigirPlano: true })).toBeNull()
+    expect(validarFormContaReceber({ ...form, pessoaId: '' })).toBe('Escolha o cliente')
+    expect(validarFormContaReceber({ ...form, valorTotal: '0' })).toBe('Informe o valor')
+    expect(validarFormContaReceber({ ...form, vencimento: '' })).toBe('Informe o vencimento')
   })
 })

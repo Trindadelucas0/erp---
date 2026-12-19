@@ -28,6 +28,7 @@ const CAMPOS_DO_SISTEMA = [
   'cartao',
   'formaPagamento',
   'boleto',
+  'contatosCobranca',
   'pessoa',
   'planoFinanceiro',
 ]

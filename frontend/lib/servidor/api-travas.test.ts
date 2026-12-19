@@ -218,6 +218,40 @@ describe('títulos lançados pela tela', () => {
   })
 })
 
+describe('contas a receber: lançamento em lote e contato de cobrança', () => {
+  it('parcela ou repete todo mês com código próprio, e não grava nada quando falta dado', async () => {
+    const base = { pessoaId: 'f1', vencimento: '2027-01-31', numeroDocumento: 'CT 7', status: 'pago', saldoDevedor: 0, boleto: { id: 'x' } }
+    const lote = await chamar('POST', '/contas-a-receber/lote', { ...base, valorTotal: 100, repeticao: 'parcelar', quantidade: 3 })
+    expect(lote.status).toBe(201)
+    const contas = lote.json.contas as { id: string; codigo: string }[]
+    expect(new Set(contas.map((c) => c.codigo)).size).toBe(3)
+    expect(contas.every((c) => c.codigo.startsWith('CR'))).toBe(true)
+    expect(contas.map((c) => noBanco('contasAReceber', c.id))).toMatchObject([
+      { vencimento: '2027-01-31', valorTotal: 33.33, saldoDevedor: 33.33, status: 'aberto', numeroDocumento: 'CT 7 · 1/3', origem: 'manual', tipo: 'duplicata' },
+      { vencimento: '2027-02-28', valorTotal: 33.33, status: 'aberto', numeroDocumento: 'CT 7 · 2/3' },
+      { vencimento: '2027-03-31', valorTotal: 33.34, status: 'aberto', numeroDocumento: 'CT 7 · 3/3' },
+    ])
+    expect(noBanco('contasAReceber', contas[0].id).boleto).toBeUndefined()
+
+    const antes = (await chamar('GET', '/contas-a-receber')).json.contas as unknown[]
+    for (const errado of [{ pessoaId: '' }, { quantidade: 1 }, { quantidade: 61 }, { valorTotal: 0 }, { vencimento: '' }, { repeticao: 'unica' }]) {
+      expect((await chamar('POST', '/contas-a-receber/lote', { ...base, valorTotal: 100, repeticao: 'mensal', quantidade: 3, ...errado })).status).toBe(400)
+    }
+    expect((await chamar('GET', '/contas-a-receber')).json.contas).toHaveLength(antes.length)
+
+    // Contato de cobrança: anota em todos os títulos pedidos, ou em nenhum.
+    const [a, b] = contas
+    expect((await chamar('POST', '/contas-a-receber/contatos', { tituloIds: [a.id, 'nao-existe'], meio: 'whatsapp' })).status).toBe(404)
+    expect((await chamar('POST', '/contas-a-receber/contatos', { tituloIds: [] })).status).toBe(400)
+    expect(noBanco('contasAReceber', a.id).contatosCobranca).toBeUndefined()
+    const contato = await chamar('POST', '/contas-a-receber/contatos', { tituloIds: [a.id, b.id], meio: 'whatsapp', observacao: ' prometeu pagar ' })
+    expect(contato.status).toBe(201)
+    expect(noBanco('contasAReceber', b.id).contatosCobranca).toMatchObject([{ data: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), meio: 'whatsapp', observacao: 'prometeu pagar', usuario: { id: 'adm' } }])
+    // A tela não consegue apagar nem forjar o histórico de cobrança ao editar o título.
+    expect((await chamar('PUT', `/contas-a-receber/${a.id}`, { observacao: 'x', contatosCobranca: [] })).status).toBe(200)
+    expect(noBanco('contasAReceber', a.id).contatosCobranca).toHaveLength(1)
+  })
+})
 describe('baixa do caixa', () => {
   it('aparece no histórico com data e valor, e o estorno é recusado sem mexer no título', async () => {
     const historico = await chamar('GET', '/contas-a-receber/historico-baixas')

@@ -185,7 +185,8 @@ export async function tratarBaixas(
   const chaveId = recurso === 'contas-a-pagar' ? 'contaPagarId' : 'contaReceberId'
 
   // Conta parcelada ou que se repete todo mês: grava todas de uma vez (ou nenhuma).
-  if (metodo === 'POST' && recurso === 'contas-a-pagar' && acao === 'lote' && !id) {
+  if (metodo === 'POST' && acao === 'lote' && !id) {
+    const aPagar = recurso === 'contas-a-pagar'
     const repeticao = corpo.repeticao === 'mensal' ? 'mensal' : corpo.repeticao === 'parcelar' ? 'parcelar' : ''
     if (!repeticao) return falha('Escolha se a conta é parcelada ou se repete todo mês.')
     const quantidade = Math.floor(num(corpo.quantidade))
@@ -194,14 +195,15 @@ export async function tratarBaixas(
     if (valor <= 0) return falha('Informe o valor da conta.')
     const primeiro = String(corpo.vencimento ?? '').slice(0, 10)
     if (!/^\d{4}-\d{2}-\d{2}$/.test(primeiro) || Number.isNaN(Date.parse(primeiro))) return falha('Informe o primeiro vencimento.')
-    const tipo = corpo.tipo === 'tributos' ? 'tributos' : 'duplicata'
-    if (!corpo.pessoaId && tipo !== 'tributos') return falha('Escolha o fornecedor.')
-    if (!corpo.planoFinanceiroId) return falha('Escolha o plano financeiro.')
+    const tipo = aPagar ? (corpo.tipo === 'tributos' ? 'tributos' : 'duplicata') : corpo.tipo === 'credito' ? 'credito' : 'duplicata'
+    if (!corpo.pessoaId && tipo !== 'tributos') return falha(aPagar ? 'Escolha o fornecedor.' : 'Escolha o cliente.')
+    // No contas a receber o plano só é cobrado pela tela, quando a empresa tem planos de receita.
+    if (aPagar && !corpo.planoFinanceiroId) return falha('Escolha o plano financeiro.')
     const partes = contasDaRepeticao(valor, primeiro, repeticao, quantidade)
     if (partes.some((p) => p.valor <= 0)) return falha('O valor é pequeno demais para tantas parcelas.')
     const texto = (v: unknown) => (v == null || String(v).trim() === '' ? null : String(v).trim())
     return alterarBanco((banco): Resposta => {
-      const lista = colecao(banco, 'contasAPagar')
+      const lista = colecao(banco, nomeColecao)
       const agora = new Date().toISOString()
       const lancamentoEmLoteId = novoId()
       const criadas: Registro[] = []
@@ -224,17 +226,37 @@ export async function tratarBaixas(
           valorDesconto: 0,
           valorJuros: 0,
           valorMulta: 0,
-          valorImpostoRetido: 0,
+          ...(aPagar ? { valorImpostoRetido: 0, meioPagamento: texto(corpo.meioPagamento), linhaDigitavel: null } : { valorComissao: 0 }),
           observacao: texto(corpo.observacao),
-          meioPagamento: texto(corpo.meioPagamento),
-          linhaDigitavel: null,
           lancamentoEmLoteId,
         }
-        completarTituloNovo(banco, 'contasAPagar', novo)
+        completarTituloNovo(banco, nomeColecao, novo)
         lista.push(novo)
         criadas.push(novo)
       }
       return { corpo: { contas: criadas }, status: 201 }
+    })
+  }
+
+  // Cobrança: anota no título que o cliente foi procurado (quando, por onde e por quem).
+  if (metodo === 'POST' && recurso === 'contas-a-receber' && acao === 'contatos' && !id) {
+    const ids = Array.isArray(corpo.tituloIds) ? corpo.tituloIds.map(String) : []
+    if (!ids.length) return falha('Escolha os títulos cobrados.')
+    const meio = corpo.meio === 'whatsapp' ? 'whatsapp' : corpo.meio === 'telefone' ? 'telefone' : 'outro'
+    const observacao = String(corpo.observacao ?? '').trim().slice(0, 500) || null
+    return alterarBanco((banco): Resposta => {
+      const titulos = colecao(banco, 'contasAReceber')
+      const alvos = ids.map((tituloId) => titulos.find((t) => t.id === tituloId))
+      if (alvos.some((t) => !t)) return falha('Título não encontrado.', 404)
+      const fechado = alvos.find((t) => t!.status !== 'aberto' && t!.status !== 'parcial')
+      if (fechado) return falha(`O título ${fechado.codigo} não está em aberto.`, 409)
+      const agora = new Date().toISOString()
+      for (const t of alvos) {
+        const contato = { id: novoId(), data: hojeLocal(), meio, observacao, createdAt: agora, usuario: { id: String(usuario.id), name: String(usuario.nome ?? '') } }
+        t!.contatosCobranca = [...((t!.contatosCobranca as unknown[] | undefined) ?? []), contato]
+        t!.updatedAt = agora
+      }
+      return { corpo: { ok: true, titulos: alvos.length }, status: 201 }
     })
   }
 
