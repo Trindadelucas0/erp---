@@ -1691,9 +1691,17 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                             {item.valorSt ? <p className="text-xs text-muted-foreground">+ ST {formatarMoeda(item.valorSt)}</p> : null}
                           </td>
                           <td className="px-2 py-2 text-right print:hidden">
-                            <Button type="button" variant="outline" size="sm" disabled={bloqueado} aria-label={`Remover ${item.descricao}`} onClick={() => removerLinha(item.id)}>
-                              <Trash2 className="mr-1 size-4" aria-hidden />
-                              Remover
+                            <Button
+                              type="button"
+                              variant="outline"
+                              name="remover-item"
+                              className="size-10 p-0"
+                              disabled={bloqueado}
+                              title="Remover item"
+                              aria-label={`Remover ${item.descricao}`}
+                              onClick={() => removerLinha(item.id)}
+                            >
+                              <Trash2 className="size-4" aria-hidden />
                             </Button>
                           </td>
                         </tr>
@@ -1745,10 +1753,11 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
               <h2 id="titulo-bloco-entrega" className={tituloBloco}>Entrega</h2>
               {pendenciaDe('data-entrega', 'orcamento-frete') ? <BadgeStatus variante="pendente">Falta preencher</BadgeStatus> : null}
             </div>
-            <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
-              <fieldset className="min-w-0 space-y-1.5">
-                <legend className="text-sm font-medium">Tipo de entrega</legend>
-                <div className="flex flex-wrap overflow-hidden rounded-md border border-input" role="radiogroup" aria-label="Tipo de entrega">
+            {/* Grade de 12 colunas: os campos de baixo ficam sob os de cima, todos com a mesma altura. */}
+            <div className="grid grid-cols-1 items-start gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-12">
+              <div className="min-w-0 space-y-1.5 sm:col-span-2 lg:col-span-6">
+                <p id="rotulo-tipo-entrega" className="text-sm font-semibold leading-none text-foreground">Tipo de entrega</p>
+                <div className="flex flex-wrap overflow-hidden rounded-md border border-input" role="radiogroup" aria-labelledby="rotulo-tipo-entrega">
                   {opcoesTipoEntrega.map((opcao) => {
                     const escolhido = orcamento.prazoEntrega === opcao.value
                     return (
@@ -1761,7 +1770,8 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                         aria-checked={escolhido}
                         disabled={bloqueado}
                         className={cn(
-                          'min-h-10 border-r border-input px-3 text-sm font-medium last:border-r-0 disabled:cursor-not-allowed disabled:opacity-60',
+                          // 2px a menos: a borda do grupo completa os 40px dos outros campos.
+                          'h-[calc(2.5rem-2px)] flex-auto whitespace-nowrap border-r border-input px-3 text-sm font-medium last:border-r-0 disabled:cursor-not-allowed disabled:opacity-60',
                           escolhido ? 'bg-primary text-primary-foreground' : 'bg-background hover:bg-muted'
                         )}
                         onClick={() => atualizar('prazoEntrega', opcao.value)}
@@ -1771,11 +1781,12 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                     )
                   })}
                 </div>
-              </fieldset>
+              </div>
               {tipoQueAgenda ? (
                 <>
-                  <div className="w-44">
+                  <div className="min-w-0 lg:col-span-3">
                     <InputPadrao
+                      className="h-10"
                       rotulo={`Data (até ${rotuloAgendamento(dataLimiteEntrega, null)})`}
                       id="data-entrega"
                       name="data-entrega"
@@ -1789,8 +1800,9 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       mensagemDeErro={erroAgendamentoVisivel && erroAgendamento ? erroAgendamento : undefined}
                     />
                   </div>
-                  <div className="w-44">
+                  <div className="min-w-0 lg:col-span-3">
                     <SelectPadrao
+                      className="h-10"
                       rotulo="Período da entrega"
                       id="periodo-entrega"
                       obrigatorio
@@ -1805,8 +1817,9 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
               ) : null}
               {semFrete ? null : (
                 <>
-                  <div className="w-56">
+                  <div className="min-w-0 lg:col-span-6">
                     <SelectPadrao
+                      className="h-10"
                       rotulo="Frete"
                       valor={orcamento.frete}
                       aoMudar={(valor) => atualizar('frete', valor)}
@@ -1816,7 +1829,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       mensagemDeErro={!bloqueado && erroFrete ? erroFrete : undefined}
                     />
                   </div>
-                  <div className="w-32 space-y-1.5">
+                  <div className="min-w-0 space-y-1.5 lg:col-span-3">
                     <Label htmlFor="orcamento-valor-frete">Valor do frete</Label>
                     <CampoDecimal
                       id="orcamento-valor-frete"

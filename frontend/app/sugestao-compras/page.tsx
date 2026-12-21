@@ -63,11 +63,13 @@ const assinatura = (f: FiltrosSugestao) => JSON.stringify({ ...f, diasCicloCompr
 
 function Segmentos({ rotulo, nome, opcoes, valor, aoMudar, sufixo }: { rotulo: string; nome: string; opcoes: number[]; valor: number; aoMudar: (v: number) => void; sufixo: string }) {
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="text-sm font-medium" id={`${nome}-rotulo`}>
+    // Rótulo em cima, como nos outros campos; atalhos e campo com a mesma altura (40px).
+    <div className="min-w-0 space-y-1.5">
+      <p className="text-sm font-medium" id={`${nome}-rotulo`}>
         {rotulo}
-      </span>
-      <div role="group" aria-labelledby={`${nome}-rotulo`} className="flex overflow-hidden rounded-md border border-border">
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+      <div role="group" aria-labelledby={`${nome}-rotulo`} className="flex h-10 overflow-hidden rounded-md border border-border">
         {opcoes.map((o) => (
           <button
             key={o}
@@ -75,7 +77,7 @@ function Segmentos({ rotulo, nome, opcoes, valor, aoMudar, sufixo }: { rotulo: s
             name={`${nome}-${o}`}
             aria-pressed={valor === o}
             onClick={() => aoMudar(o)}
-            className={cn('border-r border-border px-3 py-1.5 text-sm last:border-r-0', valor === o ? 'bg-primary font-semibold text-primary-foreground' : 'bg-card hover:bg-muted')}
+            className={cn('h-full whitespace-nowrap border-r border-border px-3 text-sm last:border-r-0', valor === o ? 'bg-primary font-semibold text-primary-foreground' : 'bg-card hover:bg-muted')}
           >
             {o > 0 && sufixo === '%' ? '+' : ''}
             {o}
@@ -87,6 +89,7 @@ function Segmentos({ rotulo, nome, opcoes, valor, aoMudar, sufixo }: { rotulo: s
         ou outro valor
       </label>
       <input id={`${nome}-outro`} name={`${nome}-outro`} type="number" inputMode="numeric" value={Number.isFinite(valor) ? valor : ''} onChange={(e) => aoMudar(Number(e.target.value))} className={cn(classesCampo, 'w-20')} />
+      </div>
     </div>
   )
 }
@@ -422,7 +425,12 @@ function Conteudo() {
       return novo
     })
 
-  const opcoesMarcas = opcoes.marcas.filter((m) => !buscaMarca.trim() || m.toLowerCase().includes(buscaMarca.trim().toLowerCase())).map((m) => ({ valor: m, rotulo: m }))
+  // Marca: a lista só mostra as marcadas e as que batem com a busca (nunca todas de uma vez).
+  const termoMarca = buscaMarca.trim().toLowerCase()
+  const opcoesMarcas = [
+    ...filtros.marcas,
+    ...(termoMarca.length >= 2 ? opcoes.marcas.filter((m) => !filtros.marcas.includes(m) && m.toLowerCase().includes(termoMarca)) : []),
+  ].map((m) => ({ valor: m, rotulo: m }))
   const opcoesProdutos = [...produtosMarcados.filter((p) => filtros.produtoIds.includes(p.valor)), ...produtosAchados.filter((p) => !filtros.produtoIds.includes(p.valor))]
   const mesesTexto = filtros.selecaoMeses === 'manuais' ? `${filtros.mesesManuais.length} mês(es) escolhido(s)` : ultimosMesesFechados(hoje, Math.min(24, Math.max(1, Math.round(filtros.quantidadeMeses) || 1))).slice(0, 3).reverse().map((m) => rotuloMes(m).split(' ')[0]).join(', ')
 
@@ -447,7 +455,7 @@ function Conteudo() {
               <option value="sem">Produtos sem fornecedor</option>
             </select>
           </div>
-          <div className="min-w-[12rem] space-y-1.5">
+          <div className="min-w-[14rem] flex-1 space-y-1.5">
             <label htmlFor="filtro-meses" className="text-sm font-medium">
               Média de vendas de
             </label>
@@ -472,14 +480,15 @@ function Conteudo() {
               <option value="manuais">Meses escolhidos à mão (sazonalidade)</option>
             </select>
           </div>
-          <Button type="button" variant="outline" aria-expanded={maisOpcoes} aria-controls="mais-opcoes" onClick={() => setMaisOpcoes((v) => !v)}>
+          {/* Botões com a mesma altura dos campos (h-10), para a linha ficar reta. */}
+          <Button type="button" variant="outline" className="h-10 px-4" aria-expanded={maisOpcoes} aria-controls="mais-opcoes" onClick={() => setMaisOpcoes((v) => !v)}>
             {maisOpcoes ? 'Fechar mais opções' : 'Mais opções'}
             {opcoesAlteradas > 0 ? ` (${opcoesAlteradas} alterada${opcoesAlteradas > 1 ? 's' : ''})` : ''}
           </Button>
-          <Button type="button" variant="outline" onClick={restaurar} disabled={calculando}>
+          <Button type="button" variant="outline" className="h-10 px-4" onClick={restaurar} disabled={calculando}>
             Restaurar padrão
           </Button>
-          <BotaoPrimario type="button" onClick={() => void calcular()} disabled={calculando}>
+          <BotaoPrimario type="button" className="h-10 px-4" onClick={() => void calcular()} disabled={calculando}>
             {calculando ? 'Calculando...' : resultado ? 'Calcular de novo' : 'Calcular sugestão'}
           </BotaoPrimario>
         </div>
@@ -542,7 +551,7 @@ function Conteudo() {
               ))}
             </fieldset>
             <div className="grid gap-3 lg:grid-cols-2">
-              <ListaDeMarcar id="filtro-marca" rotulo="Marca" opcoes={opcoesMarcas} selecionados={filtros.marcas} aoMudar={(v) => mudar({ marcas: v })} omitir={filtros.omitirMarcas} aoMudarOmitir={(v) => mudar({ omitirMarcas: v })} busca={buscaMarca} aoBuscar={setBuscaMarca} vazio="Nenhuma marca encontrada." />
+              <ListaDeMarcar id="filtro-marca" rotulo="Marca" opcoes={opcoesMarcas} selecionados={filtros.marcas} aoMudar={(v) => mudar({ marcas: v })} omitir={filtros.omitirMarcas} aoMudarOmitir={(v) => mudar({ omitirMarcas: v })} busca={buscaMarca} aoBuscar={setBuscaMarca} vazio={termoMarca.length >= 2 ? 'Nenhuma marca encontrada.' : 'Digite pelo menos 2 letras ou números do nome da marca.'} />
               <ListaDeMarcar
                 id="filtro-produto"
                 rotulo="Produto"
@@ -562,10 +571,10 @@ function Conteudo() {
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-border p-4">
+        <div className="flex flex-wrap items-end gap-x-8 gap-y-3 border-t border-border p-4">
           <Segmentos rotulo="Ciclo de compra" nome="ciclo" opcoes={CICLOS} valor={filtros.diasCicloCompra} aoMudar={(v) => mudar({ diasCicloCompra: v })} sufixo=" dias" />
           <Segmentos rotulo="Crescimento" nome="crescimento" opcoes={CRESCIMENTOS} valor={filtros.percentualCrescimento} aoMudar={(v) => mudar({ percentualCrescimento: v })} sufixo="%" />
-          <p className="text-xs text-muted-foreground">
+          <p className="basis-full text-xs text-muted-foreground">
             {resultado ? 'Ciclo e crescimento recalculam na tela, sem nova consulta.' : `Média de ${mesesTexto}. Nada é buscado até você calcular.`}
           </p>
         </div>
