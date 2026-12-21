@@ -1323,7 +1323,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
         <AvisoLinkCartao link={linkCartao.link} trava={linkCartao.trava} aoMudar={() => void linkCartao.conferir()} />
       ) : null}
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_23rem] xl:items-start">
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_17rem] xl:items-start">
         <div className="min-w-0 space-y-4">
           {/* ── 1. Cliente ── */}
           <section id="bloco-cliente" tabIndex={-1} aria-labelledby="titulo-bloco-cliente" className={classeBloco}>
@@ -2265,7 +2265,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
               <Button
                 type="button"
                 variant="outline"
-                className="w-full"
+                className="h-auto min-h-9 w-full whitespace-normal py-1.5"
                 name="receber-no-orcamento"
                 onClick={receberAqui}
                 title="Receber Pix (QR Code do banco), cartão (TEF) ou enviar link de cartão de crédito"
@@ -2274,13 +2274,15 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                 Receber agora (Pix ou cartão)
               </Button>
             ) : null}
+            {/* Painel estreito: Salvar e Enviar ocupam a linha inteira; Imprimir e Sair dividem a última. */}
             <div className="grid grid-cols-2 gap-2">
-              <Button type="button" variant="outline" name="salvar-orcamento" onClick={() => void salvar()} disabled={ocupado || bloqueado || !podeGravar}>
+              <Button type="button" variant="outline" className="col-span-2" name="salvar-orcamento" onClick={() => void salvar()} disabled={ocupado || bloqueado || !podeGravar}>
                 Salvar orçamento
               </Button>
               <Button
                 type="button"
                 variant="outline"
+                className="col-span-2"
                 name="enviar-ao-cliente"
                 onClick={() => void enviarAoCliente()}
                 disabled={ocupado || !podeEnviarAoCliente || (!bloqueado && !podeGravar)}
@@ -2293,8 +2295,15 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                 <Printer className="size-4" />
                 Imprimir
               </Button>
-              <Button type="button" variant="outline" name="sair-do-orcamento" onClick={sair}>
-                {temOQuePerder ? 'Sair sem salvar' : 'Sair'}
+              <Button
+                type="button"
+                variant="outline"
+                name="sair-do-orcamento"
+                onClick={sair}
+                aria-label={temOQuePerder ? 'Sair sem salvar' : 'Sair'}
+                title={temOQuePerder ? 'Há alterações não salvas: a tela pede confirmação antes de sair' : undefined}
+              >
+                Sair
               </Button>
             </div>
           </div>
