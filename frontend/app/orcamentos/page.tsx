@@ -28,6 +28,7 @@ import { TituloPagina } from '@/components/ui/titulo-pagina'
 import { Label } from '@/components/ui/label'
 import { classesCampo, classesCampoLista } from '@/components/ui/classes-campo'
 import { usePermissao } from '@/hooks/use-permissao'
+import { useTelaLarga } from '@/hooks/use-tela-larga'
 import { usePodeReceberNoOrcamento } from '@/components/orcamentos/pix-aguardando'
 import { marcarAcaoAoAbrirOrcamento } from '@/lib/orcamento-acao-ao-abrir'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
@@ -109,19 +110,6 @@ function hojeIso() {
 }
 
 const diaEMes = (data: string) => `${data.slice(8, 10)}/${data.slice(5, 7)}`
-
-/** Tela larga: o painel do orçamento fica ao lado da lista; nas estreitas, abre numa janela. */
-function useTelaLarga(): boolean {
-  const [larga, setLarga] = useState(false)
-  useEffect(() => {
-    const consulta = window.matchMedia('(min-width: 1280px)')
-    const conferir = () => setLarga(consulta.matches)
-    conferir()
-    consulta.addEventListener('change', conferir)
-    return () => consulta.removeEventListener('change', conferir)
-  }, [])
-  return larga
-}
 
 /** Selo com o motivo ou a situação, sempre escrito (a cor só reforça). */
 function Selo({ tom, children }: { tom: 'urgente' | 'hoje' | 'espera' | 'bom' | 'neutro'; children: React.ReactNode }) {

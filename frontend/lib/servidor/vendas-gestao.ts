@@ -12,6 +12,7 @@
  *   demais cargos veem todos).
  *   GET  /orcamentos/outros-vendedores?q=      → resumo dos orçamentos dos outros vendedores (para copiar)
  *   GET  /orcamentos/ultimos-precos?documento&cliente&produtoId&codigo → últimas vendas do produto a este cliente
+ *   GET  /orcamentos/ultimo-pedido?documento&cliente → último pedido de venda do cliente (número, data, total)
  *   GET  /orcamentos/:id/estoque               → itens sem estoque disponível agora (aviso da tela)
  *   POST /orcamentos/:id/copiar                → cópia do orçamento de outro vendedor para quem está logado
  *   GET  /orcamentos/painel?periodo=mes        → lista resumida do painel de Orçamentos (encerrados só do período)
@@ -530,6 +531,35 @@ async function tratarOrcamento(
     }
     vendas.sort((a, b) => String(b.data).localeCompare(String(a.data)) || (Number(b.pedidoNumero) || 0) - (Number(a.pedidoNumero) || 0))
     return { corpo: { vendas: vendas.slice(0, 10), total: vendas.length, soMinhasVendas: restritoPedidos } }
+  }
+
+  // Último pedido do cliente (cartão do cliente na tela do orçamento): número, data e valor.
+  if (metodo === 'GET' && id === 'ultimo-pedido' && !acao) {
+    const documento = String(query.get('documento') ?? '').replace(/\D/g, '')
+    const codigoCliente = String(query.get('cliente') ?? '').trim()
+    const cadastro = codigoCliente ? colecao(banco, 'clientes').find((c) => c.id === codigoCliente) : undefined
+    const documentos = new Set(
+      [documento, codigoCliente.replace(/\D/g, ''), String(cadastro?.cnpj ?? cadastro?.cpf ?? cadastro?.documento ?? '').replace(/\D/g, '')].filter(
+        (d) => d.length === 11 || d.length === 14
+      )
+    )
+    if (!cadastro && documentos.size === 0) return { corpo: { pedido: null } }
+    // O vendedor só vê os pedidos dele (a mesma regra da lista de pedidos).
+    const restritoPedidos = ehVendedorRestrito(banco, usuario, 'pedidos-venda')
+    let ultimo: { id: string; numero: string; data: string; total: number } | null = null
+    for (const p of colecao(banco, 'pedidosVenda')) {
+      // Pedido com mais de um tipo de entrega: conta o pedido inteiro, não cada parte.
+      if (etapaDoPedido(p) === 'cancelado' || p.pedidoPaiId) continue
+      if (restritoPedidos && vendedorDoPedido(banco, p) !== usuario.id) continue
+      const doCliente = (cadastro && p.clienteId === cadastro.id) || documentos.has(documentoDoPedido(banco, p))
+      if (!doCliente) continue
+      const data = String(p.data ?? '').slice(0, 10) || String(p.createdAt ?? '').slice(0, 10)
+      const numero = String(p.numero ?? '')
+      if (!ultimo || data > ultimo.data || (data === ultimo.data && (Number(numero) || 0) > (Number(ultimo.numero) || 0))) {
+        ultimo = { id: String(p.id), numero, data, total: num(p.total) }
+      }
+    }
+    return { corpo: { pedido: ultimo, soMeusPedidos: restritoPedidos } }
   }
 
   // Aba "Aguardando recebimento": orçamentos no caixa ou com Pix/link enviado ao cliente.

@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
-import { ArrowLeft, Copy, Eraser, History, ImageIcon, MessageCircle, Percent, Printer, Sparkles, Trash2, Truck } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, CheckCircle2, Copy, Eraser, History, ImageIcon, MessageCircle, Minus, Paperclip, Percent, Plus, Printer, Sparkles, Trash2, Truck } from 'lucide-react'
+import { ModalConfirmacao } from '@/components/compartilhado/modal-confirmacao'
+import { Modal } from '@/components/ui/modal'
+import { assinaturaDoOrcamento, pendenciasParaFechar, previaBoletos, textoPreviaBoletos } from '@/lib/vendas/formulario-orcamento'
 import { ModalImportarPedidoIa } from '@/components/orcamentos/modal-importar-pedido-ia'
 import { createPortal } from 'react-dom'
 import {
@@ -28,7 +31,6 @@ import { DocumentoOrcamento } from '@/components/orcamentos/documento-orcamento'
 import type { DocumentoOrcamento as DadosDocumentoOrcamento, TelefoneEnvio } from '@/lib/orcamento-documento'
 import { EntregaMapaOrcamento } from '@/components/orcamentos/entrega-mapa-orcamento'
 import { AnexosContaReceber } from '@/components/contas-a-receber/anexos-conta-receber'
-import { MenuAcoesLinha } from '@/components/compartilhado/menu-acoes-linha'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
 import { ModalDescontoOrcamento } from '@/components/orcamentos/modal-desconto-orcamento'
 import { ModalTipoEntregaItens } from '@/components/orcamentos/modal-tipo-entrega-itens'
@@ -39,11 +41,9 @@ import { ModalUltimosPrecos, type ProdutoUltimosPrecos } from '@/components/orca
 import { ReceberNoOrcamento } from '@/components/orcamentos/receber-no-orcamento'
 import { AvisoTravaDoPix, useTravaDoPix } from '@/components/orcamentos/trava-pix-orcamento'
 import { AvisoLinkCartao, PainelGerarLinkCartao, useLinkCartaoDoOrcamento } from '@/components/orcamentos/link-cartao-orcamento'
-import { Abas } from '@/components/ui/abas'
 import { BadgeStatus } from '@/components/ui/badge-status'
 import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { Button } from '@/components/ui/button'
-import { CardPadrao } from '@/components/ui/card-padrao'
 import { Checkbox } from '@/components/ui/checkbox'
 import { classesCampoCompacto } from '@/components/ui/classes-campo'
 import { InputPadrao } from '@/components/ui/input-padrao'
@@ -122,6 +122,7 @@ import { cn } from '@/lib/utils'
 import { useLiberacao, usePermissao } from '@/hooks/use-permissao'
 import { CHAVE_ACAO_APOS_SALVAR, type AcaoAoAbrir, type AcaoAposSalvar } from '@/lib/orcamento-acao-ao-abrir'
 import { useVendedores } from '@/hooks/use-vendedores'
+import { useTelaLarga } from '@/hooks/use-tela-larga'
 
 const LIMITE_MENSAGEM = 1000
 const CHAVE_MODAL_FINALIZADO = 'erp.orcamento.finalizado'
@@ -145,13 +146,6 @@ type ClienteLista = {
   estado?: string | null
   statusAprovacao?: string | null
 }
-
-type AbaOrcamento =
-  | 'itens'
-  | 'endereco'
-  | 'complementares'
-  | 'anexos'
-  | 'historico'
 
 type Props = {
   orcamentoId?: string
@@ -241,7 +235,13 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   const [orcamento, setOrcamento] = useState<OrcamentoLayout>(
     () => iniciais?.orcamento ?? orcamentoEmBranco()
   )
-  const [abaAtiva, setAbaAtiva] = useState<AbaOrcamento>('itens')
+  // Endereço e cálculo do frete no mapa ficam recolhidos; Anexos e Histórico abrem em janela.
+  const [enderecoAberto, setEnderecoAberto] = useState(false)
+  const [janela, setJanela] = useState<'anexos' | 'historico' | null>(null)
+  const [confirmarSaida, setConfirmarSaida] = useState(false)
+  // Tela larga: o resumo fica fixo ao lado; nas estreitas, uma barra no rodapé mantém total e ações à vista.
+  const telaLarga = useTelaLarga()
+  const [ultimoPedido, setUltimoPedido] = useState<{ id: string; numero: string; data: string; total: number } | null>(null)
   const [aviso, setAviso] = useState('')
   const [avisoErro, setAvisoErro] = useState(false)
   const [ocupado, setOcupado] = useState(false)
@@ -513,26 +513,61 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     idsItens.length > 0 && idsItens.every((id) => itensSelecionados.includes(id))
   const algunsItensSelecionados =
     !todosItensSelecionados && idsItens.some((id) => itensSelecionados.includes(id))
-  const abasOrcamento = useMemo(() => {
-    const base: Array<{ id: AbaOrcamento; rotulo: string; contador?: number }> = [
-      { id: 'itens', rotulo: 'Itens', contador: resumo.qtdItens },
-    ]
-    if (!semEndereco) {
-      base.push({ id: 'endereco', rotulo: 'Endereço de entrega' })
-    }
-    base.push(
-      { id: 'complementares', rotulo: 'Informações complementares' },
-      { id: 'anexos', rotulo: 'Anexos' },
-      { id: 'historico', rotulo: 'Histórico' }
-    )
-    return base
-  }, [semEndereco, resumo.qtdItens])
 
+  // Alterações não salvas: compara o que está na tela com o que foi gravado por último.
+  const assinatura = useMemo(
+    () => assinaturaDoOrcamento(orcamento, endereco, complementares, observacoes),
+    [orcamento, endereco, complementares, observacoes]
+  )
+  const [assinaturaSalva, setAssinaturaSalva] = useState<string | null>(null)
+  const marcarComoSalvo = useRef(Boolean(orcamentoId))
   useEffect(() => {
-    if (semEndereco && abaAtiva === 'endereco') {
-      setAbaAtiva('itens')
+    if (!marcarComoSalvo.current) return
+    marcarComoSalvo.current = false
+    setAssinaturaSalva(assinatura)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a assinatura só vira "a salva" logo depois de gravar (versaoGravada)
+  }, [assinatura, versaoGravada])
+
+  // F2 devolve o foco à busca de produto, de qualquer ponto da tela.
+  useEffect(() => {
+    const aoApertar = (evento: KeyboardEvent) => {
+      if (evento.key !== 'F2') return
+      const busca = document.getElementById('busca-produto-orcamento')
+      if (!(busca instanceof HTMLInputElement) || busca.disabled) return
+      evento.preventDefault()
+      busca.scrollIntoView({ block: 'center' })
+      busca.focus({ preventScroll: true })
     }
-  }, [semEndereco, abaAtiva])
+    window.addEventListener('keydown', aoApertar)
+    return () => window.removeEventListener('keydown', aoApertar)
+  }, [])
+
+  // Último pedido do cliente escolhido (cartão do cliente).
+  const codigoClienteUltimoPedido = orcamento.clienteCodigo
+  const documentoUltimoPedido = orcamento.cnpj
+  useEffect(() => {
+    setUltimoPedido(null)
+    if (!documentoClienteCredito) return
+    let ativo = true
+    clienteHttp
+      .get<{ pedido: { id: string; numero: string; data: string; total: number } | null }>('/orcamentos/ultimo-pedido', {
+        params: { documento: documentoUltimoPedido, cliente: codigoClienteUltimoPedido },
+      })
+      .then(({ data }) => {
+        if (ativo) setUltimoPedido(data.pedido ?? null)
+      })
+      .catch(() => undefined)
+    return () => {
+      ativo = false
+    }
+  }, [documentoClienteCredito, documentoUltimoPedido, codigoClienteUltimoPedido])
+
+  // O recebimento abre abaixo dos blocos: a tela vai até ele.
+  useEffect(() => {
+    if (!receberAberto && !linkCartaoAberto) return
+    const quadro = requestAnimationFrame(() => document.getElementById('bloco-recebimento')?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
+    return () => cancelAnimationFrame(quadro)
+  }, [receberAberto, linkCartaoAberto])
   // Cadastro do cliente que está no orçamento (pelo documento), para mostrar código e cidade no resumo.
   const clienteDoCadastro = useMemo(() => {
     const documento = somenteDigitos(orcamento.cnpj || orcamento.clienteCodigo || '')
@@ -689,6 +724,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     setPrazosTexto((api.prazosBoleto ?? []).join('/'))
     const dados = deOrcamentoApi(api)
     setIdGravado(api.id)
+    marcarComoSalvo.current = true
     setVersaoGravada((v) => v + 1)
     setOrcamento(dados.orcamento)
     setEndereco(dados.endereco)
@@ -922,9 +958,9 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     }
     const semObservacao = faltaObservacaoInterna(tipoQueObserva, observacoes)
     if (semObservacao) {
-      setAbaAtiva('complementares')
       setMostrarErroObservacao(true)
       mostrarAviso(semObservacao, true)
+      document.getElementById('observacao-interna')?.focus()
       throw new ErroValidacaoOrcamento(semObservacao)
     }
     if (erroFrete) {
@@ -1120,19 +1156,100 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     .filter(Boolean)
     .join(' · ')
 
+  // ── Painel de resumo: a pagar, previsão dos boletos, pendências e alterações não salvas ──
+  const aPagar = Math.round((resumo.total - creditoAplicado) * 100) / 100
+  const boletosPrevistos = aceitaBoleto ? previaBoletos(aPagar, orcamento.prazosBoleto, hojeCivil) : null
+  const pendencias = bloqueado
+    ? []
+    : pendenciasParaFechar({
+        clienteNome: orcamento.clienteNome,
+        qtdItens: itensPreenchidos.length,
+        temCondicao: Boolean(orcamento.condicaoPagamentoId || orcamento.condicaoPagamento),
+        faltaParametroBoleto: aceitaBoleto && !orcamento.parametroBoletoId,
+        erroAgendamento,
+        erroFrete,
+        faltaObservacao: faltaObservacaoInterna(tipoQueObserva, observacoes),
+        erroProdutosRepetidos: erroProdutosRepetidos(orcamento.itens),
+        quantidadesInvalidas: orcamento.itens.flatMap((item) => {
+          const avisoQtd = avisoQuantidadeForaDoMultiplo(item)
+          return avisoQtd ? [`${item.descricao || item.codigo}: ${avisoQtd}`] : []
+        }),
+        faltasEstoque,
+        itensAcimaDoEstoque: itensPreenchidos
+          .filter((item) => tipoEntregaDoItem(item, orcamento.prazoEntrega) !== 'por_encomenda' && situacaoEstoque(item.estoque, item.quantidade) === 'sem')
+          .map((item) => item.descricao || item.codigo),
+      })
+  // O estoque conferido no servidor pode estar defasado (confere a cada minuto): quem decide é o servidor ao fechar.
+  const bloqueiosDaTela = pendencias.filter((p) => p.bloqueia && !p.id.startsWith('estoque-'))
+  const pendenciaDe = (...alvos: string[]) => pendencias.some((p) => alvos.includes(p.alvo))
+  const alteracoesNaoSalvas = !bloqueado && !!idGravado && assinaturaSalva !== null && assinaturaSalva !== assinatura
+  const temOQuePerder = !bloqueado && (alteracoesNaoSalvas || (!idGravado && (!!orcamento.clienteNome.trim() || orcamento.itens.length > 0)))
+  const enderecoResumido = [
+    [endereco.logradouro, endereco.numero].filter(Boolean).join(', '),
+    endereco.bairro,
+    [endereco.cidade, endereco.uf].filter(Boolean).join('/'),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+  /** Leva a tela até o campo (ou bloco) de uma pendência e põe o foco nele. */
+  function irPara(alvo: string) {
+    requestAnimationFrame(() => {
+      // No bloco do cliente, o foco vai direto para a busca (quando ela está na tela).
+      const elemento = (alvo === 'bloco-cliente' ? document.getElementById('busca-cliente-orcamento') : null) ?? document.getElementById(alvo)
+      if (!elemento) return
+      elemento.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      elemento.focus({ preventScroll: true })
+    })
+  }
+
+  function fecharPedido() {
+    const primeira = bloqueiosDaTela[0]
+    if (primeira) {
+      setMostrarErroObservacao(true)
+      setErroAgendamentoVisivel(true)
+      mostrarAviso(primeira.texto, true)
+      irPara(primeira.alvo)
+      return
+    }
+    void finalizar()
+  }
+
+  function sair() {
+    if (temOQuePerder) setConfirmarSaida(true)
+    else roteador.push('/orcamentos')
+  }
+
+  function removerSelecionados() {
+    setOrcamento((atual) => ({ ...atual, itens: atual.itens.filter((item) => !itensSelecionados.includes(item.id)) }))
+    setItensSelecionados([])
+  }
+
+  /** Soma (ou tira) um passo na quantidade: o múltiplo de venda do produto, ou 1. */
+  function passoNaQuantidade(item: ItemOrcamentoLayout, sentido: 1 | -1) {
+    const passo = item.multiploVenda > 0 ? item.multiploVenda : 1
+    const nova = Math.round((item.quantidade + sentido * passo) * 1000) / 1000
+    atualizarItem(item.id, { quantidade: Math.max(passo, nova) })
+  }
+
+  // Aparece junto das ações (no resumo ou na barra do rodapé), que é onde a pessoa está olhando ao salvar.
+  const avisoNaTela = aviso ? (
+    <p
+      id="orcamento-aviso"
+      className={cn('rounded-md px-3 py-2 text-sm print:hidden', avisoErro ? 'bg-destructive/10 text-destructive' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400')}
+      role={avisoErro ? 'alert' : 'status'}
+    >
+      {aviso}
+    </p>
+  ) : null
+
+  const fecharDesabilitado = ocupado || bloqueado || !podeGravar || !podeAprovar || !podeFecharPedido
+  const classeBloco = 'scroll-mt-4 rounded-lg border border-border bg-card p-4 outline-none'
+  const tituloBloco = 'text-base font-semibold'
+
   return (
     <div className="min-w-0 space-y-4">
       <div className="min-w-0">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="mb-2 -ml-2 print:hidden"
-          onClick={() => roteador.push('/orcamentos')}
-        >
-          <ArrowLeft className="mr-1 size-4" />
-          Voltar
-        </Button>
         <TituloPagina
           caminho={
             idGravado
@@ -1140,12 +1257,13 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
               : 'Vendas > Orçamentos > Novo orçamento'
           }
         >
-          Orçamento de venda
+          Orçamento nº {orcamento.numero || '—'}
         </TituloPagina>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <p className="text-lg font-semibold">
-            Orçamento nº {orcamento.numero || '—'}
-          </p>
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+          <Button type="button" variant="outline" size="sm" name="voltar-para-orcamentos" className="print:hidden" onClick={sair}>
+            <ArrowLeft className="mr-1 size-4" />
+            Orçamentos
+          </Button>
           <BadgeStatus variante={varianteStatusOrcamento(orcamento.status)}>
             {rotuloStatusOrcamento(orcamento.status)}
           </BadgeStatus>
@@ -1158,6 +1276,28 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
               Pedido {orcamento.pedidoVenda.numero}
             </button>
           ) : null}
+          <p id="orcamento-datas" className="text-sm text-muted-foreground">
+            Criado em {formatarDataCivil(orcamento.data)} · válido até {formatarDataCivil(orcamento.validade)}
+          </p>
+          {bloqueado ? null : (
+            <p
+              id="orcamento-situacao-salvo"
+              role="status"
+              className={cn('text-sm font-medium print:hidden', alteracoesNaoSalvas || !idGravado ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground')}
+            >
+              {!idGravado ? 'Ainda não salvo' : alteracoesNaoSalvas ? 'Alterações não salvas' : 'Tudo salvo'}
+            </p>
+          )}
+          <div className="ml-auto flex flex-wrap items-center gap-2 print:hidden">
+            <Button type="button" variant="outline" size="sm" name="abrir-anexos-orcamento" onClick={() => setJanela('anexos')}>
+              <Paperclip className="mr-1 size-4" />
+              Anexos
+            </Button>
+            <Button type="button" variant="outline" size="sm" name="abrir-historico-orcamento" onClick={() => setJanela('historico')}>
+              <History className="mr-1 size-4" />
+              Histórico{orcamento.historico.length ? ` (${orcamento.historico.length})` : ''}
+            </Button>
+          </div>
         </div>
       </div>
 
@@ -1183,74 +1323,76 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
         <AvisoLinkCartao link={linkCartao.link} trava={linkCartao.trava} aoMudar={() => void linkCartao.conferir()} />
       ) : null}
 
-      {aviso ? (
-        <p
-          className={cn(
-            'rounded-md px-3 py-2 text-sm print:hidden',
-            avisoErro ? 'bg-destructive/10 text-destructive' : 'bg-primary/10 text-primary'
-          )}
-          role={avisoErro ? 'alert' : 'status'}
-        >
-          {aviso}
-        </p>
-      ) : null}
-
-      <CardPadrao
-        compacto
-        permitirOverflow
-      >
-        <div className="mb-3 flex flex-wrap items-center gap-2 print:hidden">
-          {(parametrosVendas.permitirClienteSemCadastro || modoCliente === 'digitar') && (
-            <Button
-              type="button"
-              size="sm"
-              variant={modoCliente === 'digitar' ? 'default' : 'outline'}
-              onClick={() => trocarModoCliente('digitar')}
-            >
-              Digitar
-            </Button>
-          )}
-          <Button
-            type="button"
-            size="sm"
-            variant={modoCliente === 'buscar' ? 'default' : 'outline'}
-            onClick={() => trocarModoCliente('buscar')}
-          >
-            Buscar cliente
-          </Button>
-          {!parametrosVendas.permitirClienteSemCadastro && modoCliente === 'digitar' && !bloqueado && (
-            <p role="alert" className="text-sm text-destructive">{MENSAGEM_CLIENTE_SEM_CADASTRO}</p>
-          )}
-          {modoCliente === 'digitar' && !bloqueado && erroVendaPessoaFisica(parametrosVendas, orcamento) && (
-            <p id="orcamento-cliente-pf-bloqueado" role="alert" className="text-sm text-destructive">
-              {MENSAGEM_VENDA_PF_BLOQUEADA}
-            </p>
-          )}
-        </div>
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-6">
-          <div className="relative md:col-span-2 xl:col-span-3">
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_23rem] xl:items-start">
+        <div className="min-w-0 space-y-4">
+          {/* ── 1. Cliente ── */}
+          <section id="bloco-cliente" tabIndex={-1} aria-labelledby="titulo-bloco-cliente" className={classeBloco}>
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <h2 id="titulo-bloco-cliente" className={tituloBloco}>Cliente</h2>
+              {pendenciaDe('bloco-cliente') ? <BadgeStatus variante="pendente">Falta escolher</BadgeStatus> : null}
+              <div className="ml-auto flex flex-wrap items-center gap-2 print:hidden">
+                {modoCliente === 'buscar' && parametrosVendas.permitirClienteSemCadastro ? (
+                  <Button type="button" size="sm" variant="outline" name="cliente-sem-cadastro" disabled={bloqueado} onClick={() => trocarModoCliente('digitar')}>
+                    Cliente sem cadastro
+                  </Button>
+                ) : null}
+                {modoCliente === 'digitar' ? (
+                  <Button type="button" size="sm" variant="outline" name="buscar-cliente-cadastrado" disabled={bloqueado} onClick={() => trocarModoCliente('buscar')}>
+                    Buscar cliente cadastrado
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+            {!parametrosVendas.permitirClienteSemCadastro && modoCliente === 'digitar' && !bloqueado ? (
+              <p role="alert" className="mb-2 text-sm text-destructive">{MENSAGEM_CLIENTE_SEM_CADASTRO}</p>
+            ) : null}
+            {modoCliente === 'digitar' && !bloqueado && erroVendaPessoaFisica(parametrosVendas, orcamento) ? (
+              <p id="orcamento-cliente-pf-bloqueado" role="alert" className="mb-2 text-sm text-destructive">
+                {MENSAGEM_VENDA_PF_BLOQUEADA}
+              </p>
+            ) : null}
             {modoCliente === 'buscar' ? (
               orcamento.clienteNome && !trocandoCliente ? (
-                <div className="space-y-1.5">
-                  <Label htmlFor="trocar-cliente-orcamento">Cliente</Label>
-                  {/* Mesma altura dos outros campos da linha; os detalhes ficam na linha de baixo, sem cortar o documento. */}
-                  <div
-                    id="orcamento-cliente-escolhido"
-                    className="flex h-10 items-center gap-2 rounded-md border border-input bg-muted/30 pl-3 pr-1"
-                  >
-                    <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs font-medium tabular-nums text-muted-foreground" title="Código do cliente">
-                      {clienteDoCadastro?.codigo ? `Cód. ${clienteDoCadastro.codigo}` : 'Sem código'}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium" title={orcamento.clienteNome}>
-                      {orcamento.clienteNome}
-                    </span>
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+                  <div id="orcamento-cliente-escolhido" className="min-w-0 flex-1 basis-72">
+                    <p className="flex flex-wrap items-center gap-2">
+                      <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs font-medium tabular-nums text-muted-foreground" title="Código do cliente">
+                        {clienteDoCadastro?.codigo ? `Cód. ${clienteDoCadastro.codigo}` : 'Sem código'}
+                      </span>
+                      <span className="min-w-0 break-words text-base font-semibold">{orcamento.clienteNome}</span>
+                    </p>
+                    {detalhesDoCliente || orcamento.telefone ? (
+                      <p id="orcamento-cliente-detalhes" className="mt-1 text-xs text-muted-foreground">
+                        {[detalhesDoCliente, orcamento.telefone].filter(Boolean).join(' · ')}
+                      </p>
+                    ) : null}
+                  </div>
+                  {documentoClienteCredito ? (
+                    <div id="orcamento-cliente-credito" className="text-sm">
+                      <p className="text-xs text-muted-foreground">Crédito do cliente</p>
+                      <p className="font-semibold tabular-nums">{saldoCredito > 0 ? `${formatarMoeda(saldoCredito)} disponível` : 'Sem crédito'}</p>
+                    </div>
+                  ) : null}
+                  <div id="orcamento-cliente-ultimo-pedido" className="text-sm">
+                    <p className="text-xs text-muted-foreground">Último pedido</p>
+                    {ultimoPedido ? (
+                      <p>
+                        <span className="font-semibold tabular-nums">{formatarMoeda(ultimoPedido.total)}</span>{' '}
+                        <span className="text-muted-foreground">
+                          em {formatarDataCivil(ultimoPedido.data)} · nº {ultimoPedido.numero}
+                        </span>
+                      </p>
+                    ) : (
+                      <p className="text-muted-foreground">Nenhum pedido ainda</p>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2 print:hidden">
                     <Button
                       type="button"
                       id="trocar-cliente-orcamento"
                       name="trocar-cliente"
                       variant="outline"
                       size="sm"
-                      className="h-8 shrink-0 print:hidden"
                       disabled={bloqueado}
                       onClick={() => {
                         setClienteRecusado(null)
@@ -1260,11 +1402,6 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       Trocar cliente
                     </Button>
                   </div>
-                  {detalhesDoCliente ? (
-                    <p id="orcamento-cliente-detalhes" className="px-1 text-xs text-muted-foreground">
-                      {detalhesDoCliente}
-                    </p>
-                  ) : null}
                 </div>
               ) : (
                 <div className="space-y-1.5">
@@ -1300,730 +1437,906 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                 </div>
               )
             ) : (
-              <InputPadrao
-                rotulo="Cliente"
-                name="cliente-nome"
-                value={orcamento.clienteNome}
-                disabled={bloqueado}
-                onChange={(evento) => atualizar('clienteNome', evento.target.value)}
-              />
+              <div className="max-w-xl">
+                <InputPadrao
+                  rotulo="Cliente"
+                  name="cliente-nome"
+                  value={orcamento.clienteNome}
+                  disabled={bloqueado}
+                  onChange={(evento) => atualizar('clienteNome', evento.target.value)}
+                />
+              </div>
             )}
-          </div>
-          <InputPadrao
-            rotulo="Data do orçamento"
-            name="data-orcamento"
-            type="date"
-            value={orcamento.data}
-            readOnly
-            className="bg-muted"
-          />
-          <InputPadrao
-            rotulo="Validade"
-            name="validade-orcamento"
-            type="date"
-            value={orcamento.validade}
-            readOnly
-            className="bg-muted"
-          />
-          <SelectPadrao
-            rotulo="Condição de pagamento"
-            obrigatorio
-            valor={valorCondicaoNoSelect(orcamento)}
-            aoMudar={(valor) => {
-              const c = condicoes.find((x) => x.id === valor)
-              if (!c) return
-              const boleto = c.formas.includes('boleto')
-              setOrcamento((atual) => ({
-                ...atual,
-                condicaoPagamentoId: c.id,
-                condicaoPagamentoNome: c.nome,
-                formasPagamento: [...c.formas],
-                condicaoPagamento: c.formas[0] ?? '',
-                acrescimoParcelas: [...c.acrescimoParcelas],
-                ajusteGeralPercentual: c.ajustePercentual,
-                parcelasEscolhidas: null,
-                ajusteCondicaoPercentual: c.ajustePercentual,
-                parametroBoletoId: boleto ? atual.parametroBoletoId ?? null : null,
-                prazosBoleto: boleto ? c.prazos : [],
-                parcelasCredito: c.formas.includes('cartao_credito') ? c.parcelasMax : null,
-              }))
-              setPrazosTexto(boleto ? c.prazos.join('/') : '')
-            }}
-            opcoes={opcoesCondicaoOrcamento(condicoes, orcamento)}
-            placeholder="Escolha uma condição"
-            disabled={bloqueado}
-          />
-          {aceitaBoleto ? <>
-            <SelectPadrao rotulo="Parâmetro de boleto" obrigatorio valor={orcamento.parametroBoletoId ?? ''}
-              aoMudar={(id) => atualizar('parametroBoletoId', id)}
-              opcoes={orcamento.parametroBoletoId && !opcoesPagamento.boletos.some((b) => b.id === orcamento.parametroBoletoId)
-                ? [...opcoesPagamento.boletos.map((b) => ({ value: b.id, label: b.nome })), { value: orcamento.parametroBoletoId, label: 'Parâmetro salvo (indisponível)' }]
-                : opcoesPagamento.boletos.map((b) => ({ value: b.id, label: b.nome }))}
-              placeholder={carregandoPagamento ? 'Carregando…' : 'Escolha um parâmetro ativo'} disabled={bloqueado || carregandoPagamento} />
-            <InputPadrao rotulo="Prazos em dias" name="prazos-boleto" placeholder="28/56/84" value={prazosTexto}
-              // Com condição cadastrada, os prazos são os dela (o servidor grava os da condição).
-              readOnly={!!orcamento.condicaoPagamentoId} className={orcamento.condicaoPagamentoId ? 'bg-muted' : undefined}
-              disabled={bloqueado} onChange={(e) => {
-                const texto = e.target.value
-                setPrazosTexto(texto)
-                atualizar('prazosBoleto', /^\s*\d+(\s*\/\s*\d+)*\s*$/.test(texto) ? texto.split('/').map(Number) : [])
-              }} />
-          </> : null}
-          {aceitaCredito && orcamento.condicaoPagamentoId ? (
-            <SelectPadrao
-              rotulo="Parcelas no crédito"
-              valor={orcamento.parcelasEscolhidas ? String(orcamento.parcelasEscolhidas) : ''}
-              aoMudar={(valor) => {
-                const n = Number(valor) || null
-                setOrcamento((atual) => ({
-                  ...atual,
-                  parcelasEscolhidas: n,
-                  ajusteCondicaoPercentual: percentualDoPagamento(atual, n ? 'cartao_credito' : null, n),
-                }))
-              }}
-              opcoes={opcoesParcelasCredito}
-              disabled={bloqueado}
-            />
-          ) : null}
-          {orcamento.condicaoPagamento === 'cartao_credito' && !orcamento.condicaoPagamentoId ? <SelectPadrao rotulo="Quantidade de parcelas" obrigatorio
-            valor={orcamento.parcelasCredito ? String(orcamento.parcelasCredito) : ''}
-            aoMudar={(valor) => atualizar('parcelasCredito', Number(valor))}
-            opcoes={orcamento.parcelasCredito && !opcoesPagamento.parcelasCredito.includes(orcamento.parcelasCredito)
-              ? [...opcoesPagamento.parcelasCredito.map((n) => ({ value: String(n), label: n + 'x' })), { value: String(orcamento.parcelasCredito), label: orcamento.parcelasCredito + 'x (indisponível)' }]
-              : opcoesPagamento.parcelasCredito.map((n) => ({ value: String(n), label: n + 'x' }))}
-            placeholder={carregandoPagamento ? 'Carregando…' : 'Selecione'} disabled={bloqueado || carregandoPagamento} /> : null}
-          <SelectPadrao
-            rotulo="Vendedor"
-            valor={orcamento.vendedorId}
-            aoMudar={(valor) => atualizar('vendedorId', valor)}
-            opcoes={opcoesVendedor}
-            disabled={bloqueado}
-            placeholder="Selecione"
-          />
-          <SelectPadrao
-            rotulo="Tipo de entrega"
-            valor={orcamento.prazoEntrega}
-            aoMudar={(valor) => atualizar('prazoEntrega', valor)}
-            opcoes={opcoesTipoEntrega}
-            disabled={bloqueado}
-          />
-          {tipoQueAgenda ? (
-            <>
-              <InputPadrao
-                // Rótulo curto: em duas linhas ele empurrava o campo para baixo dos vizinhos.
-                rotulo={`Entrega (até ${rotuloAgendamento(dataLimiteEntrega, null)})`}
-                id="data-entrega"
-                name="data-entrega"
-                type="date"
-                obrigatorio
-                min={hojeCivil}
-                max={dataLimiteEntrega}
-                value={orcamento.dataEntrega ?? ''}
-                onChange={(e) => atualizar('dataEntrega', e.target.value)}
-                disabled={bloqueado}
-                mensagemDeErro={erroAgendamentoVisivel && erroAgendamento ? erroAgendamento : undefined}
-              />
-              <SelectPadrao
-                rotulo="Período da entrega"
-                obrigatorio
-                valor={orcamento.periodoEntrega ?? ''}
-                aoMudar={(valor) => atualizar('periodoEntrega', valor)}
-                opcoes={OPCOES_PERIODO_ENTREGA}
-                placeholder="Manhã ou tarde"
-                disabled={bloqueado}
-              />
-            </>
-          ) : null}
-          {semFrete ? null : (
-            <SelectPadrao
-              rotulo="Frete"
-              valor={orcamento.frete}
-              aoMudar={(valor) => atualizar('frete', valor)}
-              id="orcamento-frete"
-              opcoes={opcoesFrete}
-              disabled={bloqueado}
-              mensagemDeErro={!bloqueado && erroFrete ? erroFrete : undefined}
-            />
-          )}
-        </div>
-      </CardPadrao>
+          </section>
 
-      {erroPagamento ? <p role="alert" className="text-sm text-destructive">{erroPagamento}</p> : null}
-      {!carregandoPagamento && aceitaBoleto && !opcoesPagamento.boletos.length ? <p role="status" className="text-sm text-muted-foreground">Cadastre um parâmetro ativo em Configurações → Integrações → Boleto.</p> : null}
-      {!carregandoPagamento && aceitaCredito && !opcoesPagamento.parcelasCredito.length ? <p role="status" className="text-sm text-muted-foreground">Configure um cartão de crédito ativo e suas parcelas em Configurações → Financeiro → Cartões de Pagamento.</p> : null}
-      <CardPadrao compacto permitirOverflow>
-        {/* Abas à esquerda; à direita, as ações dos itens (só na aba Itens), para a busca de produto ficar larga. */}
-        <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-2 border-b border-border print:hidden">
-          <Abas
-            className="border-b-0"
-            abaAtiva={abaAtiva}
-            aoMudar={(id) => setAbaAtiva(id as AbaOrcamento)}
-            abas={abasOrcamento}
-          />
-          {abaAtiva === 'itens' ? (
-            <div className="mb-1.5 flex flex-wrap items-center gap-2 [&_button[aria-label='Mais_opções']]:size-9">
-              <Button type="button" name="importar-pedido-ia" variant="outline" className="h-9" title="Importar pedido com IA" onClick={() => setModalIaAberto(true)} disabled={ocupado || bloqueado}>
-                <Sparkles className="size-4" />
-                Importar com IA
-              </Button>
-              <Button type="button" name="aplicar-descontos" variant="outline" className="h-9" title="Aplicar descontos" onClick={() => setModalDescontoAberto(true)} disabled={bloqueado || !podeAprovar}>
-                <Percent className="size-4" />
-                Desconto
-              </Button>
-              <Button type="button" name="tipo-entrega-itens" variant="outline" className="h-9" title="Escolher o tipo de entrega de cada item" onClick={() => setModalEntregaAberto(true)} disabled={bloqueado || itensPreenchidos.length === 0}>
-                <Truck className="size-4" />
-                Tipo de entrega
-              </Button>
-              <MenuAcoesLinha
-                ariaLabel="Mais opções"
-                fecharAoSairComMouse
-                itens={[
-                  {
-                    rotulo: 'Limpar itens',
-                    icone: Eraser,
-                    desabilitado: bloqueado || orcamento.itens.length === 0,
-                    onClick: limparItens,
-                  },
-                  {
-                    rotulo: 'Copiar pedido', icone: Copy,
-                    desabilitado: ocupado || bloqueado || !podeEditar,
-                    onClick: () => setModalCopiarAberto(true),
-                  },
-                ]}
+          {/* ── 2. Itens ── */}
+          <section id="bloco-itens" tabIndex={-1} aria-labelledby="titulo-bloco-itens" className={classeBloco}>
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <h2 id="titulo-bloco-itens" className={tituloBloco}>Itens</h2>
+              <p id="orcamento-contagem-itens" className="text-sm text-muted-foreground">
+                {resumo.qtdItens} {resumo.qtdItens === 1 ? 'item' : 'itens'} · quantidade total {formatarQuantidade(resumo.qtdTotal)}
+              </p>
+              {pendenciaDe('bloco-itens', 'busca-produto-orcamento') ? <BadgeStatus variante="pendente">Tem pendência</BadgeStatus> : null}
+              <div className="ml-auto flex flex-wrap items-center gap-2 print:hidden">
+                <Button type="button" name="importar-pedido-ia" variant="outline" size="sm" title="Importar pedido com IA" onClick={() => setModalIaAberto(true)} disabled={ocupado || bloqueado}>
+                  <Sparkles className="mr-1 size-4" />
+                  Importar com IA
+                </Button>
+                <Button type="button" name="copiar-pedido-anterior" variant="outline" size="sm" title="Trazer os itens de um pedido de venda já feito" onClick={() => setModalCopiarAberto(true)} disabled={ocupado || bloqueado || !podeEditar}>
+                  <Copy className="mr-1 size-4" />
+                  Copiar um pedido
+                </Button>
+                <Button type="button" name="aplicar-descontos" variant="outline" size="sm" title="Aplicar descontos" onClick={() => setModalDescontoAberto(true)} disabled={bloqueado || !podeAprovar}>
+                  <Percent className="mr-1 size-4" />
+                  Desconto
+                </Button>
+                <Button type="button" name="tipo-entrega-itens" variant="outline" size="sm" title="Escolher o tipo de entrega de cada item" onClick={() => setModalEntregaAberto(true)} disabled={bloqueado || itensPreenchidos.length === 0}>
+                  <Truck className="mr-1 size-4" />
+                  Entrega por item
+                </Button>
+                <Button type="button" name="limpar-itens" variant="outline" size="sm" onClick={limparItens} disabled={bloqueado || orcamento.itens.length === 0}>
+                  <Eraser className="mr-1 size-4" />
+                  Limpar itens
+                </Button>
+              </div>
+            </div>
+
+            <div className="print:hidden">
+              {/* A busca ocupa a linha toda: o produto entra com Enter ou com um clique na lista. */}
+              {/* Não desliga enquanto um item entra (ocupado): o foco fica no campo para o próximo produto. */}
+              <BuscaProdutoOrcamento
+                ref={buscaProdutoRef}
+                id="busca-produto-orcamento"
+                desabilitado={bloqueado}
+                idsNoOrcamento={idsProdutosNoOrcamento}
+                aoAdicionar={(produto) => adicionarProduto(produto.id)}
               />
             </div>
-          ) : null}
-        </div>
 
-        <div className={abaAtiva === 'itens' ? 'space-y-4' : 'hidden space-y-4 print:block'}>
-          <div className="print:hidden">
-            {/* A busca ocupa a linha toda: o produto entra com Enter ou com um clique na lista. */}
-            {/* Não desliga enquanto um item entra (ocupado): o foco fica no campo para o próximo produto. */}
-            <BuscaProdutoOrcamento
-              ref={buscaProdutoRef}
-              id="busca-produto-orcamento"
-              desabilitado={bloqueado}
-              idsNoOrcamento={idsProdutosNoOrcamento}
-              aoAdicionar={(produto) => adicionarProduto(produto.id)}
-            />
-          </div>
+            <p id="dica-setas-quantidade" className="mt-2 text-xs text-muted-foreground print:hidden">
+              F2 volta para a busca de produto. Na quantidade, as setas ↑ e ↓ passam para o item de cima ou de baixo.
+            </p>
 
-          <p id="dica-setas-quantidade" className="text-xs text-muted-foreground">
-            Na quantidade, as setas ↑ e ↓ passam para o item de cima ou de baixo.
-          </p>
-          <div className="min-w-0 overflow-x-auto">
-            <table className="w-full min-w-[980px] text-sm">
-              <caption className="sr-only">Itens do orçamento</caption>
-              <thead>
-                <tr className="border-b text-left text-muted-foreground">
-                  <th className="px-2 py-2 font-medium">
-                    <Checkbox
-                      checked={todosItensSelecionados ? true : algunsItensSelecionados ? 'indeterminate' : false}
-                      disabled={orcamento.itens.length === 0}
-                      onCheckedChange={(marcado) =>
-                        setItensSelecionados(marcado === true ? idsItens : [])
-                      }
-                      aria-label="Selecionar todos os itens"
-                    />
-                  </th>
-                  <th className="px-2 py-2 font-medium print:hidden">
-                    <span className="sr-only">Foto</span>
-                  </th>
-                  <th className="px-2 py-2 font-medium">SKU</th>
-                  <th className="w-full min-w-80 px-2 py-2 font-medium">Nome</th>
-                  <th className="px-2 py-2 font-medium">Marca</th>
-                  <th className="px-2 py-2 font-medium">Estoque</th>
-                  <th className="px-2 py-2 font-medium">Qtd.</th>
-                  <th className="px-2 py-2 font-medium">Un.</th>
-                  <th className="px-2 py-2 font-medium">Preço unit.</th>
-                  <th className="px-2 py-2 font-medium">Valor ST (R$)</th>
-                  <th className="px-2 py-2 font-medium">Total (R$)</th>
-                  <th className="px-2 py-2 font-medium print:hidden">Ações</th>
-                </tr>
-              </thead>
-              <tbody>
-                {orcamento.itens.map((item, indice) => (
-                  <tr key={item.id} className="border-b border-border/70">
-                    <td className="px-2 py-2">
-                      <Checkbox
-                        checked={itensSelecionados.includes(item.id)}
-                        onCheckedChange={(marcado) =>
-                          setItensSelecionados((atual) =>
-                            marcado === true
-                              ? [...new Set([...atual, item.id])]
-                              : atual.filter((id) => id !== item.id)
-                          )
-                        }
-                        aria-label={`Selecionar ${item.descricao}`}
-                      />
-                    </td>
-                    <td className="px-1 py-2 print:hidden">
-                      {item.produtoId || item.miniatura ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="size-8"
-                          aria-label={`Ver foto de ${item.descricao}`}
-                          title="Ver foto do produto"
-                          onClick={() =>
-                            setFotoAberta({ produtoId: item.produtoId || null, descricao: item.descricao, miniatura: item.miniatura || null })
-                          }
-                        >
-                          <ImageIcon className="size-4" aria-hidden />
-                        </Button>
-                      ) : null}
-                    </td>
-                    <td className="whitespace-nowrap px-2 py-2 text-xs text-muted-foreground tabular-nums">{item.codigo || 'Sem SKU'}</td>
-                    <td className="px-2 py-2">
-                      <div className="flex items-center gap-2">
-                        {item.miniatura ? <img src={item.miniatura} alt="" className="size-10 rounded object-cover" /> : null}
-                        <div className="min-w-0">
-                          <p className="font-medium">{item.descricao}</p>
-                          {/* Só aparece no item que sai de um jeito diferente do padrão do orçamento. */}
-                          {tipoEntregaDoItem(item, orcamento.prazoEntrega) !== orcamento.prazoEntrega ? (
-                            <p className="mt-0.5 inline-block rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-xs font-medium">
-                              Entrega: {rotuloTipoEntrega(tipoEntregaDoItem(item, orcamento.prazoEntrega))}
+            {orcamento.itens.length === 0 ? (
+              <p id="orcamento-sem-itens" className="mt-3 rounded-md border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+                Nenhum item ainda. Busque um produto acima e aperte Enter para incluir.
+              </p>
+            ) : (
+              <div className="mt-2 min-w-0 overflow-x-auto">
+                <table className="w-full min-w-[720px] text-sm">
+                  <caption className="sr-only">Itens do orçamento</caption>
+                  <thead>
+                    <tr className="border-b text-left text-xs text-muted-foreground">
+                      <th className="w-8 px-2 py-2 font-medium">
+                        <Checkbox
+                          checked={todosItensSelecionados ? true : algunsItensSelecionados ? 'indeterminate' : false}
+                          onCheckedChange={(marcado) => setItensSelecionados(marcado === true ? idsItens : [])}
+                          aria-label="Selecionar todos os itens"
+                        />
+                      </th>
+                      <th className="px-2 py-2 font-medium">Produto</th>
+                      <th className="px-2 py-2 font-medium">Estoque</th>
+                      <th className="px-2 py-2 font-medium">Quantidade</th>
+                      <th className="whitespace-nowrap px-2 py-2 text-right font-medium">Preço unit.</th>
+                      <th className="px-2 py-2 text-right font-medium">Total</th>
+                      <th className="px-2 py-2 font-medium print:hidden">
+                        <span className="sr-only">Ações</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {orcamento.itens.map((item, indice) => {
+                      const naCondicao = itemNaCondicao(item, orcamento.ajusteCondicaoPercentual)
+                      const tipoDoItem = tipoEntregaDoItem(item, orcamento.prazoEntrega)
+                      const porEncomenda = tipoDoItem === 'por_encomenda'
+                      const situacao = situacaoEstoque(item.estoque, item.quantidade)
+                      const unidade = item.unidade.toLowerCase()
+                      const marcado = itensSelecionados.includes(item.id)
+                      return (
+                        <tr key={item.id} className={cn('border-b border-border/70 align-middle', marcado && 'bg-primary/5')}>
+                          <td className="px-2 py-2">
+                            <Checkbox
+                              checked={marcado}
+                              onCheckedChange={(valor) =>
+                                setItensSelecionados((atual) => (valor === true ? [...new Set([...atual, item.id])] : atual.filter((id) => id !== item.id)))
+                              }
+                              aria-label={`Selecionar ${item.descricao}`}
+                            />
+                          </td>
+                          <td className="px-2 py-2">
+                            <div className="flex items-center gap-3">
+                              {item.produtoId || item.miniatura ? (
+                                <button
+                                  type="button"
+                                  className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded border border-border bg-muted text-muted-foreground hover:border-primary print:hidden"
+                                  aria-label={`Ver foto de ${item.descricao}`}
+                                  title="Ver foto do produto"
+                                  onClick={() => setFotoAberta({ produtoId: item.produtoId || null, descricao: item.descricao, miniatura: item.miniatura || null })}
+                                >
+                                  {item.miniatura ? <img src={item.miniatura} alt="" className="size-full object-cover" /> : <ImageIcon className="size-4" aria-hidden />}
+                                </button>
+                              ) : null}
+                              <div className="min-w-0">
+                                <p className="font-medium">{item.descricao}</p>
+                                <p className="text-xs text-muted-foreground">
+                                  {item.codigo ? `SKU ${item.codigo}` : 'Sem SKU'}
+                                  {item.marca ? ` · ${item.marca}` : ''}
+                                </p>
+                                <div className="mt-1 flex flex-wrap items-center gap-2">
+                                  {/* Só aparece no item que sai de um jeito diferente do padrão do orçamento. */}
+                                  {tipoDoItem !== orcamento.prazoEntrega ? (
+                                    <span className="rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-xs font-medium">
+                                      Entrega: {rotuloTipoEntrega(tipoDoItem)}
+                                    </span>
+                                  ) : null}
+                                  <button
+                                    type="button"
+                                    name="ultimos-precos"
+                                    className="text-xs font-medium text-primary underline-offset-2 hover:underline print:hidden"
+                                    aria-label={`Últimos preços de ${item.descricao} para este cliente`}
+                                    onClick={() =>
+                                      setUltimosPrecosDe({
+                                        produtoId: item.produtoId ?? null,
+                                        codigo: item.codigo,
+                                        descricao: item.descricao,
+                                        precoAtual: valorLiquidoUnitario(naCondicao),
+                                      })
+                                    }
+                                  >
+                                    Últimos preços
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-2 py-2">
+                            <p className="flex items-center gap-2 whitespace-nowrap" title={rotuloSituacaoEstoque(situacao, item.estoque, item.quantidade)}>
+                              <span
+                                className={cn(
+                                  'rounded px-1.5 py-0.5 text-xs font-semibold',
+                                  situacao === 'ok' && 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
+                                  situacao === 'baixo' && 'bg-amber-500/15 text-amber-700 dark:text-amber-400',
+                                  situacao === 'sem' && (porEncomenda ? 'bg-muted text-muted-foreground' : 'bg-destructive/15 text-destructive'),
+                                  situacao === 'desconhecido' && 'bg-muted text-muted-foreground'
+                                )}
+                              >
+                                {situacao === 'ok'
+                                  ? 'Tem'
+                                  : situacao === 'baixo'
+                                    ? 'Pouco'
+                                    : situacao === 'desconhecido'
+                                      ? 'Não informado'
+                                      : porEncomenda
+                                        ? 'Encomenda'
+                                        : (item.estoque ?? 0) > 0
+                                          ? `Faltam ${formatarQuantidade(Math.round((item.quantidade - (item.estoque ?? 0)) * 1000) / 1000)}`
+                                          : 'Sem estoque'}
+                              </span>
+                              {item.estoque != null ? (
+                                <span className="text-xs tabular-nums text-muted-foreground">
+                                  {formatarEstoque(item.estoque)} {unidade}
+                                </span>
+                              ) : null}
                             </p>
-                          ) : null}
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-2 py-2 text-xs text-muted-foreground">{item.marca || '—'}</td>
-                    <td className="px-2 py-2">
-                      {(() => {
-                        const situacao = situacaoEstoque(item.estoque, item.quantidade)
-                        // Ponto colorido + estoque atual; a explicação da cor fica no title e para leitores de tela.
-                        const rotulo = rotuloSituacaoEstoque(situacao, item.estoque, item.quantidade)
-                        return (
-                          <span className="flex items-center gap-2 whitespace-nowrap" title={rotulo}>
-                            <span className={cn('size-3 shrink-0 rounded-full', classePontoEstoque(situacao))} aria-hidden />
-                            <span className="tabular-nums" aria-hidden>
-                              {item.estoque != null ? `${formatarEstoque(item.estoque)} ${item.unidade.toLowerCase()}.` : '—'}
-                            </span>
-                            <span className="sr-only">{rotulo}</span>
-                          </span>
-                        )
-                      })()}
-                    </td>
-                    <td className="px-2 py-2">
-                      <CampoDecimal
-                        id={`quantidade-linha-${indice + 1}`}
-                        name={`quantidade-linha-${indice + 1}`}
-                        aria-label={`Quantidade da linha ${indice + 1}`}
-                        aria-describedby="dica-setas-quantidade"
-                        onFocus={(evento) => evento.currentTarget.select()}
-                        onKeyDown={(evento) => {
-                          // ↑ ↓ vão para a quantidade do item de cima/baixo (como numa planilha).
-                          if (evento.key !== 'ArrowDown' && evento.key !== 'ArrowUp') return
-                          const destino = document.getElementById(
-                            `quantidade-linha-${indice + 1 + (evento.key === 'ArrowDown' ? 1 : -1)}`
-                          )
-                          if (!(destino instanceof HTMLInputElement)) return
-                          evento.preventDefault()
-                          destino.focus()
-                        }}
-                        className={cn(
-                          classesCampoCompacto,
-                          'w-20 text-right',
-                          avisoQuantidadeForaDoMultiplo(item) && 'border-destructive'
-                        )}
-                        valor={item.quantidade}
-                        disabled={bloqueado}
-                        aoMudar={(quantidade) => atualizarItem(item.id, { quantidade })}
-                      />
-                      {avisoQuantidadeForaDoMultiplo(item) ? (
-                        <p className="mt-1 text-xs text-destructive">
-                          {avisoQuantidadeForaDoMultiplo(item)}
-                        </p>
-                      ) : null}
-                    </td>
-                    <td className="px-2 py-2">
-                      <span>{item.unidade}</span>
-                    </td>
-                    <td className="px-2 py-2 tabular-nums">
-                      {(() => {
-                        // Uma coluna só: o preço que vale (com desconto); o cheio aparece riscado se houver desconto.
-                        const naCondicao = itemNaCondicao(item, orcamento.ajusteCondicaoPercentual)
-                        return (
-                          <>
+                            {situacao === 'sem' && !porEncomenda && !bloqueado ? (
+                              <button
+                                type="button"
+                                name="passar-para-encomenda"
+                                className="mt-1 text-xs font-medium text-primary underline-offset-2 hover:underline print:hidden"
+                                aria-label={`Passar ${item.descricao} para encomenda`}
+                                onClick={() => atualizarItem(item.id, { tipoEntrega: tipoEntregaParaGravar('por_encomenda', orcamento.prazoEntrega) })}
+                              >
+                                Passar para encomenda
+                              </button>
+                            ) : null}
+                          </td>
+                          <td className="px-2 py-2">
+                            <div className="flex items-center gap-1">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="icon-sm"
+                                className="print:hidden"
+                                disabled={bloqueado}
+                                aria-label={`Diminuir a quantidade de ${item.descricao}`}
+                                onClick={() => passoNaQuantidade(item, -1)}
+                              >
+                                <Minus className="size-4" aria-hidden />
+                              </Button>
+                              <CampoDecimal
+                                id={`quantidade-linha-${indice + 1}`}
+                                name={`quantidade-linha-${indice + 1}`}
+                                aria-label={`Quantidade da linha ${indice + 1}`}
+                                aria-describedby="dica-setas-quantidade"
+                                onFocus={(evento) => evento.currentTarget.select()}
+                                onKeyDown={(evento) => {
+                                  // ↑ ↓ vão para a quantidade do item de cima/baixo (como numa planilha).
+                                  if (evento.key !== 'ArrowDown' && evento.key !== 'ArrowUp') return
+                                  const destino = document.getElementById(`quantidade-linha-${indice + 1 + (evento.key === 'ArrowDown' ? 1 : -1)}`)
+                                  if (!(destino instanceof HTMLInputElement)) return
+                                  evento.preventDefault()
+                                  destino.focus()
+                                }}
+                                className={cn(classesCampoCompacto, 'w-20 text-right', avisoQuantidadeForaDoMultiplo(item) && 'border-destructive')}
+                                valor={item.quantidade}
+                                disabled={bloqueado}
+                                aoMudar={(quantidade) => atualizarItem(item.id, { quantidade })}
+                              />
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="icon-sm"
+                                className="print:hidden"
+                                disabled={bloqueado}
+                                aria-label={`Aumentar a quantidade de ${item.descricao}`}
+                                onClick={() => passoNaQuantidade(item, 1)}
+                              >
+                                <Plus className="size-4" aria-hidden />
+                              </Button>
+                              <span className="text-xs text-muted-foreground">{unidade}</span>
+                            </div>
+                            {avisoQuantidadeForaDoMultiplo(item) ? <p className="mt-1 text-xs text-destructive">{avisoQuantidadeForaDoMultiplo(item)}</p> : null}
+                          </td>
+                          <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">
+                            {/* O preço que vale (com desconto); o cheio aparece riscado se houver desconto. */}
                             <p>{formatarMoeda(valorLiquidoUnitario(naCondicao))}</p>
                             {item.percentualDesconto ? (
                               <p className="text-xs text-muted-foreground">
                                 <s>{formatarMoeda(naCondicao.precoUnitario)}</s> −{item.percentualDesconto.toLocaleString('pt-BR')}%
                               </p>
                             ) : null}
-                          </>
-                        )
-                      })()}
-                    </td>
-                    <td className="px-2 py-2 tabular-nums">{formatarMoeda(item.valorSt)}</td>
-                    <td className="px-2 py-2 tabular-nums font-semibold">
-                      {formatarMoeda(totalLinha(itemNaCondicao(item, orcamento.ajusteCondicaoPercentual)))}
-                    </td>
-                    <td className="px-2 py-2 print:hidden">
-                      <div className="flex items-center gap-1">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          name="ultimos-precos"
-                          aria-label={`Últimos preços de ${item.descricao} para este cliente`}
-                          title="Últimos preços para este cliente"
-                          onClick={() =>
-                            setUltimosPrecosDe({
-                              produtoId: item.produtoId ?? null,
-                              codigo: item.codigo,
-                              descricao: item.descricao,
-                              precoAtual: valorLiquidoUnitario(itemNaCondicao(item, orcamento.ajusteCondicaoPercentual)),
-                            })
-                          }
-                        >
-                          <History className="size-4" />
-                        </Button>
-                        <MenuAcoesLinha
-                          ariaLabel={`Ações de ${item.descricao}`}
-                          itens={[
-                            { rotulo: 'Aplicar desconto', icone: Percent, desabilitado: bloqueado || !podeAprovar, onClick: () => { setItensSelecionados([item.id]); setModalDescontoAberto(true) } },
-                          ]}
-                        />
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          disabled={bloqueado}
-                          aria-label={`Excluir ${item.descricao}`}
-                          onClick={() => removerLinha(item.id)}
-                        >
-                          <Trash2 className="size-4" />
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                          </td>
+                          <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">
+                            <p className="font-semibold">{formatarMoeda(totalLinha(naCondicao))}</p>
+                            {item.valorSt ? <p className="text-xs text-muted-foreground">+ ST {formatarMoeda(item.valorSt)}</p> : null}
+                          </td>
+                          <td className="px-2 py-2 text-right print:hidden">
+                            <Button type="button" variant="outline" size="sm" disabled={bloqueado} aria-label={`Remover ${item.descricao}`} onClick={() => removerLinha(item.id)}>
+                              <Trash2 className="mr-1 size-4" aria-hidden />
+                              Remover
+                            </Button>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
 
-          {temVariosTipos ? (
-            <section aria-labelledby="titulo-resumo-entrega" className="rounded-md border p-3 text-sm">
-              <h3 id="titulo-resumo-entrega" className="mb-1 font-medium">Resumo por tipo de entrega</h3>
-              <ul className="flex flex-wrap gap-x-6 gap-y-1">
-                {gruposEntrega.map((g) => (
-                  <li key={g.tipo}>
-                    {g.rotulo}: <strong className="tabular-nums">{g.qtdItens} {g.qtdItens === 1 ? 'item' : 'itens'}</strong> — <span className="tabular-nums">{formatarMoeda(g.total)}</span>
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-1 text-xs text-muted-foreground">Um pagamento só. Cada tipo de entrega sai com a sua nota fiscal.</p>
-            </section>
-          ) : null}
-
-          <div className="flex flex-wrap items-center justify-end gap-3">
-            {orcamento.ajusteCondicaoPercentual ? (
-              <p role="status" className="mr-auto text-sm text-muted-foreground">
-                Preços com {orcamento.ajusteCondicaoPercentual > 0 ? 'acréscimo' : 'desconto'} de{' '}
-                {Math.abs(orcamento.ajusteCondicaoPercentual).toLocaleString('pt-BR')}%{' '}
-                {orcamento.parcelasEscolhidas ? `do crédito em ${orcamento.parcelasEscolhidas}x` : 'da condição de pagamento'}.
-              </p>
+            {itensSelecionados.length > 0 ? (
+              <div id="barra-itens-marcados" className="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-primary/40 bg-primary/5 p-2 text-sm print:hidden">
+                <p className="font-medium" role="status">
+                  {itensSelecionados.length} {itensSelecionados.length === 1 ? 'item marcado' : 'itens marcados'}:
+                </p>
+                <Button type="button" size="sm" variant="outline" name="desconto-nos-marcados" disabled={bloqueado || !podeAprovar} onClick={() => setModalDescontoAberto(true)}>
+                  Aplicar desconto
+                </Button>
+                <Button type="button" size="sm" variant="outline" name="entrega-dos-marcados" disabled={bloqueado} onClick={() => setModalEntregaAberto(true)}>
+                  Mudar tipo de entrega
+                </Button>
+                <Button type="button" size="sm" variant="outline" name="remover-marcados" disabled={bloqueado} onClick={removerSelecionados}>
+                  Remover
+                </Button>
+                <Button type="button" size="sm" variant="ghost" name="desmarcar-itens" className="ml-auto" onClick={() => setItensSelecionados([])}>
+                  Desmarcar
+                </Button>
+              </div>
             ) : null}
-            <div className="flex flex-wrap items-center gap-4 text-sm">
-              <span>
-                Qtd. itens: <strong className="tabular-nums">{resumo.qtdItens}</strong>
-              </span>
-              <span>
-                Qtd. total:{' '}
-                <strong className="tabular-nums">{formatarQuantidade(resumo.qtdTotal)}</strong>
-              </span>
-            </div>
-          </div>
 
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
-            <div>
-              <TextareaPadrao
-                rotulo="Mensagem para o cliente"
-                name="mensagem-cliente"
-                maxLength={LIMITE_MENSAGEM}
-                value={orcamento.mensagem}
-                onChange={(evento) => atualizar('mensagem', evento.target.value)}
-              />
-              <p className="mt-1 text-right text-xs text-muted-foreground">
-                {orcamento.mensagem.length}/{LIMITE_MENSAGEM}
-              </p>
+            {temVariosTipos ? (
+              <section aria-labelledby="titulo-resumo-entrega" className="mt-3 rounded-md border p-3 text-sm">
+                <h3 id="titulo-resumo-entrega" className="mb-1 font-medium">Resumo por tipo de entrega</h3>
+                <ul className="flex flex-wrap gap-x-6 gap-y-1">
+                  {gruposEntrega.map((g) => (
+                    <li key={g.tipo}>
+                      {g.rotulo}: <strong className="tabular-nums">{g.qtdItens} {g.qtdItens === 1 ? 'item' : 'itens'}</strong> — <span className="tabular-nums">{formatarMoeda(g.total)}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-1 text-xs text-muted-foreground">Um pagamento só. Cada tipo de entrega sai com a sua nota fiscal.</p>
+              </section>
+            ) : null}
+          </section>
+
+          {/* ── 3. Entrega ── */}
+          <section id="bloco-entrega" tabIndex={-1} aria-labelledby="titulo-bloco-entrega" className={cn(classeBloco, 'print:hidden')}>
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <h2 id="titulo-bloco-entrega" className={tituloBloco}>Entrega</h2>
+              {pendenciaDe('data-entrega', 'orcamento-frete') ? <BadgeStatus variante="pendente">Falta preencher</BadgeStatus> : null}
             </div>
-            <dl className="h-fit space-y-2 rounded-md border border-border p-3 text-sm">
-              <div className="flex justify-between gap-3">
-                <dt>Subtotal dos produtos</dt>
-                <dd className="tabular-nums">{formatarMoeda(resumo.subtotal)}</dd>
-              </div>
-              <div className="flex justify-between gap-3 text-destructive">
-                <dt>Desconto total</dt>
-                <dd className="tabular-nums">- {formatarMoeda(resumo.descontoTotal)}</dd>
-              </div>
-              {semFrete ? null : (
-                <div className="flex justify-between gap-3">
-                  <dt>Frete</dt>
-                  <dd><CampoDecimal id="orcamento-valor-frete" name="valor-frete" aria-label="Valor do frete" className={cn(classesCampoCompacto, 'w-28 text-right')} disabled={bloqueado} valor={orcamento.valorFrete} aoMudar={(v) => atualizar('valorFrete', v)} /></dd>
+            <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
+              <fieldset className="min-w-0 space-y-1.5">
+                <legend className="text-sm font-medium">Tipo de entrega</legend>
+                <div className="flex flex-wrap overflow-hidden rounded-md border border-input" role="radiogroup" aria-label="Tipo de entrega">
+                  {opcoesTipoEntrega.map((opcao) => {
+                    const escolhido = orcamento.prazoEntrega === opcao.value
+                    return (
+                      <button
+                        key={opcao.value}
+                        type="button"
+                        role="radio"
+                        name="tipo-entrega"
+                        value={opcao.value}
+                        aria-checked={escolhido}
+                        disabled={bloqueado}
+                        className={cn(
+                          'min-h-10 border-r border-input px-3 text-sm font-medium last:border-r-0 disabled:cursor-not-allowed disabled:opacity-60',
+                          escolhido ? 'bg-primary text-primary-foreground' : 'bg-background hover:bg-muted'
+                        )}
+                        onClick={() => atualizar('prazoEntrega', opcao.value)}
+                      >
+                        {opcao.label}
+                      </button>
+                    )
+                  })}
                 </div>
-              )}
-              <div className="flex justify-between gap-3">
-                <dt>Outras despesas</dt>
-                {/* Só mostra o valor; o vendedor não preenche outras despesas. */}
-                <dd className="tabular-nums">{formatarMoeda(orcamento.outrasDespesas)}</dd>
-              </div>
-              <div className="flex justify-between gap-3">
-                <dt>Total de ST</dt>
-                <dd className="tabular-nums">{formatarMoeda(resumo.totalSt)}</dd>
-              </div>
-              <div className="flex justify-between gap-3 border-t border-border pt-2 text-base font-semibold">
-                <dt>Total do orçamento</dt>
-                <dd className="tabular-nums">{formatarMoeda(resumo.total)}</dd>
-              </div>
-              {creditoAplicado > 0 ? (
+              </fieldset>
+              {tipoQueAgenda ? (
                 <>
-                  <div className="flex justify-between gap-3 text-emerald-700 dark:text-emerald-400">
-                    <dt>Crédito do cliente</dt>
-                    <dd className="tabular-nums">- {formatarMoeda(creditoAplicado)}</dd>
+                  <div className="w-44">
+                    <InputPadrao
+                      rotulo={`Data (até ${rotuloAgendamento(dataLimiteEntrega, null)})`}
+                      id="data-entrega"
+                      name="data-entrega"
+                      type="date"
+                      obrigatorio
+                      min={hojeCivil}
+                      max={dataLimiteEntrega}
+                      value={orcamento.dataEntrega ?? ''}
+                      onChange={(e) => atualizar('dataEntrega', e.target.value)}
+                      disabled={bloqueado}
+                      mensagemDeErro={erroAgendamentoVisivel && erroAgendamento ? erroAgendamento : undefined}
+                    />
                   </div>
-                  <div className="flex justify-between gap-3 text-base font-semibold">
-                    <dt>A pagar</dt>
-                    <dd className="tabular-nums">{formatarMoeda(Math.round((resumo.total - creditoAplicado) * 100) / 100)}</dd>
+                  <div className="w-44">
+                    <SelectPadrao
+                      rotulo="Período da entrega"
+                      id="periodo-entrega"
+                      obrigatorio
+                      valor={orcamento.periodoEntrega ?? ''}
+                      aoMudar={(valor) => atualizar('periodoEntrega', valor)}
+                      opcoes={OPCOES_PERIODO_ENTREGA}
+                      placeholder="Manhã ou tarde"
+                      disabled={bloqueado}
+                    />
                   </div>
                 </>
               ) : null}
-              {documentoClienteCredito ? (
-                <div className="space-y-1 border-t border-border pt-2 print:hidden">
-                  {creditoAplicado > 0 ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="w-full"
-                      name="nao-usar-credito-cliente"
+              {semFrete ? null : (
+                <>
+                  <div className="w-56">
+                    <SelectPadrao
+                      rotulo="Frete"
+                      valor={orcamento.frete}
+                      aoMudar={(valor) => atualizar('frete', valor)}
+                      id="orcamento-frete"
+                      opcoes={opcoesFrete}
                       disabled={bloqueado}
-                      onClick={() => atualizar('creditoUsado', 0)}
-                    >
-                      Não usar o crédito
-                    </Button>
-                  ) : (
-                    <Button
-                      type="button"
-                      size="sm"
-                      // Destacado quando o cliente tem crédito; apagado quando não tem.
-                      variant={saldoCredito > 0 ? 'default' : 'outline'}
-                      className="w-full"
-                      name="usar-credito-cliente"
-                      disabled={bloqueado || !podeUsarCredito || saldoCredito <= 0 || resumo.total <= 0}
-                      onClick={() => atualizar('creditoUsado', Math.min(saldoCredito, resumo.total))}
-                    >
-                      Usar crédito do cliente
-                    </Button>
-                  )}
-                  <p className="text-xs text-muted-foreground" role="status">
-                    {saldoCredito > 0
-                      ? `Crédito disponível: ${formatarMoeda(saldoCredito)}. No recebimento entra como forma de pagamento “Crédito do cliente”.`
-                      : 'Este cliente não tem crédito.'}
-                    {!podeUsarCredito ? ' Seu acesso não permite usar o crédito do cliente.' : ''}
-                  </p>
+                      mensagemDeErro={!bloqueado && erroFrete ? erroFrete : undefined}
+                    />
+                  </div>
+                  <div className="w-32 space-y-1.5">
+                    <Label htmlFor="orcamento-valor-frete">Valor do frete</Label>
+                    <CampoDecimal
+                      id="orcamento-valor-frete"
+                      name="valor-frete"
+                      className={cn(classesCampoCompacto, 'h-10 w-full text-right')}
+                      disabled={bloqueado}
+                      valor={orcamento.valorFrete}
+                      aoMudar={(v) => atualizar('valorFrete', v)}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+            {semEndereco ? (
+              <p className="mt-3 text-sm text-muted-foreground">Neste tipo de entrega o cliente leva a mercadoria: não há endereço nem frete.</p>
+            ) : (
+              <div className="mt-3 space-y-3">
+                <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs text-muted-foreground">Endereço de entrega</p>
+                    <p id="orcamento-endereco-resumo" className="break-words text-sm font-medium">
+                      {enderecoResumido || 'Não informado'}
+                    </p>
+                  </div>
+                  <Button type="button" variant="outline" size="sm" name="alterar-endereco-entrega" aria-expanded={enderecoAberto} onClick={() => setEnderecoAberto((aberto) => !aberto)}>
+                    {enderecoAberto ? 'Recolher endereço' : enderecoResumido ? 'Alterar endereço e frete no mapa' : 'Informar endereço'}
+                  </Button>
                 </div>
-              ) : null}
-            </dl>
-          </div>
-        </div>
+                {enderecoAberto ? (
+                  <div className="space-y-3">
+                    <Button type="button" variant="outline" size="sm" name="usar-endereco-do-cadastro" disabled={bloqueado} onClick={usarEnderecoDoCadastro}>
+                      Usar endereço do cadastro
+                    </Button>
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      <InputPadrao
+                        rotulo="CEP"
+                        id="entrega-cep"
+                        name="entrega-cep"
+                        value={endereco.cep}
+                        mensagemDeErro={mensagemCep || undefined}
+                        onChange={(evento) => setEndereco((atual) => ({ ...atual, cep: mascaraCep(evento.target.value) }))}
+                      />
+                      <div className="sm:col-span-2">
+                        <InputPadrao
+                          rotulo="Logradouro"
+                          name="entrega-logradouro"
+                          value={endereco.logradouro}
+                          onChange={(evento) => setEndereco((atual) => ({ ...atual, logradouro: evento.target.value }))}
+                        />
+                      </div>
+                      <InputPadrao
+                        rotulo="Número"
+                        name="entrega-numero"
+                        value={endereco.numero}
+                        onChange={(evento) => setEndereco((atual) => ({ ...atual, numero: evento.target.value }))}
+                      />
+                      <InputPadrao
+                        rotulo="Bairro"
+                        name="entrega-bairro"
+                        value={endereco.bairro}
+                        onChange={(evento) => setEndereco((atual) => ({ ...atual, bairro: evento.target.value }))}
+                      />
+                      <InputPadrao
+                        rotulo="Cidade"
+                        name="entrega-cidade"
+                        value={endereco.cidade}
+                        onChange={(evento) => setEndereco((atual) => ({ ...atual, cidade: evento.target.value }))}
+                      />
+                      <InputPadrao
+                        rotulo="UF"
+                        name="entrega-uf"
+                        value={endereco.uf}
+                        onChange={(evento) => setEndereco((atual) => ({ ...atual, uf: evento.target.value }))}
+                      />
+                    </div>
+                    <EntregaMapaOrcamento
+                      itens={orcamento.itens}
+                      endereco={endereco}
+                      aoMudarEndereco={setEndereco}
+                      calculo={orcamento.calculoFrete}
+                      aoMudarCalculo={(c) => atualizar('calculoFrete', c)}
+                      valorFreteAtual={orcamento.valorFrete}
+                      aoUsarValorFrete={(valor) => {
+                        atualizar('valorFrete', valor)
+                        mostrarAviso(`Frete de ${valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} aplicado ao orçamento.`)
+                      }}
+                      bloqueado={bloqueado}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            )}
+          </section>
 
-        {abaAtiva === 'endereco' ? (
-          <div className="space-y-3 print:hidden">
-            <Button type="button" variant="outline" size="sm" onClick={usarEnderecoDoCadastro}>
-              Usar endereço do cadastro
-            </Button>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <InputPadrao
-              rotulo="CEP"
-              name="entrega-cep"
-              value={endereco.cep}
-              mensagemDeErro={mensagemCep || undefined}
-              onChange={(evento) =>
-                setEndereco((atual) => ({ ...atual, cep: mascaraCep(evento.target.value) }))
-              }
-            />
-            <div className="sm:col-span-2">
-              <InputPadrao
-                rotulo="Logradouro"
-                name="entrega-logradouro"
-                value={endereco.logradouro}
-                onChange={(evento) =>
-                  setEndereco((atual) => ({ ...atual, logradouro: evento.target.value }))
+          {/* ── 4. Observações ── */}
+          <section id="bloco-observacoes" tabIndex={-1} aria-labelledby="titulo-bloco-observacoes" className={cn(classeBloco, 'print:hidden')}>
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <h2 id="titulo-bloco-observacoes" className={tituloBloco}>Observações</h2>
+              {pendenciaDe('observacao-interna') ? <BadgeStatus variante="pendente">Falta a observação interna</BadgeStatus> : null}
+            </div>
+            <div className="grid gap-3 lg:grid-cols-3">
+              <div className="space-y-1">
+                <TextareaPadrao
+                  rotulo="Mensagem para o cliente"
+                  name="mensagem-cliente"
+                  maxLength={LIMITE_MENSAGEM}
+                  value={orcamento.mensagem}
+                  onChange={(evento) => atualizar('mensagem', evento.target.value)}
+                />
+                <p className="flex justify-between gap-2 text-xs text-muted-foreground">
+                  <span>Sai no orçamento enviado ao cliente.</span>
+                  <span className="tabular-nums">
+                    {orcamento.mensagem.length}/{LIMITE_MENSAGEM}
+                  </span>
+                </p>
+              </div>
+              <div className="space-y-1">
+                <TextareaPadrao
+                  id="observacao-interna"
+                  rotulo={tipoQueObserva ? 'Observação interna (obrigatória)' : 'Observação interna'}
+                  name="observacao-interna"
+                  value={observacoes}
+                  disabled={bloqueado}
+                  mensagemDeErro={mostrarErroObservacao ? faltaObservacaoInterna(tipoQueObserva, observacoes) ?? undefined : undefined}
+                  onChange={(evento) => setObservacoes(evento.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Só para a equipe; não vai para o cliente nem para a nota. Obrigatória quando o tipo de entrega é Entregar ou Por encomenda.
+                </p>
+              </div>
+              <div className="space-y-1">
+                <TextareaPadrao
+                  id="informacao-complementar-nf"
+                  rotulo="Informação complementar NF"
+                  name="informacao-complementar-nf"
+                  value={complementares}
+                  disabled={bloqueado}
+                  onChange={(evento) => setComplementares(evento.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">Sai nas informações complementares da nota fiscal do pedido.</p>
+              </div>
+            </div>
+          </section>
+
+          {/* ── Recebimento (Pix, cartão ou link) aberto nesta tela ── */}
+          <div id="bloco-recebimento" className="scroll-mt-4 space-y-4 empty:hidden">
+            {recebendoAqui && idGravado && orcamento.status === 'em_aberto' ? (
+              <p id="orcamento-travado-recebimento" role="status" className="rounded-md border border-amber-600/40 bg-amber-50 p-3 text-sm dark:bg-amber-950/30 print:hidden">
+                Orçamento travado enquanto o recebimento está aberto: o valor a receber é o do orçamento salvo. Para alterar itens, descontos ou
+                condição, clique em <strong>{receberAberto ? 'Cancelar recebimento' : 'Fechar'}</strong> no quadro abaixo, altere e abra o recebimento de novo.
+              </p>
+            ) : null}
+
+            {receberAberto && idGravado ? (
+              <ReceberNoOrcamento
+                orcamentoId={idGravado}
+                aoReceber={() => void recarregarDepoisDeReceber()}
+                aoFechar={() => setReceberAberto(false)}
+                aoMudarPix={() => void travaPix.conferir()}
+                aoPedirLinkCartao={() => {
+                  setReceberAberto(false)
+                  setLinkCartaoAberto(true)
+                }}
+                linkCartaoBloqueio={
+                  linkCartao.link
+                    ? 'Este orçamento já tem um link de cartão em aberto (veja no alto da tela).'
+                    : travaPix.pix
+                      ? 'Há um Pix em aberto neste orçamento: cancele o Pix antes de enviar o link de cartão.'
+                      : orcamento.status === 'convertido'
+                        ? 'Este orçamento já virou pedido.'
+                        : ''
                 }
               />
-            </div>
-            <InputPadrao
-              rotulo="Número"
-              name="entrega-numero"
-              value={endereco.numero}
-              onChange={(evento) =>
-                setEndereco((atual) => ({ ...atual, numero: evento.target.value }))
-              }
-            />
-            <InputPadrao
-              rotulo="Bairro"
-              name="entrega-bairro"
-              value={endereco.bairro}
-              onChange={(evento) =>
-                setEndereco((atual) => ({ ...atual, bairro: evento.target.value }))
-              }
-            />
-            <InputPadrao
-              rotulo="Cidade"
-              name="entrega-cidade"
-              value={endereco.cidade}
-              onChange={(evento) =>
-                setEndereco((atual) => ({ ...atual, cidade: evento.target.value }))
-              }
-            />
-            <InputPadrao
-              rotulo="UF"
-              name="entrega-uf"
-              value={endereco.uf}
-              onChange={(evento) => setEndereco((atual) => ({ ...atual, uf: evento.target.value }))}
-            />
-            </div>
-            <EntregaMapaOrcamento
-              itens={orcamento.itens}
-              endereco={endereco}
-              aoMudarEndereco={setEndereco}
-              calculo={orcamento.calculoFrete}
-              aoMudarCalculo={(c) => atualizar('calculoFrete', c)}
-              valorFreteAtual={orcamento.valorFrete}
-              aoUsarValorFrete={(valor) => {
-                atualizar('valorFrete', valor)
-                mostrarAviso(`Frete de ${valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} aplicado ao orçamento.`)
-              }}
-              bloqueado={bloqueado}
-            />
-          </div>
-        ) : null}
+            ) : null}
 
-        {abaAtiva === 'complementares' ? (
-          <div className="grid gap-3 print:hidden">
-            <div className="space-y-1">
-              <TextareaPadrao
-                id="observacao-interna"
-                rotulo={tipoQueObserva ? 'Observação interna (obrigatória)' : 'Observação interna'}
-                name="observacao-interna"
-                value={observacoes}
-                disabled={bloqueado}
-                mensagemDeErro={mostrarErroObservacao ? faltaObservacaoInterna(tipoQueObserva, observacoes) ?? undefined : undefined}
-                onChange={(evento) => setObservacoes(evento.target.value)}
+            {linkCartaoAberto && idGravado && !linkCartao.link ? (
+              <PainelGerarLinkCartao
+                orcamentoId={idGravado}
+                aoGerar={() => {
+                  setLinkCartaoAberto(false)
+                  void linkCartao.conferir()
+                  window.scrollTo({ top: 0 })
+                }}
+                aoFechar={() => setLinkCartaoAberto(false)}
               />
-              <p className="text-xs text-muted-foreground">
-                Só para a equipe; não vai para o cliente nem para a nota. Obrigatória quando o tipo de entrega é Entregar ou Por encomenda.
-              </p>
-            </div>
-            <div className="space-y-1">
-              <TextareaPadrao
-                id="informacao-complementar-nf"
-                rotulo="Informação complementar NF"
-                name="informacao-complementar-nf"
-                value={complementares}
-                disabled={bloqueado}
-                onChange={(evento) => setComplementares(evento.target.value)}
-              />
-              <p className="text-xs text-muted-foreground">Sai nas informações complementares da nota fiscal do pedido.</p>
-            </div>
+            ) : null}
           </div>
-        ) : null}
-
-        {abaAtiva === 'anexos' ? (
-          <div className="print:hidden">
-            <AnexosContaReceber contaId={idGravado || null} apiBase="/orcamentos" descricao="Arquivos relacionados a este orçamento." somenteLeitura={bloqueado} />
-          </div>
-        ) : null}
-
-        {abaAtiva === 'historico' ? (
-          <ul className="space-y-2 print:hidden">
-            {orcamento.historico.map((evento) => (
-              <li key={evento.id} className="rounded-md border px-3 py-2 text-sm">
-                <p>{evento.descricao}</p>
-                <p className="text-xs text-muted-foreground">
-                  {new Date(evento.createdAt).toLocaleString('pt-BR')}
-                  {evento.usuario?.name ? ` · ${evento.usuario.name}` : ''}
-                </p>
-              </li>
-            ))}
-            {orcamento.historico.length === 0 ? <li className="text-sm text-muted-foreground">Nenhum registro</li> : null}
-          </ul>
-        ) : null}
-      </CardPadrao>
-
-      {recebendoAqui && idGravado && orcamento.status === 'em_aberto' ? (
-        <p id="orcamento-travado-recebimento" role="status" className="rounded-md border border-amber-600/40 bg-amber-50 p-3 text-sm dark:bg-amber-950/30 print:hidden">
-          Orçamento travado enquanto o recebimento está aberto: o valor a receber é o do orçamento salvo. Para alterar itens, descontos ou
-          condição, clique em <strong>{receberAberto ? 'Cancelar recebimento' : 'Fechar'}</strong> no quadro abaixo, altere e abra o recebimento de novo.
-        </p>
-      ) : null}
-
-      {receberAberto && idGravado ? (
-        <ReceberNoOrcamento
-          orcamentoId={idGravado}
-          aoReceber={() => void recarregarDepoisDeReceber()}
-          aoFechar={() => setReceberAberto(false)}
-          aoMudarPix={() => void travaPix.conferir()}
-          aoPedirLinkCartao={() => {
-            setReceberAberto(false)
-            setLinkCartaoAberto(true)
-          }}
-          linkCartaoBloqueio={
-            linkCartao.link
-              ? 'Este orçamento já tem um link de cartão em aberto (veja no alto da tela).'
-              : travaPix.pix
-                ? 'Há um Pix em aberto neste orçamento: cancele o Pix antes de enviar o link de cartão.'
-                : orcamento.status === 'convertido'
-                  ? 'Este orçamento já virou pedido.'
-                  : ''
-          }
-        />
-      ) : null}
-
-      {linkCartaoAberto && idGravado && !linkCartao.link ? (
-        <PainelGerarLinkCartao
-          orcamentoId={idGravado}
-          aoGerar={() => {
-            setLinkCartaoAberto(false)
-            void linkCartao.conferir()
-            window.scrollTo({ top: 0 })
-          }}
-          aoFechar={() => setLinkCartaoAberto(false)}
-        />
-      ) : null}
-
-      <div className="flex flex-wrap items-center justify-between gap-3 print:hidden [&_button]:min-h-11">
-        <div className="grid w-full gap-2 sm:flex sm:w-auto sm:flex-wrap">
-          <Button type="button" variant="outline" onClick={() => void imprimir()} disabled={ocupado}><Printer className="size-4" />Imprimir orçamento</Button>
-          <Button type="button" variant="outline" onClick={() => void enviarAoCliente()} disabled={ocupado || !podeEnviarAoCliente || (!bloqueado && !podeGravar)} title={podeEnviarAoCliente ? undefined : 'Seu acesso não permite enviar o orçamento ao cliente'}><MessageCircle className="size-4" />Enviar ao cliente</Button>
         </div>
-        <div className="grid w-full gap-2 sm:flex sm:w-auto sm:flex-wrap">
-          <Button type="button" variant="outline" onClick={() => { if (window.confirm('Sair do orçamento? Alterações não salvas serão perdidas.')) roteador.push('/orcamentos') }}>
-            Cancelar
-          </Button>
-          <Button type="button" variant="outline" onClick={() => void salvar()} disabled={ocupado || bloqueado || !podeGravar}>
-            Salvar orçamento
-          </Button>
-          <BotaoPrimario type="button" onClick={() => void finalizar()} title={podeFecharPedido ? undefined : 'Seu acesso não permite fechar pedido'} disabled={ocupado || bloqueado || !podeGravar || !podeAprovar || !podeFecharPedido || !orcamento.clienteNome.trim() || orcamento.itens.length === 0}>
-            Fechar pedido
-          </BotaoPrimario>
-          {podeReceberAqui ? (
+
+        {/* ── Resumo: total, pagamento, pendências e ações (fica à vista enquanto a página rola) ── */}
+        <aside aria-label="Resumo do orçamento" className="space-y-4 rounded-lg border border-border bg-card p-4 xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto">
+          <div>
+            <p className="text-xs text-muted-foreground">{creditoAplicado > 0 ? 'A pagar' : 'Total do orçamento'}</p>
+            <p id="orcamento-total" className="text-3xl font-bold tabular-nums">{formatarMoeda(creditoAplicado > 0 ? aPagar : resumo.total)}</p>
+          </div>
+          <dl className="space-y-1 text-sm">
+            <div className="flex justify-between gap-3">
+              <dt className="text-muted-foreground">Produtos</dt>
+              <dd className="tabular-nums">{formatarMoeda(resumo.subtotal)}</dd>
+            </div>
+            {resumo.descontoTotal ? (
+              <div className="flex justify-between gap-3 text-destructive">
+                <dt>Descontos</dt>
+                <dd className="tabular-nums">- {formatarMoeda(resumo.descontoTotal)}</dd>
+              </div>
+            ) : null}
+            {semFrete ? null : (
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted-foreground">Frete</dt>
+                <dd className="tabular-nums">{formatarMoeda(orcamento.valorFrete)}</dd>
+              </div>
+            )}
+            {orcamento.outrasDespesas ? (
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted-foreground">Outras despesas</dt>
+                <dd className="tabular-nums">{formatarMoeda(orcamento.outrasDespesas)}</dd>
+              </div>
+            ) : null}
+            {resumo.totalSt ? (
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted-foreground">ST</dt>
+                <dd className="tabular-nums">{formatarMoeda(resumo.totalSt)}</dd>
+              </div>
+            ) : null}
+            {creditoAplicado > 0 ? (
+              <>
+                <div className="flex justify-between gap-3 border-t border-border pt-1 font-medium">
+                  <dt>Total do orçamento</dt>
+                  <dd className="tabular-nums">{formatarMoeda(resumo.total)}</dd>
+                </div>
+                <div className="flex justify-between gap-3 text-emerald-700 dark:text-emerald-400">
+                  <dt>Crédito do cliente</dt>
+                  <dd className="tabular-nums">- {formatarMoeda(creditoAplicado)}</dd>
+                </div>
+              </>
+            ) : null}
+          </dl>
+          {orcamento.ajusteCondicaoPercentual ? (
+            <p role="status" className="text-xs text-muted-foreground">
+              Preços com {orcamento.ajusteCondicaoPercentual > 0 ? 'acréscimo' : 'desconto'} de{' '}
+              {Math.abs(orcamento.ajusteCondicaoPercentual).toLocaleString('pt-BR')}%{' '}
+              {orcamento.parcelasEscolhidas ? `do crédito em ${orcamento.parcelasEscolhidas}x` : 'da condição de pagamento'}.
+            </p>
+          ) : null}
+          {documentoClienteCredito && (saldoCredito > 0 || creditoAplicado > 0) ? (
+            <div className="space-y-2 rounded-md border border-emerald-600/40 bg-emerald-500/10 p-3 print:hidden">
+              <p className="text-sm" role="status">
+                {creditoAplicado > 0
+                  ? `Usando ${formatarMoeda(creditoAplicado)} do crédito do cliente.`
+                  : `O cliente tem ${formatarMoeda(saldoCredito)} de crédito.`}{' '}
+                <span className="text-xs text-muted-foreground">No recebimento entra como forma de pagamento “Crédito do cliente”.</span>
+                {!podeUsarCredito ? <span className="text-xs text-muted-foreground"> Seu acesso não permite usar o crédito do cliente.</span> : null}
+              </p>
+              {creditoAplicado > 0 ? (
+                <Button type="button" variant="outline" size="sm" className="w-full" name="nao-usar-credito-cliente" disabled={bloqueado} onClick={() => atualizar('creditoUsado', 0)}>
+                  Não usar o crédito
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="w-full"
+                  name="usar-credito-cliente"
+                  disabled={bloqueado || !podeUsarCredito || saldoCredito <= 0 || resumo.total <= 0}
+                  onClick={() => atualizar('creditoUsado', Math.min(saldoCredito, resumo.total))}
+                >
+                  Usar crédito do cliente
+                </Button>
+              )}
+            </div>
+          ) : null}
+
+          <section aria-labelledby="titulo-bloco-pagamento" className="space-y-3 border-t border-border pt-3 print:hidden">
+            <h2 id="titulo-bloco-pagamento" className={tituloBloco}>Pagamento</h2>
+            <SelectPadrao
+              rotulo="Condição de pagamento"
+              id="orcamento-condicao-pagamento"
+              obrigatorio
+              valor={valorCondicaoNoSelect(orcamento)}
+              aoMudar={(valor) => {
+                const c = condicoes.find((x) => x.id === valor)
+                if (!c) return
+                const boleto = c.formas.includes('boleto')
+                setOrcamento((atual) => ({
+                  ...atual,
+                  condicaoPagamentoId: c.id,
+                  condicaoPagamentoNome: c.nome,
+                  formasPagamento: [...c.formas],
+                  condicaoPagamento: c.formas[0] ?? '',
+                  acrescimoParcelas: [...c.acrescimoParcelas],
+                  ajusteGeralPercentual: c.ajustePercentual,
+                  parcelasEscolhidas: null,
+                  ajusteCondicaoPercentual: c.ajustePercentual,
+                  parametroBoletoId: boleto ? atual.parametroBoletoId ?? null : null,
+                  prazosBoleto: boleto ? c.prazos : [],
+                  parcelasCredito: c.formas.includes('cartao_credito') ? c.parcelasMax : null,
+                }))
+                setPrazosTexto(boleto ? c.prazos.join('/') : '')
+              }}
+              opcoes={opcoesCondicaoOrcamento(condicoes, orcamento)}
+              placeholder="Escolha uma condição"
+              disabled={bloqueado}
+            />
+            {aceitaBoleto ? (
+              <>
+                <SelectPadrao
+                  rotulo="Parâmetro de boleto"
+                  id="orcamento-parametro-boleto"
+                  obrigatorio
+                  valor={orcamento.parametroBoletoId ?? ''}
+                  aoMudar={(id) => atualizar('parametroBoletoId', id)}
+                  opcoes={
+                    orcamento.parametroBoletoId && !opcoesPagamento.boletos.some((b) => b.id === orcamento.parametroBoletoId)
+                      ? [...opcoesPagamento.boletos.map((b) => ({ value: b.id, label: b.nome })), { value: orcamento.parametroBoletoId, label: 'Parâmetro salvo (indisponível)' }]
+                      : opcoesPagamento.boletos.map((b) => ({ value: b.id, label: b.nome }))
+                  }
+                  placeholder={carregandoPagamento ? 'Carregando…' : 'Escolha um parâmetro ativo'}
+                  disabled={bloqueado || carregandoPagamento}
+                />
+                <InputPadrao
+                  rotulo="Prazos em dias"
+                  name="prazos-boleto"
+                  placeholder="28/56/84"
+                  value={prazosTexto}
+                  // Com condição cadastrada, os prazos são os dela (o servidor grava os da condição).
+                  readOnly={!!orcamento.condicaoPagamentoId}
+                  className={orcamento.condicaoPagamentoId ? 'bg-muted' : undefined}
+                  disabled={bloqueado}
+                  onChange={(e) => {
+                    const texto = e.target.value
+                    setPrazosTexto(texto)
+                    atualizar('prazosBoleto', /^\s*\d+(\s*\/\s*\d+)*\s*$/.test(texto) ? texto.split('/').map(Number) : [])
+                  }}
+                />
+                {boletosPrevistos ? (
+                  <p id="orcamento-previsao-boletos" className="text-xs text-muted-foreground">
+                    Previsão: {textoPreviaBoletos(boletosPrevistos, formatarMoeda)}.
+                  </p>
+                ) : null}
+              </>
+            ) : null}
+            {aceitaCredito && orcamento.condicaoPagamentoId ? (
+              <SelectPadrao
+                rotulo="Parcelas no crédito"
+                valor={orcamento.parcelasEscolhidas ? String(orcamento.parcelasEscolhidas) : ''}
+                aoMudar={(valor) => {
+                  const n = Number(valor) || null
+                  setOrcamento((atual) => ({
+                    ...atual,
+                    parcelasEscolhidas: n,
+                    ajusteCondicaoPercentual: percentualDoPagamento(atual, n ? 'cartao_credito' : null, n),
+                  }))
+                }}
+                opcoes={opcoesParcelasCredito}
+                disabled={bloqueado}
+              />
+            ) : null}
+            {orcamento.condicaoPagamento === 'cartao_credito' && !orcamento.condicaoPagamentoId ? (
+              <SelectPadrao
+                rotulo="Quantidade de parcelas"
+                obrigatorio
+                valor={orcamento.parcelasCredito ? String(orcamento.parcelasCredito) : ''}
+                aoMudar={(valor) => atualizar('parcelasCredito', Number(valor))}
+                opcoes={
+                  orcamento.parcelasCredito && !opcoesPagamento.parcelasCredito.includes(orcamento.parcelasCredito)
+                    ? [...opcoesPagamento.parcelasCredito.map((n) => ({ value: String(n), label: n + 'x' })), { value: String(orcamento.parcelasCredito), label: orcamento.parcelasCredito + 'x (indisponível)' }]
+                    : opcoesPagamento.parcelasCredito.map((n) => ({ value: String(n), label: n + 'x' }))
+                }
+                placeholder={carregandoPagamento ? 'Carregando…' : 'Selecione'}
+                disabled={bloqueado || carregandoPagamento}
+              />
+            ) : null}
+            {erroPagamento ? <p role="alert" className="text-sm text-destructive">{erroPagamento}</p> : null}
+            {!carregandoPagamento && aceitaBoleto && !opcoesPagamento.boletos.length ? (
+              <p role="status" className="text-xs text-muted-foreground">Cadastre um parâmetro ativo em Configurações → Integrações → Boleto.</p>
+            ) : null}
+            {!carregandoPagamento && aceitaCredito && !opcoesPagamento.parcelasCredito.length ? (
+              <p role="status" className="text-xs text-muted-foreground">Configure um cartão de crédito ativo e suas parcelas em Configurações → Financeiro → Cartões de Pagamento.</p>
+            ) : null}
+            <SelectPadrao
+              rotulo="Vendedor"
+              id="orcamento-vendedor"
+              valor={orcamento.vendedorId}
+              aoMudar={(valor) => atualizar('vendedorId', valor)}
+              opcoes={opcoesVendedor}
+              disabled={bloqueado}
+              placeholder="Selecione"
+            />
+          </section>
+
+          {bloqueado ? null : (
+            <section id="bloco-pendencias" tabIndex={-1} aria-labelledby="titulo-bloco-pendencias" className="scroll-mt-4 space-y-2 border-t border-border pt-3 outline-none print:hidden">
+              <h2 id="titulo-bloco-pendencias" className={tituloBloco}>
+                {pendencias.length ? `Falta para fechar o pedido (${pendencias.length})` : 'Pronto para fechar o pedido'}
+              </h2>
+              {pendencias.length ? (
+                <ul className="space-y-1.5 text-sm">
+                  {pendencias.map((p) => (
+                    <li key={p.id} className="flex items-start gap-2">
+                      <AlertTriangle className={cn('mt-0.5 size-4 shrink-0', p.bloqueia ? 'text-destructive' : 'text-amber-600 dark:text-amber-400')} aria-hidden />
+                      <span className="min-w-0 flex-1">
+                        <span className="sr-only">{p.bloqueia ? 'Obrigatório: ' : 'Atenção: '}</span>
+                        {p.texto}{' '}
+                        <button type="button" name={`ir-para-${p.id}`} aria-label={`Ir para o campo: ${p.texto}`} className="font-medium text-primary underline-offset-2 hover:underline" onClick={() => irPara(p.alvo)}>
+                          Ir para o campo
+                        </button>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden />
+                  Cliente, itens, pagamento e entrega estão preenchidos.
+                </p>
+              )}
+            </section>
+          )}
+
+          <div className="space-y-2 border-t border-border pt-3 print:hidden [&_button]:min-h-11">
+            {telaLarga ? avisoNaTela : null}
             <BotaoPrimario
               type="button"
-              name="receber-no-orcamento"
-              onClick={receberAqui}
-              title="Receber Pix (QR Code do banco), cartão (TEF) ou enviar link de cartão de crédito"
-              disabled={ocupado || receberAberto || linkCartaoAberto || orcamento.status === 'expirado' || orcamento.status === 'perdido' || !orcamento.clienteNome.trim() || orcamento.itens.length === 0}
+              name="fechar-pedido"
+              className="w-full sm:w-full"
+              onClick={fecharPedido}
+              title={podeFecharPedido ? undefined : 'Seu acesso não permite fechar pedido'}
+              disabled={fecharDesabilitado}
             >
-              Receber (Pix ou cartão)
+              Fechar pedido
             </BotaoPrimario>
+            {podeReceberAqui ? (
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full"
+                name="receber-no-orcamento"
+                onClick={receberAqui}
+                title="Receber Pix (QR Code do banco), cartão (TEF) ou enviar link de cartão de crédito"
+                disabled={ocupado || receberAberto || linkCartaoAberto || orcamento.status === 'expirado' || orcamento.status === 'perdido' || !orcamento.clienteNome.trim() || orcamento.itens.length === 0}
+              >
+                Receber agora (Pix ou cartão)
+              </Button>
+            ) : null}
+            <div className="grid grid-cols-2 gap-2">
+              <Button type="button" variant="outline" name="salvar-orcamento" onClick={() => void salvar()} disabled={ocupado || bloqueado || !podeGravar}>
+                Salvar orçamento
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                name="enviar-ao-cliente"
+                onClick={() => void enviarAoCliente()}
+                disabled={ocupado || !podeEnviarAoCliente || (!bloqueado && !podeGravar)}
+                title={podeEnviarAoCliente ? undefined : 'Seu acesso não permite enviar o orçamento ao cliente'}
+              >
+                <MessageCircle className="size-4" />
+                Enviar ao cliente
+              </Button>
+              <Button type="button" variant="outline" name="imprimir-orcamento" onClick={() => void imprimir()} disabled={ocupado}>
+                <Printer className="size-4" />
+                Imprimir
+              </Button>
+              <Button type="button" variant="outline" name="sair-do-orcamento" onClick={sair}>
+                {temOQuePerder ? 'Sair sem salvar' : 'Sair'}
+              </Button>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      {/* Em tela estreita o resumo fica no fim da página: esta barra mantém total e ações à vista. */}
+      {telaLarga ? null : (
+      <div id="barra-resumo-orcamento" className="sticky bottom-14 z-30 space-y-2 rounded-lg border border-border bg-card p-3 shadow-lg print:hidden">
+        {avisoNaTela}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div>
+            <p className="text-xs text-muted-foreground">{creditoAplicado > 0 ? 'A pagar' : 'Total'}</p>
+            <p className="text-lg font-bold tabular-nums">{formatarMoeda(creditoAplicado > 0 ? aPagar : resumo.total)}</p>
+          </div>
+          {pendencias.length ? (
+            <Button type="button" variant="outline" size="sm" name="ver-pendencias" onClick={() => irPara('bloco-pendencias')}>
+              {pendencias.length} {pendencias.length === 1 ? 'pendência' : 'pendências'} · Ver
+            </Button>
           ) : null}
+          <div className="ml-auto flex flex-wrap gap-2 [&_button]:min-h-11">
+            <Button type="button" variant="outline" name="salvar-orcamento-barra" onClick={() => void salvar()} disabled={ocupado || bloqueado || !podeGravar}>
+              Salvar orçamento
+            </Button>
+            <BotaoPrimario type="button" name="fechar-pedido-barra" onClick={fecharPedido} title={podeFecharPedido ? undefined : 'Seu acesso não permite fechar pedido'} disabled={fecharDesabilitado}>
+              Fechar pedido
+            </BotaoPrimario>
+          </div>
         </div>
       </div>
+      )}
+
+      <Modal aberto={janela === 'anexos'} aoFechar={() => setJanela(null)} titulo="Anexos do orçamento" largura="2xl">
+        <AnexosContaReceber contaId={idGravado || null} apiBase="/orcamentos" descricao="Arquivos relacionados a este orçamento." somenteLeitura={bloqueado} />
+      </Modal>
+      <Modal aberto={janela === 'historico'} aoFechar={() => setJanela(null)} titulo="Histórico do orçamento" largura="2xl">
+        <ul className="space-y-2">
+          {orcamento.historico.map((evento) => (
+            <li key={evento.id} className="rounded-md border px-3 py-2 text-sm">
+              <p>{evento.descricao}</p>
+              <p className="text-xs text-muted-foreground">
+                {new Date(evento.createdAt).toLocaleString('pt-BR')}
+                {evento.usuario?.name ? ` · ${evento.usuario.name}` : ''}
+              </p>
+            </li>
+          ))}
+          {orcamento.historico.length === 0 ? <li className="text-sm text-muted-foreground">Nenhum registro</li> : null}
+        </ul>
+      </Modal>
+      <ModalConfirmacao
+        aberto={confirmarSaida}
+        mensagem="As alterações que não foram salvas neste orçamento serão perdidas."
+        aoConfirmar={() => roteador.push('/orcamentos')}
+        aoCancelar={() => setConfirmarSaida(false)}
+      />
 
       {modalFinalizadoAberto ? (
         <div

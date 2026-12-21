@@ -23,8 +23,10 @@ export function LayoutPrincipal({ children }: Props) {
     <ProvedorDeAtalhos>
     <ProvedorPendencias>
     {/* relative: o que é posicionado dentro das telas (ex.: rótulos só para leitor de tela em tabelas largas)
-        fica preso aqui e não deixa a página inteira deslizar de lado no celular. */}
-    <div className="relative flex min-h-screen min-w-0 overflow-x-hidden bg-background">
+        fica preso aqui e não deixa a página inteira deslizar de lado no celular.
+        overflow-x-clip (e não hidden): corta o que passa de lado sem virar área de rolagem,
+        senão os painéis "sticky" das telas não acompanham a rolagem da página. */}
+    <div className="relative flex min-h-screen min-w-0 overflow-x-clip bg-background">
       <Sheet open={menuAberto} onOpenChange={setMenuAberto}>
         <SheetContent
           side="left"
@@ -39,7 +41,7 @@ export function LayoutPrincipal({ children }: Props) {
         </SheetContent>
       </Sheet>
 
-      <div className="flex min-h-screen min-w-0 flex-1 flex-col overflow-x-hidden">
+      <div className="flex min-h-screen min-w-0 flex-1 flex-col overflow-x-clip">
         <AvisoTarefaCritica />
         <Cabecalho aoAbrirMenuMobile={() => setMenuAberto(true)} />
         {/* pb-16: folga para o botão de pendências fixo no canto não cobrir o fim da página */}

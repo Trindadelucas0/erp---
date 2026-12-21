@@ -75,7 +75,12 @@ function bancoDeTeste() {
       // Já pago e na separação: não espera recebimento.
       pedido('pv-recebido', 104, 'o-recebido', { status: 'aguardando_separacao', pagamento: { forma: 'pix', valor: 100 } }),
       pedido('pv-outro', 107, 'o-do-outro'),
+      // Pedidos antigos de um cliente cadastrado (cartão "Último pedido" do orçamento).
+      { id: 'pv-antigo-1', numero: 90, clienteId: 'cli-1', clienteNome: 'Cliente cadastrado', vendedorId: 'vend', status: 'entregue', data: '2026-01-10', total: 250, itens: [], createdAt: agora },
+      { id: 'pv-antigo-2', numero: 95, clienteId: 'cli-1', clienteNome: 'Cliente cadastrado', vendedorId: 'vend', status: 'entregue', data: '2026-03-05', total: 480, itens: [], createdAt: agora },
+      { id: 'pv-antigo-3', numero: 99, clienteId: 'cli-1', clienteNome: 'Cliente cadastrado', vendedorId: 'vend', status: 'cancelado', data: '2026-04-01', total: 999, itens: [], createdAt: agora },
     ],
+    clientes: [{ id: 'cli-1', nome: 'Cliente cadastrado', cnpj: '11.222.333/0001-81' }],
     contasAReceber: [titulo('cr-caixa', 'pv-caixa'), titulo('cr-outro', 'pv-outro')],
     pixCobrancas: [
       { id: 'px-pago', txid: 'tx1', orcamentoId: 'o-pix-pago', valor: 100, situacao: 'paga', origem: 'vendedor', criadoPorId: 'vend', criadoEm: agora, expiraEm: emUmaHora, pagoEm: agora, usadaEm: null },
@@ -93,7 +98,7 @@ async function chamar(metodo: string, caminho: string, token = 'tk-vend') {
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
     body: metodo === 'GET' ? undefined : '{}',
   })
-  const resposta = await tratar(req, { params: Promise.resolve({ rota: caminho.split('/').filter(Boolean) }) })
+  const resposta = await tratar(req, { params: Promise.resolve({ rota: caminho.split('?')[0].split('/').filter(Boolean) }) })
   const json = (await resposta.json().catch(() => null)) as Linha | null
   return { status: resposta.status, json: json ?? {}, mensagem: String(json?.mensagem ?? '') }
 }
@@ -125,6 +130,18 @@ describe('painel de orçamentos (lista resumida)', () => {
     expect(meu.aguardando.map((a) => a.orcamentoId)).toContain('o-caixa')
     const todos = await painel('tk-adm')
     expect(todos.orcamentos.map((o) => o.id)).toContain('o-do-outro')
+  })
+})
+
+describe('último pedido do cliente', () => {
+  it('traz o pedido mais recente que não foi cancelado', async () => {
+    const { json } = await chamar('GET', '/orcamentos/ultimo-pedido?cliente=cli-1')
+    expect(json.pedido).toEqual({ id: 'pv-antigo-2', numero: '95', data: '2026-03-05', total: 480 })
+  })
+
+  it('cliente sem pedido (ou não informado) responde vazio', async () => {
+    expect((await chamar('GET', '/orcamentos/ultimo-pedido?documento=52998224725')).json.pedido).toBeNull()
+    expect((await chamar('GET', '/orcamentos/ultimo-pedido')).json.pedido).toBeNull()
   })
 })
 
