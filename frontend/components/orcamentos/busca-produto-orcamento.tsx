@@ -6,7 +6,8 @@
  *
  * A lista mostra SKU, nome com o trecho encontrado em destaque, marca, estoque disponível e
  * preço de venda. Em cima dela, as marcas encontradas viram botões de filtro e há a opção
- * "Só com estoque". Teclado: ↑ ↓ escolhem, Enter adiciona e a busca continua aberta, Esc fecha.
+ * "Só com estoque". Teclado: ↑ ↓ escolhem, Enter adiciona e fecha a busca, Insert adiciona e a
+ * busca continua aberta, Esc fecha.
  */
 import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Search, X, XCircle } from 'lucide-react'
@@ -169,16 +170,27 @@ export const BuscaProdutoOrcamento = forwardRef<BuscaProdutoOrcamentoRef, Props>
     listaRef.current?.querySelector<HTMLElement>(`[data-posicao="${marcadaValida}"]`)?.scrollIntoView?.({ block: 'nearest' })
   }, [aberta, marcadaValida])
 
-  async function adicionar(produto: ProdutoDaBusca) {
+  /**
+   * Enter e clique adicionam e fecham a busca (o campo fica limpo e com o foco, pronto para a
+   * próxima). Insert adiciona e mantém a lista aberta, para incluir vários da mesma busca.
+   */
+  async function adicionar(produto: ProdutoDaBusca, manterAberta = false) {
     if (adicionando) return
     setAdicionando(true)
     try {
       await aoAdicionar(produto)
     } finally {
       setAdicionando(false)
-      // A busca continua aberta com o texto selecionado: digitar já começa o próximo produto.
       campoRef.current?.focus()
-      campoRef.current?.select()
+      if (manterAberta) {
+        // Texto selecionado: digitar já começa o próximo produto.
+        campoRef.current?.select()
+      } else {
+        setAberta(false)
+        setBusca('')
+        setMarca('')
+        setMarcada(0)
+      }
     }
   }
 
@@ -201,11 +213,11 @@ export const BuscaProdutoOrcamento = forwardRef<BuscaProdutoOrcamentoRef, Props>
       if (!produtos.length) return
       const passo = evento.key === 'ArrowDown' ? 1 : -1
       setMarcada((marcadaValida + passo + produtos.length) % produtos.length)
-    } else if (evento.key === 'Enter') {
-      // Nunca envia o formulário daqui: Enter só adiciona a linha marcada.
+    } else if (evento.key === 'Enter' || evento.key === 'Insert') {
+      // Nunca envia o formulário daqui. Enter adiciona e fecha; Insert adiciona e deixa aberta.
       evento.preventDefault()
       const alvo = aberta && !buscando ? produtos[marcadaValida] : undefined
-      if (alvo) void adicionar(alvo)
+      if (alvo) void adicionar(alvo, evento.key === 'Insert')
     } else if (evento.key === 'Escape' && aberta) {
       evento.preventDefault()
       evento.stopPropagation()
@@ -275,7 +287,7 @@ export const BuscaProdutoOrcamento = forwardRef<BuscaProdutoOrcamentoRef, Props>
       {mostrarLista ? (
         <div
           className="absolute z-30 w-full min-w-[min(46rem,92vw)] overflow-hidden rounded-md border bg-popover text-sm shadow-md"
-          // O clique na lista não tira o foco do campo (a busca continua aberta).
+          // O clique na lista não tira o foco do campo.
           onMouseDown={(evento) => evento.preventDefault()}
         >
           <div className="flex flex-wrap items-center gap-1.5 border-b px-3 py-2">
@@ -398,7 +410,7 @@ export const BuscaProdutoOrcamento = forwardRef<BuscaProdutoOrcamentoRef, Props>
 
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">
             <span>
-              <Tecla>↑</Tecla> <Tecla>↓</Tecla> escolher · <Tecla>Enter</Tecla> adicionar e continuar buscando · <Tecla>Esc</Tecla> fechar
+              <Tecla>↑</Tecla> <Tecla>↓</Tecla> escolher · <Tecla>Enter</Tecla> adicionar e fechar · <Tecla>Insert</Tecla> adicionar e continuar · <Tecla>Esc</Tecla> fechar
             </span>
             {!buscando && resultado.total > produtos.length ? (
               <span>

@@ -914,7 +914,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     )
   }
 
-  /** Produto escolhido na busca entra no fim do orçamento (a busca continua aberta para o próximo). */
+  /** Produto escolhido na busca entra no fim do orçamento (Enter fecha a busca; Insert a mantém aberta). */
   async function adicionarProduto(produtoId: string) {
     // A busca não desliga enquanto a tela está ocupada (salvando, por exemplo): quem segura é esta trava.
     if (ocupado || bloqueado) return
