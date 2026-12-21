@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
-import { AlertTriangle, ArrowLeft, CheckCircle2, Copy, Eraser, History, ImageIcon, MessageCircle, Minus, Paperclip, Percent, Plus, Printer, Sparkles, Trash2, Truck } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, CheckCircle2, Copy, Eraser, History, ImageIcon, MessageCircle, Paperclip, Percent, Printer, Sparkles, Trash2, Truck } from 'lucide-react'
 import { ModalConfirmacao } from '@/components/compartilhado/modal-confirmacao'
 import { Modal } from '@/components/ui/modal'
 import { assinaturaDoOrcamento, pendenciasParaFechar, previaBoletos, textoPreviaBoletos } from '@/lib/vendas/formulario-orcamento'
@@ -1225,13 +1225,6 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     setItensSelecionados([])
   }
 
-  /** Soma (ou tira) um passo na quantidade: o múltiplo de venda do produto, ou 1. */
-  function passoNaQuantidade(item: ItemOrcamentoLayout, sentido: 1 | -1) {
-    const passo = item.multiploVenda > 0 ? item.multiploVenda : 1
-    const nova = Math.round((item.quantidade + sentido * passo) * 1000) / 1000
-    atualizarItem(item.id, { quantidade: Math.max(passo, nova) })
-  }
-
   // Aparece junto das ações (no resumo ou na barra do rodapé), que é onde a pessoa está olhando ao salvar.
   const avisoNaTela = aviso ? (
     <p
@@ -1598,19 +1591,9 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                               <span className="sr-only">{rotuloSituacaoEstoque(situacao, item.estoque, item.quantidade)}</span>
                             </span>
                           </td>
-                          <td className="px-2 py-2">
-                            <div className="flex items-center gap-1">
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="icon-sm"
-                                className="print:hidden"
-                                disabled={bloqueado}
-                                aria-label={`Diminuir a quantidade de ${item.descricao}`}
-                                onClick={() => passoNaQuantidade(item, -1)}
-                              >
-                                <Minus className="size-4" aria-hidden />
-                              </Button>
+                          {/* Largura fixa: o número digitado não empurra as outras colunas. */}
+                          <td className="w-32 px-2 py-2">
+                            <div className="flex w-28 items-center gap-1">
                               <CampoDecimal
                                 id={`quantidade-linha-${indice + 1}`}
                                 name={`quantidade-linha-${indice + 1}`}
@@ -1625,25 +1608,14 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                                   evento.preventDefault()
                                   destino.focus()
                                 }}
-                                className={cn(classesCampoCompacto, 'w-20 text-right', avisoQuantidadeForaDoMultiplo(item) && 'border-destructive')}
+                                className={cn(classesCampoCompacto, 'w-20 min-w-0 shrink-0 text-right tabular-nums', avisoQuantidadeForaDoMultiplo(item) && 'border-destructive')}
                                 valor={item.quantidade}
                                 disabled={bloqueado}
                                 aoMudar={(quantidade) => atualizarItem(item.id, { quantidade })}
                               />
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="icon-sm"
-                                className="print:hidden"
-                                disabled={bloqueado}
-                                aria-label={`Aumentar a quantidade de ${item.descricao}`}
-                                onClick={() => passoNaQuantidade(item, 1)}
-                              >
-                                <Plus className="size-4" aria-hidden />
-                              </Button>
-                              <span className="text-xs text-muted-foreground">{unidade}</span>
+                              <span className="min-w-0 truncate text-xs text-muted-foreground">{unidade}</span>
                             </div>
-                            {avisoQuantidadeForaDoMultiplo(item) ? <p className="mt-1 text-xs text-destructive">{avisoQuantidadeForaDoMultiplo(item)}</p> : null}
+                            {avisoQuantidadeForaDoMultiplo(item) ? <p className="mt-1 w-28 text-xs text-destructive">{avisoQuantidadeForaDoMultiplo(item)}</p> : null}
                           </td>
                           <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">
                             {/* O preço que vale (com desconto); o cheio aparece riscado se houver desconto. */}
