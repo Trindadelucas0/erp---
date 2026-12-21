@@ -1957,6 +1957,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       calculo={orcamento.calculoFrete}
                       aoMudarCalculo={(c) => atualizar('calculoFrete', c)}
                       valorFreteAtual={orcamento.valorFrete}
+                      clienteDocumento={orcamento.clienteCodigo || orcamento.cnpj}
                       aoUsarValorFrete={(valor) => {
                         atualizar('valorFrete', valor)
                         mostrarAviso(`Frete de ${valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} aplicado ao orçamento.`)

@@ -218,6 +218,7 @@ import { montarDashboard } from '@/lib/servidor/dashboard'
 import { ErroIa, interpretarPedido, type AnexoPedido } from '@/lib/servidor/ia-orcamento'
 import { CONFIG_FRETE_PADRAO, validarConfigFrete, type ConfigFrete, type PontoMapa } from '@/lib/frete'
 import { normalizarParametrizacao, validarParametrizacao } from '@/lib/parametrizacao-custos'
+import { guardarPontoNoCliente, pontoSalvoDoCliente } from '@/lib/ponto-entrega'
 import { ErroMapa, buscarEndereco, calcularRota, localizarEndereco, type PartesEndereco } from '@/lib/servidor/mapas'
 
 export const dynamic = 'force-dynamic'
@@ -311,6 +312,24 @@ function erroAgendamentoDoOrcamento(banco: Banco, orcamento: Registro): string |
     hojeLocalFinanceiro(),
     diasMaximoEntrega
   )
+}
+
+/** Cliente do cadastro de um pedido ou orçamento: pelo id gravado ou pelo CPF/CNPJ. */
+function clienteDoCadastro(banco: Banco, registro: Registro): Registro | undefined {
+  const porId = registro.clienteId ? colecao(banco, 'clientes').find((c) => c.id === registro.clienteId) : undefined
+  return porId ?? clientePorDocumento(banco, String(registro.clienteDocumento ?? '').replace(/\D/g, '') || documentoDoOrcamento(registro))
+}
+
+/**
+ * Pedido pago: o ponto marcado no mapa fica guardado no cadastro do cliente para aquele
+ * endereço. No próximo orçamento do mesmo cliente e endereço, o marcador já vem no lugar.
+ * Cliente sem cadastro ou entrega sem ponto marcado: não há o que guardar.
+ */
+function guardarPontoDeEntregaNoCliente(banco: Banco, pedido: Registro): void {
+  const endereco = pedido.endereco as Record<string, unknown> | null | undefined
+  if (!endereco || endereco.latitude == null || endereco.longitude == null) return
+  const cliente = clienteDoCadastro(banco, pedido)
+  if (cliente) guardarPontoNoCliente(cliente, endereco, new Date().toISOString())
 }
 
 /** Frete (FOB/CIF) do orçamento fora dos tipos permitidos em Parâmetros de vendas, ou FOB sem valor quando não é permitido. */
@@ -585,6 +604,7 @@ function gerarPedidoVenda(banco: Banco, orcamento: Registro) {
  * `avisarNotaDepois`: diz na tela quando a nota só sai na saída do estoque.
  */
 function notaELogisticaAposPagamento(banco: Banco, pedido: Registro, usuario: Registro, avisarNotaDepois: boolean) {
+  guardarPontoDeEntregaNoCliente(banco, pedido)
   const dividido = ehPedidoDividido(pedido)
   if (dividido) {
     pedido.status = 'aguardando_separacao'
@@ -1216,7 +1236,16 @@ async function rotaEspecial(
         return json({ resultados: await buscarEndereco(String(corpo.texto ?? '')) })
       }
       if (caminho === 'frete/localizar-endereco') {
-        return json({ resultado: await localizarEndereco((corpo.endereco ?? {}) as PartesEndereco) })
+        // Cliente do cadastro que já recebeu neste endereço: vale o ponto guardado no pedido pago.
+        const partes = (corpo.endereco ?? {}) as PartesEndereco
+        const documento = String(corpo.clienteDocumento ?? '').replace(/\D/g, '')
+        const salvo = documento ? pontoSalvoDoCliente(clientePorDocumento(await lerBanco(), documento), partes) : null
+        if (salvo) {
+          return json({
+            resultado: { latitude: salvo.latitude, longitude: salvo.longitude, descricao: 'Ponto guardado no cadastro do cliente', precisao: 'salvo', referencia: salvo.referencia ?? '' },
+          })
+        }
+        return json({ resultado: await localizarEndereco(partes) })
       }
       const banco = await lerBanco()
       const config = { ...CONFIG_FRETE_PADRAO, ...((banco.configFrete as Partial<ConfigFrete>) ?? {}) }

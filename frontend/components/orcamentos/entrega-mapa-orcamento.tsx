@@ -58,8 +58,11 @@ export function EntregaMapaOrcamento({
   aoMudarCalculo,
   valorFreteAtual,
   aoUsarValorFrete,
+  clienteDocumento,
   bloqueado,
 }: {
+  /** CPF/CNPJ do cliente do orçamento: acha o ponto já guardado no cadastro para o endereço. */
+  clienteDocumento?: string
   itens: ItemPeso[]
   endereco: EnderecoOrcamento
   aoMudarEndereco: Dispatch<SetStateAction<EnderecoOrcamento>>
@@ -84,6 +87,14 @@ export function EntregaMapaOrcamento({
   const [localizando, setLocalizando] = useState(false)
   const [avisoLocal, setAvisoLocal] = useState<{ tipo: 'sucesso' | 'alerta' | 'erro'; texto: string } | null>(null)
   const ultimaTentativa = useRef('')
+  /**
+   * O frete do orçamento segue o cálculo sozinho. Só espera o vendedor mexer aqui quando o
+   * orçamento já chegou com frete (calculado antes ou digitado à mão): abrir a tela não troca o valor.
+   */
+  const seguirCalculo = useRef(!calculo && !(valorFreteAtual > 0))
+  const itensDaAbertura = useRef<string | null>(null)
+  /** Número do pedido de rota em andamento: resposta de um ponto antigo é descartada. */
+  const pedidoRota = useRef(0)
 
   useEffect(() => {
     Promise.all([
@@ -107,6 +118,9 @@ export function EntregaMapaOrcamento({
     .map((i) => `${i.produtoId}:${i.quantidade}`)
     .join('|')
   useEffect(() => {
+    // Itens mudaram depois de abrir: o peso muda e o frete acompanha.
+    if (itensDaAbertura.current === null) itensDaAbertura.current = chaveItens
+    else if (itensDaAbertura.current !== chaveItens) seguirCalculo.current = true
     if (!chaveItens) {
       setPeso({ pesoTotalKg: 0, itensSemPeso: [] })
       return
@@ -135,6 +149,7 @@ export function EntregaMapaOrcamento({
 
   function escolherVeiculo(id: string) {
     escolhaManual.current = true
+    seguirCalculo.current = true
     setVeiculoId(id)
     const v = veiculos.find((x) => x.id === id)
     setQuantidade(v ? quantidadeMinimaVeiculos(v, pesoKg) : 1)
@@ -143,6 +158,7 @@ export function EntregaMapaOrcamento({
   function usarSugestao() {
     if (!sugestao) return
     escolhaManual.current = false
+    seguirCalculo.current = true
     setVeiculoId(sugestao.veiculo.id)
     setQuantidade(sugestao.quantidade)
   }
@@ -168,6 +184,10 @@ export function EntregaMapaOrcamento({
   }, [rota, veiculo, faltaVeiculo, faltaConfig, config, quantidade])
 
   function marcar(p: (PontoMapa & { descricao?: string }) | null) {
+    seguirCalculo.current = true
+    pedidoRota.current += 1
+    setCalculando(false)
+    setErro('')
     aoMudarEndereco((atual) => ({ ...atual, latitude: p?.latitude ?? null, longitude: p?.longitude ?? null }))
     setRota(null)
     aoMudarCalculo(null)
@@ -180,7 +200,8 @@ export function EntregaMapaOrcamento({
     .join('|')
 
   /** Marca no mapa o endereço digitado nos campos de cima (sem precisar digitar de novo). */
-  async function localizarEnderecoDigitado() {
+  async function localizarEnderecoDigitado(pedidoDoVendedor = false) {
+    if (pedidoDoVendedor) seguirCalculo.current = true
     if (!enderecoPreenchido) {
       setAvisoLocal({ tipo: 'alerta', texto: 'Preencha logradouro (ou bairro) e cidade acima para localizar no mapa.' })
       return
@@ -190,19 +211,30 @@ export function EntregaMapaOrcamento({
     setAvisoLocal(null)
     try {
       const { data } = await clienteHttp.post<{
-        resultado: (PontoMapa & { descricao: string; precisao: 'endereco' | 'rua' | 'bairro' | 'cidade' }) | null
+        resultado: (PontoMapa & { descricao: string; precisao: 'salvo' | 'endereco' | 'rua' | 'bairro' | 'cidade'; referencia?: string }) | null
       }>('/frete/localizar-endereco', {
         endereco: { cep: endereco.cep, logradouro: endereco.logradouro, numero: endereco.numero, bairro: endereco.bairro, cidade: endereco.cidade, uf: endereco.uf },
+        clienteDocumento,
       })
       const r = data.resultado
       if (!r) {
         setAvisoLocal({ tipo: 'alerta', texto: 'Não encontrei este endereço no mapa. Clique no mapa no local da entrega.' })
         return
       }
-      aoMudarEndereco((atual) => ({ ...atual, latitude: r.latitude, longitude: r.longitude }))
+      pedidoRota.current += 1
+      setCalculando(false)
+      setErro('')
+      aoMudarEndereco((atual) => ({
+        ...atual,
+        latitude: r.latitude,
+        longitude: r.longitude,
+        // O ponto guardado traz a referência do motorista, se o vendedor ainda não escreveu outra.
+        ...(r.precisao === 'salvo' && r.referencia && !(atual.referencia ?? '').trim() ? { referencia: r.referencia } : {}),
+      }))
       setRota(null)
       aoMudarCalculo(null)
       const textos = {
+        salvo: { tipo: 'sucesso' as const, texto: 'Ponto guardado no cadastro deste cliente (de um pedido já pago neste endereço). Confira o marcador.' },
         endereco: { tipo: 'sucesso' as const, texto: 'Endereço localizado no mapa. Confira o marcador e arraste se precisar.' },
         rua: { tipo: 'alerta' as const, texto: 'Localizei a rua, mas não o número. Arraste o marcador até a casa/portão.' },
         bairro: { tipo: 'alerta' as const, texto: 'Localizei só o bairro (ponto aproximado). Arraste o marcador até o local exato da entrega.' },
@@ -228,22 +260,33 @@ export function EntregaMapaOrcamento({
   async function calcular() {
     if (!destino || !pontoValido(destino)) return setErro('Marque no mapa o local da entrega.')
     if (faltaConfig) return setErro(faltaConfig)
-    if (faltaVeiculo) return setErro(faltaVeiculo)
+    const pedido = ++pedidoRota.current
     setErro('')
     setCalculando(true)
     try {
       const { data } = await clienteHttp.post<Rota>('/frete/rota', { destino })
-      setRota(data)
+      if (pedido === pedidoRota.current) setRota(data)
     } catch (e) {
-      setErro(extrairMensagemApi(e, 'Não foi possível calcular a rota.'))
+      if (pedido === pedidoRota.current) setErro(extrairMensagemApi(e, 'Não foi possível calcular a rota.'))
     } finally {
-      setCalculando(false)
+      if (pedido === pedidoRota.current) setCalculando(false)
     }
   }
 
+  // Ponto marcado (clique, arraste, busca ou endereço localizado): a rota sai sozinha.
+  // A pequena espera evita uma consulta a cada movimento do marcador.
+  const chaveDestino = destino && pontoValido(destino) ? `${destino.latitude.toFixed(6)},${destino.longitude.toFixed(6)}` : ''
+  useEffect(() => {
+    if (bloqueado || !chaveDestino || rota || faltaConfig) return
+    const timer = setTimeout(() => void calcular(), 600)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chaveDestino, rota === null, faltaConfig, bloqueado])
+
   function usarValor() {
     if (!resultado || !rota || !veiculo || semCapacidade) return
-    aoUsarValorFrete(resultado.preco)
+    // Só avisa o orçamento quando o valor muda de fato (o resumo do cálculo é sempre atualizado).
+    if (Math.abs(valorFreteAtual - resultado.preco) >= 0.005) aoUsarValorFrete(resultado.preco)
     aoMudarCalculo({
       tipoVeiculoId: veiculo.id,
       tipoVeiculoNome: veiculo.nome,
@@ -258,6 +301,16 @@ export function EntregaMapaOrcamento({
     })
   }
 
+  // Rota, veículo, quantidade ou peso mudaram: o valor calculado entra no orçamento sozinho.
+  const chaveResultado =
+    resultado && rota && veiculo && !semCapacidade ? [veiculo.id, quantidade, rota.distanciaKm, rota.tempoMin, pesoKg, resultado.preco].join('|') : ''
+  useEffect(() => {
+    if (bloqueado || !chaveResultado || !seguirCalculo.current) return
+    usarValor()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chaveResultado, bloqueado])
+
+  const freteNoOrcamento = !!resultado && Math.abs(valorFreteAtual - resultado.preco) < 0.005
   const enderecoTexto = enderecoEmTexto(endereco)
 
   return (
@@ -267,16 +320,21 @@ export function EntregaMapaOrcamento({
         <p className="text-sm font-semibold">Local da entrega no mapa</p>
       </div>
       <p className="text-xs text-muted-foreground">
-        O endereço digitado acima é localizado no mapa automaticamente. Ajuste o marcador até o ponto exato (portão, doca) — ele vai
-        junto para o pedido e aparece para o motorista com rota no Google Maps e Waze.
+        O endereço digitado acima é localizado no mapa sozinho, a rota é calculada e o frete entra no orçamento — sem apertar nada.
+        Ajuste o marcador até o ponto exato (portão, doca): ele vai para o pedido, aparece para o motorista com rota no Google Maps e
+        Waze e, depois que o pedido é pago, fica guardado no cadastro do cliente para este endereço.
       </p>
       <div className="flex flex-wrap items-center gap-3">
-        <BotaoPrimario type="button" onClick={() => void localizarEnderecoDigitado()} disabled={bloqueado || localizando || !enderecoPreenchido}>
-          <LocateFixed className="size-4" />
-          {localizando ? 'Localizando endereço...' : destino ? 'Localizar de novo o endereço acima' : 'Localizar no mapa o endereço acima'}
-        </BotaoPrimario>
-        {!enderecoPreenchido && <span className="text-xs text-muted-foreground">Preencha logradouro e cidade acima (ou use “Usar endereço do cadastro”).</span>}
-        {localizando && <span className="text-xs text-muted-foreground">Procurando do mais preciso ao aproximado… pode levar alguns segundos.</span>}
+        {localizando ? (
+          <p role="status" className="text-sm text-muted-foreground">Localizando o endereço… pode levar alguns segundos.</p>
+        ) : enderecoPreenchido ? (
+          <Button type="button" variant="outline" size="sm" name="entrega-localizar-endereco" onClick={() => void localizarEnderecoDigitado(true)} disabled={bloqueado}>
+            <LocateFixed className="size-4" />
+            {destino ? 'Voltar o marcador para o endereço digitado' : 'Localizar o endereço digitado'}
+          </Button>
+        ) : (
+          <span className="text-xs text-muted-foreground">Preencha logradouro e cidade acima (ou use “Usar endereço do cadastro”), ou clique no mapa.</span>
+        )}
       </div>
       {avisoLocal && <Aviso tipo={avisoLocal.tipo}>{avisoLocal.texto}</Aviso>}
       <SeletorLocalMapa
@@ -352,6 +410,7 @@ export function EntregaMapaOrcamento({
               value={quantidade}
               onChange={(e) => {
                 escolhaManual.current = true
+                seguirCalculo.current = true
                 setQuantidade(Math.min(20, Math.max(1, Math.floor(Number(e.target.value) || 1))))
               }}
               className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
@@ -369,12 +428,19 @@ export function EntregaMapaOrcamento({
         </p>
         {semCapacidade && <Aviso tipo="erro">{semCapacidade}</Aviso>}
         {veiculo && faltaVeiculo && <Aviso tipo="alerta">{faltaVeiculo}</Aviso>}
-        {erro && <Aviso tipo="erro">{erro}</Aviso>}
-        <Button type="button" variant="outline" onClick={() => void calcular()} disabled={bloqueado || calculando || !destino}>
-          <Route className="size-4" />
-          {calculando ? 'Calculando rota...' : rota ? 'Recalcular rota' : 'Calcular frete pela rota'}
-        </Button>
-        {!destino && <p className="text-xs text-muted-foreground">Marque o local da entrega no mapa para calcular.</p>}
+        {erro && (
+          <div className="flex flex-wrap items-center gap-3">
+            <Aviso tipo="erro">{erro}</Aviso>
+            {destino && !faltaConfig && (
+              <Button type="button" variant="outline" size="sm" name="entrega-calcular-rota" onClick={() => void calcular()} disabled={bloqueado || calculando}>
+                <Route className="size-4" />
+                Tentar calcular de novo
+              </Button>
+            )}
+          </div>
+        )}
+        {calculando && <p role="status" className="text-sm text-muted-foreground">Calculando a rota…</p>}
+        {!destino && <p className="text-xs text-muted-foreground">Assim que o local da entrega estiver marcado no mapa, o frete é calculado sozinho.</p>}
 
         {rota && (
           <p className="text-sm">
@@ -396,17 +462,31 @@ export function EntregaMapaOrcamento({
                 </span>
               )}
             </p>
-            <div className="flex flex-wrap items-center gap-3">
-              <BotaoPrimario type="button" onClick={usarValor} disabled={bloqueado || !!semCapacidade}>
-                Usar {formatarMoeda(resultado.preco)} como frete do orçamento
-              </BotaoPrimario>
-              {semCapacidade && <span className="text-xs text-destructive">Ajuste veículo ou quantidade para o peso do pedido.</span>}
-              {calculo && Math.abs(valorFreteAtual - calculo.valorCalculado) < 0.005 && (
-                <span className="text-xs text-emerald-700">
-                  ✓ Frete do orçamento = valor calculado ({descricaoVeiculos(calculo.tipoVeiculoNome, calculo.quantidadeVeiculos)})
-                </span>
-              )}
-            </div>
+            {semCapacidade ? (
+              <p className="text-sm text-destructive">Ajuste veículo ou quantidade para o peso do pedido: o frete só entra no orçamento depois disso.</p>
+            ) : freteNoOrcamento ? (
+              <p id="entrega-frete-aplicado" role="status" className="text-sm text-emerald-700">
+                ✓ Frete de {formatarMoeda(resultado.preco)} já está no orçamento
+                {veiculo ? ` (${descricaoVeiculos(veiculo.nome, quantidade)})` : ''}.
+              </p>
+            ) : (
+              <div className="flex flex-wrap items-center gap-3">
+                <p className="text-sm text-amber-700">
+                  O frete do orçamento está em {formatarMoeda(valorFreteAtual)}, diferente do calculado.
+                </p>
+                <BotaoPrimario
+                  type="button"
+                  name="entrega-usar-frete-calculado"
+                  disabled={bloqueado}
+                  onClick={() => {
+                    seguirCalculo.current = true
+                    usarValor()
+                  }}
+                >
+                  Usar {formatarMoeda(resultado.preco)} no orçamento
+                </BotaoPrimario>
+              </div>
+            )}
           </div>
         )}
       </div>
