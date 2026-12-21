@@ -1,22 +1,16 @@
 'use client'
 
-import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
-import {
-  ArrowLeft,
-  CircleDollarSign,
-  AlertCircle,
-  History,
-  Loader2,
-  Package,
-  Plus,
-  Truck,
-  MessageCircle,
-} from 'lucide-react'
-import { BlocoPagamentoPrazos, type PrazoPagamento } from '@/components/pedidos-compra/bloco-pagamento-prazos'
+import { ArrowLeft, Loader2, MessageCircle, Plus, Printer } from 'lucide-react'
+import type { PrazoPagamento } from '@/components/pedidos-compra/bloco-pagamento-prazos'
+import { CampoNumeroCompra } from '@/components/pedidos-compra/campo-numero-compra'
 import { ComboboxPessoa } from '@/components/pedidos-compra/combobox-pessoa'
 import { ComboboxProduto } from '@/components/pedidos-compra/combobox-produto'
-import { LancamentoItensPedido } from '@/components/pedidos-compra/lancamento-itens-pedido'
+import { ItensPedidoCompra } from '@/components/pedidos-compra/itens-pedido-compra'
+import { ModalCopiarPedido, ModalTrazerSugestao, type ItemParaTrazer } from '@/components/pedidos-compra/modais-trazer-itens'
+import { PagamentoPedidoCompra } from '@/components/pedidos-compra/pagamento-pedido-compra'
 import { ConfirmacaoComSenha } from '@/components/compartilhado/confirmacao-com-senha'
 import { ModalConfirmacao } from '@/components/compartilhado/modal-confirmacao'
 import { ModalConferenciaIa } from '@/components/pedidos-compra/modal-conferencia-ia'
@@ -32,7 +26,6 @@ import {
 import { clienteHttp } from '@/services/api'
 import { usePermissao } from '@/hooks/use-permissao'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
-import { CardPadrao } from '@/components/ui/card-padrao'
 import { TituloPagina } from '@/components/ui/titulo-pagina'
 import { classesCampoBase } from '@/components/ui/classes-campo'
 import { BotaoPrimario } from '@/components/ui/botao-primario'
@@ -51,18 +44,26 @@ import {
   prazosValoresIguais,
   sincronizarValoresParcelasComTotal,
   validarSomaParcelasManual,
-  validarVencimentoParcelas,
 } from '@/lib/parcelas-pagamento-pedido'
 import { calcularVencimentoPorDias, formatarDataBr } from '@/lib/prazos-pagamento'
 import {
+  obterVinculoFornecedor,
   preencherItemComProduto,
   recalcularCodigoUnidadeItem,
+  resolverItensPorEmbalagem,
 } from '@/lib/preencher-item-pedido-compra'
+import {
+  assinaturaDoPedido,
+  pendenciasDoPedido,
+  precoSugeridoDeCompra,
+  progressoPedidoMinimo,
+  totaisDoPedido,
+  type PendenciaDoPedido,
+} from '@/lib/pedido-compra-tela'
 import {
   formatarPedido,
   podeConcluirPedido,
   rotuloStatusUi,
-  tituloModalPedido,
   varianteStatusUi,
 } from '@/lib/status-pedido-compra'
 import {
@@ -88,8 +89,6 @@ import {
   pedidoEditavel,
   pedidoExibeAbaAvaliacao,
   pendenciaVazia,
-  substituirItemProdutoNosItens,
-  validarCamposObrigatoriosLancamento,
   type ContextoFornecedor,
   type HistoricoCompra,
   type ItemPedido,
@@ -105,6 +104,9 @@ type Props = {
   modo: ModoPedidoCompra
   pedidoId?: string
 }
+
+const MENSAGEM_FORNECEDOR_ANTES_DOS_ITENS =
+  'Escolha o fornecedor antes de incluir produtos: o preço, o código e a embalagem de cada item saem do cadastro dele.'
 
 export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
   const roteador = useRouter()
@@ -158,16 +160,25 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
   const [carregandoPedido, setCarregandoPedido] = useState(modo !== 'novo')
   const [carregandoCatalogos, setCarregandoCatalogos] = useState(true)
   const [erro, setErro] = useState('')
-  const [confirmacaoParcelasAberta, setConfirmacaoParcelasAberta] = useState(false)
-  const [concluirPendente, setConcluirPendente] = useState(false)
-  const [mensagemConfirmacaoParcelas, setMensagemConfirmacaoParcelas] = useState('')
+  const [avisoTela, setAvisoTela] = useState('')
+  const [estoques, setEstoques] = useState<Record<string, number>>({})
+  const [trocandoFornecedor, setTrocandoFornecedor] = useState(false)
+  const [modalCopiarAberto, setModalCopiarAberto] = useState(false)
+  const [modalSugestaoAberto, setModalSugestaoAberto] = useState(false)
+  const [confirmandoSaida, setConfirmandoSaida] = useState(false)
+  const [confirmandoLimparItens, setConfirmandoLimparItens] = useState(false)
+  const [imprimindo, setImprimindo] = useState(false)
+  const [mostrarErros, setMostrarErros] = useState(false)
+  /** Assinatura do pedido como está gravado (null = ainda não comparado). */
+  const [assinaturaSalva, setAssinaturaSalva] = useState<string | null>(null)
   const [historicoProdutos, setHistoricoProdutos] = useState<Record<string, HistoricoCompra[]>>({})
+  const historicoProdutosRef = useRef(historicoProdutos)
+  historicoProdutosRef.current = historicoProdutos
   const { ordenacao: ordenacaoHistorico, alternarOrdenacao: alternarOrdenacaoHistorico } =
     useOrdenacaoColunas<'pedido' | 'fornecedor' | 'data' | 'quantidade' | 'preco' | 'custo'>()
-  const [abaAtiva, setAbaAtiva] = useState<'dados-gerais' | 'itens' | 'pagamento' | 'avaliacao'>(
-    'dados-gerais'
-  )
+  const [abaAtiva, setAbaAtiva] = useState<'pedido' | 'avaliacao'>('pedido')
   const requisicaoContextoRef = useRef(0)
+  const requisicaoBuscaProdutosRef = useRef(0)
   const abaInicialDefinidaRef = useRef(false)
   const deveAplicarPrazosFornecedorRef = useRef(false)
   const catalogosProntosRef = useRef(false)
@@ -184,7 +195,8 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
   const camposDesabilitados =
     somenteLeitura || carregandoCatalogos || (modoEdicao ? !podeEditar : !podeCriar)
   const podeSalvar = modoEdicao ? podeEditar : podeCriar
-  const podeGerenciarCreditoPendencia = podeCriar || podeEditar
+  // Registrar pendência ou crédito do fornecedor é gravação: o servidor pede a permissão de editar compras.
+  const podeGerenciarCreditoPendencia = podeEditar
   const podeCancelarPedido = modoEdicao && podeCancelar && pedidoEditavel(form.status)
   const statusExibido = modoEdicao ? form.status : 'rascunho'
   const idAtual = pedidoId ?? ''
@@ -277,6 +289,8 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
 
   const buscarProdutosPedido = useCallback(
     async (termo: string) => {
+      // Só a busca mais recente vale: resposta atrasada de um termo antigo não troca a lista.
+      const requisicao = ++requisicaoBuscaProdutosRef.current
       setCarregandoBuscaProdutos(true)
       try {
         const params = new URLSearchParams({
@@ -286,15 +300,16 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
         })
         if (termo.trim()) params.set('q', termo.trim())
         const { data } = await clienteHttp.get(`/produtos?${params}`)
+        if (requisicao !== requisicaoBuscaProdutosRef.current) return
         const mapeados = (data.produtos ?? [])
           .filter((p: { ativo?: boolean; bloqueadoCompra?: boolean }) => p.ativo !== false)
           .map(mapearProdutoApiParaOpcao)
         setProdutosBusca(mapeados)
         mesclarProdutosNoCache(mapeados)
       } catch {
-        setProdutosBusca([])
+        if (requisicao === requisicaoBuscaProdutosRef.current) setProdutosBusca([])
       } finally {
-        setCarregandoBuscaProdutos(false)
+        if (requisicao === requisicaoBuscaProdutosRef.current) setCarregandoBuscaProdutos(false)
       }
     },
     [mesclarProdutosNoCache]
@@ -325,9 +340,19 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
     }
     const requisicaoId = ++requisicaoContextoRef.current
     try {
-      const { data } = await clienteHttp.get(`/pedidos-compra/fornecedor/${fornecedorId}/contexto`)
+      const { data } = await clienteHttp.get(`/pedidos-compra/fornecedor/${fornecedorId}/contexto`, {
+        params: pedidoId ? { pedidoId } : undefined,
+      })
       if (requisicaoId !== requisicaoContextoRef.current) return
-      setContexto(data)
+      // Resposta sem as listas (servidor antigo): trata como fornecedor sem histórico em vez de quebrar a tela.
+      setContexto({
+        ...data,
+        pedidosAbertos: data.pedidosAbertos ?? [],
+        creditos: data.creditos ?? [],
+        pendencias: data.pendencias ?? [],
+        ultimasEntradas: data.ultimasEntradas ?? [],
+        historicoComprasProduto: data.historicoComprasProduto ?? [],
+      })
       if (aplicarPrazos) {
         const prazosFornecedor = (data.prazosPagamentoFornecedor ?? []) as number[]
         setForm((f) => ({
@@ -340,7 +365,7 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
       if (requisicaoId !== requisicaoContextoRef.current) return
       setContexto(null)
     }
-  }, [])
+  }, [pedidoId])
 
   const carregarHistoricoProduto = useCallback(async (produtoId: string) => {
     if (!produtoId) return
@@ -494,7 +519,7 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
       if (Array.isArray(p?.anexosFornecedor)) {
         setAnexosFornecedor(p.anexosFornecedor)
       }
-      setAbaAtiva('dados-gerais')
+      setAbaAtiva('pedido')
       setMensagemPainelFornecedor(
         'Pedido voltou para rascunho. O portal do fornecedor foi bloqueado — envie novamente ao fornecedor após aprovar o pedido.'
       )
@@ -678,37 +703,6 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
     roteador.push(`/pedidos-compra${qs}`)
   }
 
-  function avancarParaPagamento() {
-    if (!form.fornecedorPessoaId) {
-      setErro('Selecione o fornecedor.')
-      setAbaAtiva('dados-gerais')
-      return
-    }
-    if (!form.modalidadeTransporte) {
-      setErro('Selecione o tipo de frete.')
-      setAbaAtiva('dados-gerais')
-      return
-    }
-    if (exigeDadosTransporte(form.modalidadeTransporte) && !form.transportadoraPessoaId) {
-      setErro('Selecione a transportadora para frete FOB.')
-      setAbaAtiva('dados-gerais')
-      return
-    }
-    const erroLancamento = validarCamposObrigatoriosLancamento(form)
-    if (erroLancamento) {
-      setErro(erroLancamento)
-      setAbaAtiva('dados-gerais')
-      return
-    }
-    setErro('')
-    setAbaAtiva('pagamento')
-  }
-
-  function avancarParaItens() {
-    setErro('')
-    setAbaAtiva('itens')
-  }
-
   function abrirHistoricoProduto(produtoId: string) {
     setProdutoHistoricoModal(produtoId)
     void carregarHistoricoProduto(produtoId)
@@ -723,80 +717,147 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
     }))
   }
 
-  function adicionarPrazo() {
-    setForm((f) => {
-      const prazos = [
-        ...f.prazos,
-        { numero: f.prazos.length + 1, dias: '', vencimento: '', valor: '' },
-      ]
-      return {
-        ...f,
-        prazos,
-        condicaoPagamento: condicaoDePrazosForm(prazos),
-      }
-    })
+  /** Produtos pelo id, direto do servidor (e guardados no cache da tela). */
+  async function buscarProdutosPorIds(ids: string[]): Promise<ProdutoOpcao[]> {
+    const unicos = [...new Set(ids.filter(Boolean))]
+    if (!unicos.length) return []
+    const noCache = produtosRef.current.filter((p) => unicos.includes(p.id))
+    if (noCache.length === unicos.length) return noCache
+    const params = new URLSearchParams({ ids: unicos.join(','), incluirInativos: 'true' })
+    const { data } = await clienteHttp.get(`/produtos?${params}`)
+    const mapeados = ((data.produtos ?? []) as Parameters<typeof mapearProdutoApiParaOpcao>[0][])
+      .filter((p) => unicos.includes(p.id))
+      .map(mapearProdutoApiParaOpcao)
+    mesclarProdutosNoCache(mapeados)
+    return mapeados
   }
 
-  async function preencherProdutoRascunho(produtoId: string, base: ItemPedido): Promise<ItemPedido> {
-    if (!produtoId) return itemVazio()
-
-    const produto = produtosRef.current.find((p) => p.id === produtoId)
-    if (!produto) return base
-
-    let historico: HistoricoCompra[] = historicoProdutos[produtoId] ?? []
-    if (historicoProdutos[produtoId] === undefined) {
-      try {
-        const { data } = await clienteHttp.get(`/pedidos-compra/produto/${produtoId}/historico`)
-        historico = data.historico ?? []
-        setHistoricoProdutos((prev) => ({ ...prev, [produtoId]: historico }))
-      } catch {
-        historico = []
-        setHistoricoProdutos((prev) => ({ ...prev, [produtoId]: [] }))
-      }
+  /** Histórico de compras do produto (do cache da tela ou do servidor). */
+  async function historicoDoProduto(produtoId: string): Promise<HistoricoCompra[]> {
+    const guardado = historicoProdutosRef.current[produtoId]
+    if (guardado !== undefined) return guardado
+    try {
+      const { data } = await clienteHttp.get(`/pedidos-compra/produto/${produtoId}/historico`)
+      const historico = (data.historico ?? []) as HistoricoCompra[]
+      setHistoricoProdutos((prev) => ({ ...prev, [produtoId]: historico }))
+      return historico
+    } catch {
+      return []
     }
+  }
 
-    // Usa fornecedor/previsão atuais pós-await (evita código original vazio por closure antiga).
+  /** Linha nova do pedido para o produto: unidade e código do vínculo com o fornecedor e preço sugerido. */
+  async function montarItemDoProduto(produto: ProdutoOpcao, dados: { quantidade?: number; precoUnitario?: number; percentualDesconto?: number } = {}): Promise<ItemPedido> {
+    // (a quantidade em `dados` já vem na unidade do pedido: embalagens do fornecedor)
+    const historico = await historicoDoProduto(produto.id)
     const formAtual = formRef.current
-    return preencherItemComProduto(
-      base,
-      produto,
-      formAtual.fornecedorPessoaId,
-      formAtual.previsaoEntrega,
-      historico
-    )
+    const base = preencherItemComProduto({ ...itemVazio(), previsaoEntrega: '' }, produto, formAtual.fornecedorPessoaId, '', historico)
+    const sugerido = precoSugeridoDeCompra(formAtual.fornecedorPessoaId, produto.precoCusto, historico)
+    const vinculo = obterVinculoFornecedor(produto, formAtual.fornecedorPessoaId)
+    const multiplo = Number(vinculo?.multiploEntrada) > 0 ? Number(vinculo?.multiploEntrada) : 1
+    return {
+      ...base,
+      quantidade: String(dados.quantidade && dados.quantidade > 0 ? dados.quantidade : multiplo),
+      precoUnitario: String(dados.precoUnitario ?? sugerido.valor),
+      origemPreco: dados.precoUnitario != null ? '' : sugerido.origem,
+      percentualDesconto: String(dados.percentualDesconto ?? 0),
+    }
   }
 
-  function adicionarItemLancado(item: ItemPedido) {
-    setForm((f) => ({ ...f, itens: [...f.itens, item] }))
-  }
-
-  function atualizarItemLancado(indiceOriginal: number, item: ItemPedido) {
-    setForm((f) => {
-      const itens = [...f.itens]
-      itens[indiceOriginal] = item
-      return { ...f, itens }
+  function focarCampo(id: string) {
+    requestAnimationFrame(() => {
+      const alvo = document.getElementById(id)
+      if (!alvo) return
+      // Bloco que só embrulha o campo (busca de fornecedor, transportadora): o foco vai para o campo de dentro.
+      const ehCampo = alvo instanceof HTMLInputElement || alvo instanceof HTMLSelectElement || alvo instanceof HTMLTextAreaElement || alvo instanceof HTMLButtonElement
+      const campo = ehCampo ? alvo : alvo.querySelector<HTMLElement>('input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])') ?? alvo
+      alvo.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      campo.focus({ preventScroll: true })
+      if (campo instanceof HTMLInputElement && campo.type === 'text') campo.select()
     })
   }
 
-  function removerItensLancados(indices: number[]) {
+  /** Produto escolhido na busca: entra no fim da lista com a quantidade em foco. Repetido só ganha o foco. */
+  async function incluirProduto(produto: ProdutoOpcao): Promise<string> {
+    if (!formRef.current.fornecedorPessoaId) return MENSAGEM_FORNECEDOR_ANTES_DOS_ITENS
+    if (produto.bloqueadoCompra) return `${produto.nomeVenda} está bloqueado para compra.`
+    const posicaoExistente = formRef.current.itens.filter((i) => i.produtoId).findIndex((i) => i.produtoId === produto.id)
+    if (posicaoExistente >= 0) {
+      focarCampo(`quantidade-item-${posicaoExistente + 1}`)
+      return `${produto.nomeVenda} já está no pedido: a quantidade dele ficou em foco para você ajustar.`
+    }
+    const item = await montarItemDoProduto(produto)
+    setForm((f) => {
+      if (f.itens.some((i) => i.produtoId === produto.id)) return f
+      return { ...f, itens: [...f.itens.filter((i) => i.produtoId), item] }
+    })
+    // A linha nova só existe na tela depois de desenhada: procura a posição dela nesse momento.
+    setTimeout(() => {
+      const posicao = formRef.current.itens.filter((i) => i.produtoId).findIndex((i) => i.produtoId === produto.id)
+      if (posicao >= 0) focarCampo(`quantidade-item-${posicao + 1}`)
+    }, 0)
+    const semVinculo = !obterVinculoFornecedor(produto, formRef.current.fornecedorPessoaId)
+    if (!(Number(item.precoUnitario) > 0)) return `${produto.nomeVenda} não tem preço de compra anterior nem custo no cadastro: informe o preço.`
+    return semVinculo ? `${produto.nomeVenda} não tem vínculo com este fornecedor no cadastro do produto (sem código do fornecedor e embalagem).` : ''
+  }
+
+  /** Itens vindos de outro pedido ou da sugestão: o que já está no pedido tem a quantidade (e o preço) trocados. */
+  async function trazerItens(lista: ItemParaTrazer[], origem: string) {
+    setModalCopiarAberto(false)
+    setModalSugestaoAberto(false)
+    setErro('')
+    try {
+      const produtosDaLista = await buscarProdutosPorIds(lista.map((l) => l.produtoId))
+      const porId = new Map(produtosDaLista.map((p) => [p.id, p]))
+      const novos: ItemPedido[] = []
+      let fora = 0
+      for (const linha of lista) {
+        const produto = porId.get(linha.produtoId)
+        if (!produto || produto.bloqueadoCompra || !(linha.quantidade > 0)) {
+          fora++
+          continue
+        }
+        // A sugestão vem em unidades de venda; o pedido é em embalagens do fornecedor (arredonda para cima).
+        const porEmbalagem = linha.emUnidadesDeVenda ? resolverItensPorEmbalagem(produto, formRef.current.fornecedorPessoaId) : 1
+        const quantidade = porEmbalagem > 1 ? Math.ceil(linha.quantidade / porEmbalagem) : linha.quantidade
+        novos.push(await montarItemDoProduto(produto, { ...linha, quantidade }))
+      }
+      const porProduto = new Map(novos.map((n) => [n.produtoId, n]))
+      const origemSemPreco = new Set(lista.filter((l) => l.precoUnitario == null).map((l) => l.produtoId))
+      const jaNoPedido = new Set(formRef.current.itens.map((i) => i.produtoId))
+      const trocados = novos.filter((n) => jaNoPedido.has(n.produtoId)).length
+      // Quem já estava no pedido fica na mesma linha: a sugestão troca só a quantidade; a cópia de outro pedido troca também preço e desconto.
+      setForm((f) => {
+        const presentes = new Set(f.itens.map((i) => i.produtoId))
+        const atualizados = f.itens
+          .filter((i) => i.produtoId)
+          .map((i) => {
+            const novo = porProduto.get(i.produtoId)
+            if (!novo) return i
+            return origemSemPreco.has(i.produtoId) ? { ...i, quantidade: novo.quantidade } : novo
+          })
+        return { ...f, itens: [...atualizados, ...novos.filter((n) => !presentes.has(n.produtoId))] }
+      })
+      const partes = [`${novos.length} ${novos.length === 1 ? 'item trazido' : 'itens trazidos'} ${origem}.`]
+      if (trocados > 0) partes.push(`${trocados} já ${trocados === 1 ? 'estava' : 'estavam'} no pedido e ${trocados === 1 ? 'foi atualizado' : 'foram atualizados'}.`)
+      if (fora > 0) partes.push(`${fora} ${fora === 1 ? 'ficou' : 'ficaram'} de fora (produto bloqueado para compra, sem quantidade ou não encontrado).`)
+      partes.push('Confira quantidades e preços.')
+      setAvisoTela(partes.join(' '))
+    } catch (err: unknown) {
+      setErro(extrairMensagemApi(err, 'Não foi possível trazer os itens.'))
+    }
+  }
+
+  function mudarItem(indice: number, mudanca: Partial<ItemPedido>) {
+    setForm((f) => ({ ...f, itens: f.itens.map((item, i) => (i === indice ? { ...item, ...mudanca } : item)) }))
+  }
+
+  function removerItens(indices: number[]) {
     const remover = new Set(indices)
-    setForm((f) => ({
-      ...f,
-      itens: f.itens.filter((_, i) => !remover.has(i)),
-    }))
+    setForm((f) => ({ ...f, itens: f.itens.filter((_, i) => !remover.has(i)) }))
   }
 
-  function substituirProdutoLancado(item: ItemPedido, indiceEdicao: number | null) {
-    setForm((f) => ({
-      ...f,
-      itens: substituirItemProdutoNosItens(f.itens, item, indiceEdicao),
-    }))
-  }
-
-  const totalForm = form.itens.reduce((s, i) => s + calcularTotalItem(i).liquido, 0)
   const exibeDadosTransporte = exigeDadosTransporte(form.modalidadeTransporte)
-  const freteForm = exibeDadosTransporte ? parseNum(form.valorFrete) : 0
-  const totalComFrete = totalForm + freteForm
 
   function mudarModalidadeTransporte(modalidade: string) {
     setForm((f) => {
@@ -810,6 +871,16 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
         }
       }
       return { ...f, modalidadeTransporte: modalidade }
+    })
+  }
+
+  function mudarDataFaturamento(dataFaturamento: string) {
+    setForm((f) => {
+      const prazos = f.prazos.map((p) => ({
+        ...p,
+        vencimento: calcularVencimentoPorDias(dataFaturamento, p.dias ?? ''),
+      }))
+      return { ...f, dataFaturamento, prazos, condicaoPagamento: condicaoDePrazosForm(prazos) }
     })
   }
 
@@ -830,14 +901,22 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
 
   const creditoSelecionado = contexto?.creditos.find((c) => c.id === form.creditoFornecedorId)
   const saldoMaxCredito = creditoSelecionado?.saldo ?? 0
-  const creditoNum = form.creditoAplicado ? Number(form.creditoAplicado.replace(',', '.')) : 0
+  const creditoNum = form.creditoAplicado ? parseNum(form.creditoAplicado) : 0
+  // Pedido já gravado com crédito que o contexto ainda não trouxe: não acusa erro antes da hora.
   const creditoValido =
     !form.creditoFornecedorId ||
-    (Number.isFinite(creditoNum) && creditoNum > 0 && creditoNum <= saldoMaxCredito)
-  const totalLiquidoForm = totalComFrete - (Number.isFinite(creditoNum) && creditoValido ? creditoNum : 0)
+    !contexto ||
+    (Number.isFinite(creditoNum) && creditoNum > 0 && creditoNum <= saldoMaxCredito + 0.004)
+  const totais = totaisDoPedido(form, creditoValido)
+  const totalLiquidoForm = totais.liquido
+  const minimo = progressoPedidoMinimo(contexto?.pedidoMinimo, totais.itens)
+  const pendenciasParaConcluir = pendenciasDoPedido({ form, totalLiquido: totalLiquidoForm, creditoValido, minimo })
+  const bloqueiosParaConcluir = pendenciasParaConcluir.filter((p) => p.bloqueia)
 
   useEffect(() => {
     setForm((f) => {
+      // Valores à mão que já fecham com o total ficam como estão (ao abrir o pedido não mudam por centavos).
+      if (f.rateioParcelas === 'manual' && !validarSomaParcelasManual(f.prazos, totalLiquidoForm)) return f
       const prazosAtualizados = sincronizarValoresParcelasComTotal(
         f.prazos,
         f.rateioParcelas,
@@ -859,17 +938,73 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
     })
   }
 
+  // Estoque disponível dos produtos do pedido (um pedido só para os que ainda não foram consultados).
+  const idsSemEstoque = form.itens
+    .map((i) => i.produtoId)
+    .filter((id) => id && !(id in estoques))
+    .join(',')
+  useEffect(() => {
+    if (!idsSemEstoque) return
+    let ativo = true
+    clienteHttp
+      .get<{ estoques: Record<string, number> }>('/pedidos-compra/estoque', { params: { ids: idsSemEstoque } })
+      .then(({ data }) => {
+        if (!ativo) return
+        // Produto que o servidor não devolveu fica como 0 para não ser consultado de novo.
+        const zerados = Object.fromEntries(idsSemEstoque.split(',').map((id) => [id, 0]))
+        setEstoques((atual) => ({ ...atual, ...zerados, ...(data.estoques ?? {}) }))
+      })
+      .catch(() => undefined)
+    return () => {
+      ativo = false
+    }
+  }, [idsSemEstoque])
+
+  // Alterações não salvas: compara o formulário com o que foi carregado (ou com o pedido novo em branco).
+  const assinatura = assinaturaDoPedido(form)
+  useEffect(() => {
+    if (!carregandoPedido && assinaturaSalva === null) setAssinaturaSalva(assinatura)
+  }, [carregandoPedido, assinaturaSalva, assinatura])
+  const alteracoesNaoSalvas = !somenteLeitura && assinaturaSalva !== null && assinaturaSalva !== assinatura
+
+  // Fechar a aba ou recarregar com alteração não salva pede confirmação do navegador.
+  useEffect(() => {
+    if (!alteracoesNaoSalvas) return
+    const avisar = (evento: BeforeUnloadEvent) => evento.preventDefault()
+    window.addEventListener('beforeunload', avisar)
+    return () => window.removeEventListener('beforeunload', avisar)
+  }, [alteracoesNaoSalvas])
+
+  // Impressão: com o documento na página, abre a janela de impressão; ao fechar, o documento some.
+  useEffect(() => {
+    if (!imprimindo) return
+    const limpar = () => setImprimindo(false)
+    window.addEventListener('afterprint', limpar)
+    const quadro = requestAnimationFrame(() => window.print())
+    return () => {
+      cancelAnimationFrame(quadro)
+      window.removeEventListener('afterprint', limpar)
+    }
+  }, [imprimindo])
+
+  function sair() {
+    if (alteracoesNaoSalvas) {
+      setConfirmandoSaida(true)
+      return
+    }
+    voltarParaLista()
+  }
+
   function montarPayload(concluir: boolean) {
-    const creditoAplicadoNum = form.creditoAplicado
-      ? Number(form.creditoAplicado.replace(',', '.'))
-      : null
+    const creditoAplicadoNum = form.creditoAplicado ? parseNum(form.creditoAplicado) : null
     const prazosValidos = montarPrazosParaPayload(form.prazos, form.rateioParcelas, totalLiquidoForm)
     const exigeTransporte = exigeDadosTransporte(form.modalidadeTransporte)
     return {
       fornecedorPessoaId: form.fornecedorPessoaId,
       transportadoraPessoaId: exigeTransporte ? form.transportadoraPessoaId || null : null,
       modalidadeTransporte: form.modalidadeTransporte,
-      condicaoPagamento: form.condicaoPagamento || undefined,
+      // Texto apagado vai como '' (e não some do envio): assim o que estava gravado é mesmo limpo.
+      condicaoPagamento: form.condicaoPagamento,
       tipoCompra: form.tipoCompra,
       dataFaturamento: form.dataFaturamento || null,
       previsaoEntrega: form.previsaoEntrega || null,
@@ -878,46 +1013,54 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
         exigeTransporte && form.valorFreteSugerido ? parseNum(form.valorFreteSugerido) : null,
       prazosPagamento: prazosValidos && prazosValidos.length > 0 ? prazosValidos : null,
       rateioParcelas: form.rateioParcelas,
-      observacoes: form.observacoes || undefined,
-      observacoesInternas: form.observacoesInternas || undefined,
+      observacoes: form.observacoes,
+      observacoesInternas: form.observacoesInternas,
       concluir,
       creditoFornecedorId: form.creditoFornecedorId || null,
       creditoAplicado:
         form.creditoFornecedorId && creditoAplicadoNum != null && Number.isFinite(creditoAplicadoNum)
           ? creditoAplicadoNum
           : null,
-      itens: form.itens.map((item, ordem) => ({
-        produtoId: item.produtoId,
-        codigoOriginal: item.codigoOriginal || null,
-        quantidade: parseNum(item.quantidade),
-        unidade: item.unidade,
-        precoUnitario: parseNum(item.precoUnitario),
-        percentualDesconto: parseNum(item.percentualDesconto) || null,
-        valorDesconto: parseNum(item.valorDesconto) || null,
-        outrasDespesas: parseNum(item.outrasDespesas) || null,
-        previsaoEntrega: item.previsaoEntrega || null,
-        ordem,
-      })),
+      itens: form.itens
+        .filter((item) => item.produtoId)
+        .map((item, ordem) => ({
+          produtoId: item.produtoId,
+          codigoOriginal: item.codigoOriginal || null,
+          quantidade: parseNum(item.quantidade),
+          unidade: item.unidade,
+          precoUnitario: parseNum(item.precoUnitario),
+          percentualDesconto: parseNum(item.percentualDesconto) || null,
+          valorDesconto: parseNum(item.valorDesconto) || null,
+          outrasDespesas: parseNum(item.outrasDespesas) || null,
+          previsaoEntrega: item.previsaoEntrega || null,
+          ordem,
+        })),
     }
   }
 
   async function executarSalvar(concluir: boolean) {
     setSalvando(true)
+    erroEhDePendenciasRef.current = false
     setErro('')
+    setAvisoTela('')
     try {
       const payload = montarPayload(concluir)
       if (modoEdicao && idAtual) {
         await clienteHttp.put(`/pedidos-compra/${idAtual}`, payload)
+        // O que está na tela passou a ser o que está gravado (sair não pede mais confirmação).
+        setAssinaturaSalva(assinaturaDoPedido(formRef.current))
         if (concluir) {
           abaInicialDefinidaRef.current = true
           await carregarPedidoNoForm(idAtual)
+          setAssinaturaSalva(null)
           setAbaAtiva('avaliacao')
-          setMensagemPortal('Pedido aprovado (enviado). Use Enviar ao fornecedor para liberar o portal.')
+          setMensagemPortal('Pedido concluído e enviado para avaliação. Use "Enviar ao fornecedor" para liberar o portal.')
         } else {
           voltarParaLista(`${formatarPedido(numeroPedido ?? 0)} atualizado.`)
         }
       } else {
         const { data } = await clienteHttp.post('/pedidos-compra', payload)
+        setAssinaturaSalva(assinaturaDoPedido(formRef.current))
         if (concluir && data.pedido?.id) {
           roteador.push(`/pedidos-compra/${data.pedido.id}?modo=editar`)
         } else {
@@ -931,96 +1074,45 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
     }
   }
 
-  function montarMensagemConfirmacaoParcelas(): string | null {
-    const prazosPayload = montarPrazosParaPayload(form.prazos, form.rateioParcelas, totalLiquidoForm)
-    if (!prazosPayload?.length) return null
-
-    const linhas = prazosPayload.map(
-      (p) => `${p.numero} — ${formatarDataBr(p.vencimento)} — ${formatarMoeda(p.valor)}`
-    )
-    const soma = prazosPayload.reduce((s, p) => s + p.valor, 0)
-    return [
-      'Confira os valores das parcelas:',
-      '',
-      ...linhas,
-      '',
-      `Soma: ${formatarMoeda(soma)}`,
-      `Total líquido: ${formatarMoeda(totalLiquidoForm)}`,
-      '',
-      'Deseja prosseguir?',
-    ].join('\n')
-  }
-
+  /**
+   * Rascunho pede só o fornecedor e um produto. Concluir pede tudo o que está em "Falta para
+   * concluir"; o que falta fica escrito no resumo e o primeiro campo recebe o foco.
+   */
   async function aoSalvar(e?: FormEvent, concluir = false) {
     e?.preventDefault()
-    if (!form.fornecedorPessoaId) {
-      setErro('Selecione o fornecedor.')
-      setAbaAtiva('dados-gerais')
+    if (salvando) return
+    const bloqueios = concluir
+      ? bloqueiosParaConcluir
+      : bloqueiosParaConcluir.filter((p) => ['fornecedor', 'itens', 'credito', 'total'].includes(p.id) || p.id.startsWith('quantidade-'))
+    if (bloqueios.length > 0) {
+      setMostrarErros(true)
+      erroEhDePendenciasRef.current = true
+      setErro(
+        bloqueios.length === 1
+          ? bloqueios[0].texto
+          : `${concluir ? 'Para concluir' : 'Para salvar'}, resolva ${bloqueios.length} pontos: ${bloqueios.map((p) => p.texto).join(' ')}`
+      )
+      irParaPendencia(bloqueios[0].campo)
       return
     }
-    if (!form.modalidadeTransporte) {
-      setErro('Selecione o tipo de frete.')
-      setAbaAtiva('dados-gerais')
-      return
-    }
-    if (exigeDadosTransporte(form.modalidadeTransporte) && !form.transportadoraPessoaId) {
-      setErro('Selecione a transportadora para frete FOB.')
-      setAbaAtiva('dados-gerais')
-      return
-    }
-    if (form.itens.length === 0 || form.itens.some((i) => !i.produtoId)) {
-      setErro('Adicione ao menos um produto no pedido.')
-      setAbaAtiva('itens')
-      return
-    }
-    if (concluir) {
-      const erroLancamento = validarCamposObrigatoriosLancamento(form)
-      if (erroLancamento) {
-        setErro(erroLancamento)
-        setAbaAtiva('dados-gerais')
-        return
-      }
-      const erroVencimento = validarVencimentoParcelas(form.prazos)
-      if (erroVencimento) {
-        setErro(erroVencimento)
-        setAbaAtiva('pagamento')
-        return
-      }
-    }
-    if (form.creditoFornecedorId && !creditoValido) {
-      setErro('Valor do crédito inválido ou excede o saldo disponível.')
-      setAbaAtiva('pagamento')
-      return
-    }
-    if (form.rateioParcelas === 'manual') {
-      const erroParcelas = validarSomaParcelasManual(form.prazos, totalLiquidoForm)
-      if (erroParcelas) {
-        setErro(erroParcelas)
-        setAbaAtiva('pagamento')
-        return
-      }
-    }
-
-    const mensagem = montarMensagemConfirmacaoParcelas()
-    if (mensagem) {
-      setMensagemConfirmacaoParcelas(mensagem)
-      setConcluirPendente(concluir)
-      setConfirmacaoParcelasAberta(true)
-      setErro('')
-      return
-    }
-
     await executarSalvar(concluir)
   }
 
-  async function confirmarSalvarParcelas() {
-    setConfirmacaoParcelasAberta(false)
-    await executarSalvar(concluirPendente)
+  // A faixa de erro com a lista do que falta some quando a lista muda (a pessoa resolveu um ponto).
+  const erroEhDePendenciasRef = useRef(false)
+  const chaveDosBloqueios = bloqueiosParaConcluir.map((p) => p.id).join('|')
+  useEffect(() => {
+    if (!erroEhDePendenciasRef.current) return
+    erroEhDePendenciasRef.current = false
+    setErro('')
+  }, [chaveDosBloqueios])
+
+  function irParaPendencia(campo: string) {
+    if (campo === 'pedido-fornecedor') setTrocandoFornecedor(true)
+    setAbaAtiva('pedido')
+    focarCampo(campo)
   }
 
-  function cancelarConfirmacaoParcelas() {
-    setConfirmacaoParcelasAberta(false)
-  }
 
   async function registrarPendencia(e: FormEvent) {
     e.preventDefault()
@@ -1110,35 +1202,32 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
     }
   }
 
-  const titulo = tituloModalPedido(numeroPedido, null, modo === 'novo')
+  const titulo = modo === 'novo' || numeroPedido == null ? 'Novo pedido de compra' : `Pedido de compra nº ${numeroPedido}`
   const itensPreenchidos = form.itens.filter((i) => i.produtoId).length
   const totalPendencias = contexto?.pendencias.length ?? 0
   const totalSaldoCreditos =
     contexto?.creditos.reduce((soma, credito) => soma + credito.saldo, 0) ?? 0
+  const pedidosAbertosDoFornecedor = contexto?.pedidosAbertos.filter((p) => p.id !== idAtual) ?? []
+  const nomeFornecedor =
+    contexto?.fornecedor?.nome || fornecedores.find((f) => f.id === form.fornecedorPessoaId)?.nome || ''
+  const nomeTransportadora = transportadoras.find((t) => t.id === form.transportadoraPessoaId)?.nome ?? ''
+  const podeAlterar = !somenteLeitura && podeSalvar
+  const mostrarBuscaFornecedor = podeAlterar && (!form.fornecedorPessoaId || trocandoFornecedor)
 
-  const blocoTotaisRodape = (
-    <div className="flex flex-wrap items-center gap-4 text-sm">
-      <span>
-        Itens: <strong>{formatarMoeda(totalForm)}</strong>
-      </span>
-      {freteForm > 0 && (
-        <span>
-          Frete: <strong>{formatarMoeda(freteForm)}</strong>
-        </span>
-      )}
-      {creditoNum > 0 && creditoValido && (
-        <span>
-          Crédito: <strong>-{formatarMoeda(creditoNum)}</strong>
-        </span>
-      )}
-      {form.creditoFornecedorId && !creditoValido && (
-        <span className="text-destructive">Crédito excede saldo</span>
-      )}
-      <span>
-        Líquido: <strong>{formatarMoeda(totalLiquidoForm)}</strong>
-      </span>
-    </div>
-  )
+  const pendenciasDoBloco = (ids: string[]) =>
+    pendenciasParaConcluir.filter((p) => p.bloqueia && ids.some((id) => p.id === id || p.id.startsWith(`${id}-`)))
+  const faltaNoFornecedor = pendenciasDoBloco(['fornecedor'])
+  const faltaNosItens = pendenciasDoBloco(['itens', 'quantidade', 'preco', 'desconto'])
+  const faltaNaEntrega = pendenciasDoBloco(['frete', 'transportadora', 'datas'])
+  const faltaNoPagamento = pendenciasDoBloco(['prazos', 'vencimentos', 'parcelas', 'credito', 'total'])
+  // Prazos digitados sem data de faturamento: os vencimentos ainda não existem (a data já está na lista do que falta).
+  const pagamentoAguardaData = !form.dataFaturamento && form.prazos.some((p) => String(p.dias ?? '').trim() !== '' && !p.vencimento?.trim())
+  const situacaoDoBloco = (faltas: PendenciaDoPedido[]) => (somenteLeitura ? 'neutro' : faltas.length ? 'pendente' : 'ok')
+  // O texto em vermelho junto do campo só aparece depois de uma tentativa de concluir: pedido novo não abre cheio de erros.
+  const erroDaPendencia = (id: string) => (somenteLeitura || !mostrarErros ? '' :pendenciasParaConcluir.find((p) => p.id === id && p.bloqueia)?.texto ?? '')
+  const erroDatas = erroDaPendencia('datas')
+  const erroNaPrevisao = erroDatas && !erroDatas.includes('tipo de compra') && (erroDatas.includes('entrega') || erroDatas.includes('anterior'))
+  const erroNoFaturamento = erroDatas && !erroNaPrevisao && erroDatas.includes('faturamento')
 
   const historicoExibido = useMemo(() => {
     if (!produtoHistoricoModal) return []
@@ -1170,34 +1259,45 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
     )
   }
 
+  const botaoConcluir =
+    podeAlterar && podeConcluirPedido(form.status) ? (
+      <BotaoPrimario type="button" name="concluir-pedido" className="h-auto min-h-10 w-full whitespace-normal py-2" onClick={() => void aoSalvar(undefined, true)} disabled={salvando}>
+        {salvando ? 'Salvando...' : 'Concluir e enviar para avaliação'}
+      </BotaoPrimario>
+    ) : null
+  const botaoSalvar = podeAlterar ? (
+    <Button type="button" variant="outline" name="salvar-pedido" className="w-full" onClick={() => void aoSalvar(undefined, false)} disabled={salvando}>
+      {salvando ? 'Salvando...' : podeConcluirPedido(form.status) ? 'Salvar rascunho' : 'Salvar'}
+    </Button>
+  ) : null
+
   return (
     <div className="min-w-0 space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="mb-2 -ml-2"
-            onClick={() => voltarParaLista()}
-          >
-            <ArrowLeft className="mr-1 size-4" />
-            Voltar para lista
+          <Button type="button" variant="ghost" size="sm" name="voltar-para-pedidos" className="mb-2 -ml-2" onClick={sair}>
+            <ArrowLeft className="mr-1 size-4" aria-hidden="true" />
+            Pedidos de compra
           </Button>
           <TituloPagina
             caminho="Compras > Pedidos de Compra"
-            subtitulo={
-              modoVisualizacao ? 'Consulta dos dados do pedido (somente leitura)' : undefined
-            }
+            subtitulo={modoVisualizacao ? 'Consulta dos dados do pedido (somente leitura)' : undefined}
             aoLadoDoTitulo={
-              <BadgeStatus variante={varianteStatusUi(statusExibido)}>
-                {rotuloStatusUi(statusExibido)}
-              </BadgeStatus>
+              <BadgeStatus variante={varianteStatusUi(statusExibido)}>{rotuloStatusUi(statusExibido)}</BadgeStatus>
             }
           >
             {titulo}
           </TituloPagina>
         </div>
+        {podeAlterar ? (
+          <p
+            id="situacao-do-salvamento"
+            role="status"
+            className={cn('pb-1 text-sm font-medium', alteracoesNaoSalvas || !modoEdicao ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground')}
+          >
+            {alteracoesNaoSalvas ? 'Alterações não salvas' : modoEdicao ? 'Tudo salvo' : 'Pedido ainda não salvo'}
+          </p>
+        ) : null}
       </div>
 
       {carregandoCatalogos && (
@@ -1208,354 +1308,487 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
       )}
 
       {erro && (
-        <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{erro}</p>
+        <p id="erro-pedido-compra" role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          {erro}
+        </p>
+      )}
+      {avisoTela && (
+        <p id="aviso-pedido-compra" role="status" className="rounded-md bg-emerald-500/10 px-3 py-2 text-sm text-emerald-700 dark:text-emerald-400">
+          {avisoTela}
+        </p>
       )}
 
-      <CardPadrao compacto>
+      {exibeAbaAvaliacao ? (
+        <Abas
+          abaAtiva={abaAtiva}
+          aoMudar={(id) => setAbaAtiva(id as 'pedido' | 'avaliacao')}
+          abas={[
+            { id: 'pedido', rotulo: 'Pedido', contador: itensPreenchidos },
+            { id: 'avaliacao', rotulo: 'Avaliação do pedido' },
+          ]}
+        />
+      ) : null}
+
+      {abaAtiva === 'pedido' || !exibeAbaAvaliacao ? (
         <form
           id="form-pedido-compra"
+          className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_17rem]"
           onSubmit={(e) => {
             e.preventDefault()
             void aoSalvar(e, false)
           }}
         >
-          {contexto && contexto.pendencias.length > 0 && (
-            <div className="mb-4 rounded-md border border-amber-500/40 bg-amber-500/10 p-3">
-              <p className="text-sm font-medium text-amber-700">Pendências abertas do fornecedor</p>
-              <p className="mt-1 text-xs text-amber-700/80">
-                Informativo — o pedido pode ser salvo mesmo com pendências abertas.
-              </p>
-              <ul className="mt-2 space-y-1 text-sm">
-                {contexto.pendencias.map((p) => (
-                  <li key={p.id} className="flex items-start justify-between gap-2">
-                    <span>
-                      {TIPOS_PENDENCIA.find((t) => t.value === p.tipo)?.label ?? p.tipo}: {p.descricao}
-                    </span>
-                    {podeGerenciarCreditoPendencia && (
-                      <button
-                        type="button"
-                        className="shrink-0 text-primary hover:underline"
-                        onClick={() => resolverPendencia(p.id)}
-                      >
-                        Resolver
+          <div className="min-w-0 space-y-4">
+            <BlocoPedido
+              numero={1}
+              titulo="Fornecedor"
+              situacao={situacaoDoBloco(faltaNoFornecedor)}
+              etiqueta={faltaNoFornecedor[0]?.texto}
+              acoes={
+                <>
+                  {form.fornecedorPessoaId && pedidoId ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      name="whatsapp-fornecedor"
+                      title="Abrir WhatsApp com mensagem do pedido"
+                      disabled={abrindoWhatsapp}
+                      onClick={() => void abrirWhatsappCredenciaisFornecedor()}
+                    >
+                      <MessageCircle className="mr-1 size-4" aria-hidden="true" />
+                      WhatsApp do fornecedor
+                    </Button>
+                  ) : null}
+                  {podeAlterar && form.fornecedorPessoaId && !trocandoFornecedor ? (
+                    <Button type="button" variant="outline" size="sm" name="trocar-fornecedor" onClick={() => { setTrocandoFornecedor(true); focarCampo('pedido-fornecedor') }}>
+                      Trocar fornecedor
+                    </Button>
+                  ) : null}
+                </>
+              }
+            >
+              {mostrarBuscaFornecedor ? (
+                <div id="pedido-fornecedor" className="space-y-1.5">
+                  <ComboboxPessoa
+                    rotulo="Fornecedor"
+                    pessoas={fornecedores}
+                    valor={form.fornecedorPessoaId}
+                    aoMudar={(id) => {
+                      // Na troca, o campo avisa "vazio" enquanto a pessoa digita: o fornecedor atual (com seus
+                      // prazos e crédito) só sai quando outro é escolhido. Escolher o mesmo não muda nada.
+                      if (trocandoFornecedor && form.fornecedorPessoaId && (!id || id === form.fornecedorPessoaId)) {
+                        if (id) setTrocandoFornecedor(false)
+                        return
+                      }
+                      selecionarFornecedor(id)
+                      if (id) setTrocandoFornecedor(false)
+                    }}
+                    disabled={camposDesabilitados}
+                    placeholder="Digite o nome do fornecedor..."
+                    obrigatorio
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {form.fornecedorPessoaId
+                      ? 'Ao trocar, os itens continuam no pedido: confira os preços, que eram do fornecedor anterior. Prazos e tipo de frete passam a ser os do novo fornecedor.'
+                      : 'O fornecedor vem primeiro: os preços, os prazos e o tipo de frete do pedido saem do cadastro dele.'}
+                    {form.fornecedorPessoaId && trocandoFornecedor ? (
+                      <button type="button" name="manter-fornecedor" className="ml-2 font-semibold text-primary hover:underline" onClick={() => setTrocandoFornecedor(false)}>
+                        Manter {nomeFornecedor}
                       </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+                    ) : null}
+                  </p>
+                </div>
+              ) : null}
 
-          <Abas
-            className="mb-6"
-            abaAtiva={abaAtiva}
-            aoMudar={(id) =>
-              setAbaAtiva(id as 'dados-gerais' | 'itens' | 'pagamento' | 'avaliacao')
-            }
-            abas={[
-              { id: 'dados-gerais', rotulo: 'Dados gerais' },
-              { id: 'pagamento', rotulo: 'Pagamento e prazos' },
-              { id: 'itens', rotulo: 'Lançamento de produtos', contador: itensPreenchidos },
-              ...(exibeAbaAvaliacao ? [{ id: 'avaliacao', rotulo: 'Avaliação do pedido' }] : []),
-            ]}
-          />
-
-          {abaAtiva === 'dados-gerais' && (
-          <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_18rem]">
-            <div className="min-w-0 space-y-3">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <div className="flex items-end gap-2">
-                    <div className="min-w-0 flex-1">
-                      <ComboboxPessoa
-                        rotulo="Fornecedor"
-                        pessoas={fornecedores}
-                        valor={form.fornecedorPessoaId}
-                        aoMudar={selecionarFornecedor}
-                        disabled={camposDesabilitados}
-                        placeholder="Digite o nome do fornecedor..."
-                        obrigatorio
-                      />
-                    </div>
-                    {form.fornecedorPessoaId && pedidoId ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="icon"
-                        className="mb-0.5 shrink-0 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
-                        title="Abrir WhatsApp com mensagem do pedido"
-                        disabled={abrindoWhatsapp}
-                        onClick={() => void abrirWhatsappCredenciaisFornecedor()}
-                      >
-                        <MessageCircle className="size-5" />
-                        <span className="sr-only">WhatsApp do fornecedor</span>
-                      </Button>
+              {form.fornecedorPessoaId && !trocandoFornecedor ? (
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="min-w-[14rem] flex-1">
+                    <p className="text-base font-semibold" id="pedido-fornecedor-nome">
+                      {nomeFornecedor || 'Fornecedor'}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {[contexto?.fornecedor?.documento ? `CNPJ/CPF ${contexto.fornecedor.documento}` : '', contexto?.fornecedor?.cidade, contexto?.fornecedor?.telefone, contexto?.prazoEntregaDias ? `entrega em ${contexto.prazoEntregaDias} dias` : '']
+                        .filter(Boolean)
+                        .join(' · ') || (contexto ? 'Cadastro sem CNPJ, cidade e telefone.' : 'Carregando os dados do fornecedor…')}
+                    </p>
+                    {mensagemPainelFornecedor ? (
+                      <p role="status" className="mt-1 rounded-md bg-primary/10 px-2 py-1 text-xs text-primary">
+                        {mensagemPainelFornecedor}
+                      </p>
                     ) : null}
                   </div>
-                </div>
-                <SelectPadrao
-                  rotulo="Tipo de frete"
-                  valor={form.modalidadeTransporte}
-                  aoMudar={mudarModalidadeTransporte}
-                  opcoes={MODALIDADES}
-                  disabled={camposDesabilitados}
-                  obrigatorio
-                />
-                {exibeDadosTransporte && (
-                  <>
-                    <ComboboxPessoa
-                      rotulo="Transportadora"
-                      pessoas={transportadoras}
-                      valor={form.transportadoraPessoaId}
-                      aoMudar={(v) => setForm((f) => ({ ...f, transportadoraPessoaId: v }))}
-                      disabled={camposDesabilitados}
-                      placeholder="Digite o nome da transportadora..."
-                      obrigatorio
-                    />
-                    <div className="sm:col-span-2 grid max-w-md grid-cols-2 gap-3">
-                      <InputPadrao
-                        rotulo="Valor frete"
-                        value={form.valorFrete}
-                        onChange={(e) => setForm((f) => ({ ...f, valorFrete: e.target.value }))}
-                        disabled={camposDesabilitados}
+                  {contexto ? (
+                    <div className="flex flex-wrap gap-2 print:hidden">
+                      <IndicadorFornecedor rotulo="Pedido mínimo" valor={contexto.pedidoMinimo ? formatarMoeda(contexto.pedidoMinimo) : 'Não definido'} />
+                      <IndicadorFornecedor nome="ver-creditos" rotulo="Crédito conosco" valor={formatarMoeda(totalSaldoCreditos)} aoVer={() => setModalListaCreditosAberto(true)} />
+                      <IndicadorFornecedor nome="ver-pendencias" rotulo="Pendências abertas" valor={String(totalPendencias)} alerta={totalPendencias > 0} aoVer={() => setModalListaPendenciasAberto(true)} />
+                      <IndicadorFornecedor nome="ver-pedidos-abertos" rotulo="Pedidos em aberto" valor={String(pedidosAbertosDoFornecedor.length)} aoVer={() => setModalPedidosAbertosAberto(true)} />
+                      <IndicadorFornecedor
+                        nome="ver-ultimas-entradas"
+                        rotulo="Últimas entradas"
+                        valor={contexto.ultimasEntradas[0] ? formatarData(contexto.ultimasEntradas[0].data) : 'Nenhuma'}
+                        aoVer={() => setModalEntradasAberto(true)}
                       />
-                      <InputPadrao
-                        rotulo="Valor frete sugerido"
-                        value={form.valorFreteSugerido}
-                        onChange={(e) =>
-                          setForm((f) => ({ ...f, valorFreteSugerido: e.target.value }))
-                        }
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </BlocoPedido>
+
+            <BlocoPedido
+              numero={2}
+              titulo="Itens"
+              situacao={situacaoDoBloco(faltaNosItens)}
+              etiqueta={faltaNosItens.length > 1 ? `${faltaNosItens.length} pontos a resolver` : faltaNosItens[0]?.texto}
+              acoes={
+                podeAlterar ? (
+                  <>
+                    <Button type="button" variant="outline" size="sm" name="trazer-da-sugestao" disabled={!form.fornecedorPessoaId} onClick={() => setModalSugestaoAberto(true)}>
+                      Trazer da sugestão de compras
+                    </Button>
+                    <Button type="button" variant="outline" size="sm" name="copiar-de-outro-pedido" disabled={!form.fornecedorPessoaId} onClick={() => setModalCopiarAberto(true)}>
+                      Copiar de outro pedido
+                    </Button>
+                    <Button type="button" variant="outline" size="sm" name="limpar-itens" disabled={itensPreenchidos === 0} onClick={() => setConfirmandoLimparItens(true)}>
+                      Limpar itens
+                    </Button>
+                  </>
+                ) : null
+              }
+            >
+              <ItensPedidoCompra
+                fornecedorPessoaId={form.fornecedorPessoaId}
+                itens={form.itens}
+                produtos={produtos}
+                produtosBusca={produtosBusca}
+                carregandoBusca={carregandoBuscaProdutos}
+                estoques={estoques}
+                somenteLeitura={!podeAlterar}
+                motivoBloqueio={carregandoCatalogos ? 'Carregando os cadastros…' : form.fornecedorPessoaId ? '' : MENSAGEM_FORNECEDOR_ANTES_DOS_ITENS}
+                aoBuscar={buscarProdutosPedido}
+                aoIncluir={incluirProduto}
+                aoMudarItem={mudarItem}
+                aoRemover={removerItens}
+                aoAbrirHistorico={abrirHistoricoProduto}
+                aoIrParaFornecedor={() => irParaPendencia('pedido-fornecedor')}
+              />
+            </BlocoPedido>
+
+            <BlocoPedido
+              numero={3}
+              titulo="Entrega e frete"
+              situacao={situacaoDoBloco(faltaNaEntrega)}
+              etiqueta={faltaNaEntrega.length > 1 ? `${faltaNaEntrega.length} pontos a resolver` : faltaNaEntrega[0]?.texto}
+            >
+              <div className="grid grid-cols-1 items-start gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-12">
+                <div className="space-y-1.5 sm:col-span-2 lg:col-span-8">
+                  <p id="rotulo-tipo-frete" className="text-sm font-medium leading-none">
+                    Tipo de frete <span className="text-destructive">*</span>
+                  </p>
+                  <div id="pedido-tipo-frete" role="radiogroup" aria-labelledby="rotulo-tipo-frete" tabIndex={-1} className="flex min-h-10 flex-wrap overflow-hidden rounded-md border border-input sm:flex-nowrap">
+                    {[
+                      { valor: 'CIF', rotulo: 'CIF (fornecedor paga)' },
+                      { valor: 'FOB_NOTA', rotulo: 'FOB, frete na nota' },
+                      { valor: 'FOB_CONHECIMENTO', rotulo: 'FOB, frete no conhecimento' },
+                    ].map((opcao) => {
+                      const marcado = form.modalidadeTransporte === opcao.valor
+                      return (
+                        <button
+                          key={opcao.valor}
+                          type="button"
+                          role="radio"
+                          name={`tipo-frete-${opcao.valor.toLowerCase()}`}
+                          aria-checked={marcado}
+                          disabled={camposDesabilitados}
+                          className={cn(
+                            'h-[calc(2.5rem-2px)] flex-auto whitespace-nowrap border-r border-input px-3 text-sm font-medium last:border-r-0 disabled:cursor-not-allowed',
+                            marcado ? 'bg-primary text-primary-foreground' : 'bg-background hover:bg-accent disabled:opacity-60'
+                          )}
+                          onClick={() => mudarModalidadeTransporte(opcao.valor)}
+                        >
+                          {opcao.rotulo}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  {erroDaPendencia('frete') ? <p className="text-xs text-destructive">{erroDaPendencia('frete')}</p> : null}
+                </div>
+                <div className="space-y-1.5 sm:col-span-2 lg:col-span-4">
+                  <Label htmlFor="pedido-tipo-compra">
+                    Tipo de compra <span className="text-destructive">*</span>
+                  </Label>
+                  <select
+                    id="pedido-tipo-compra"
+                    name="tipo-compra"
+                    className={cn(classesCampoBase, 'h-10')}
+                    value={form.tipoCompra}
+                    disabled={camposDesabilitados}
+                    onChange={(e) => setForm((f) => ({ ...f, tipoCompra: e.target.value }))}
+                  >
+                    {TIPOS_COMPRA.map((tipo) => (
+                      <option key={tipo.value} value={tipo.value}>
+                        {tipo.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1.5 lg:col-span-3">
+                  <Label htmlFor="pedido-data-faturamento">
+                    Data de faturamento <span className="text-destructive">*</span>
+                  </Label>
+                  <input
+                    id="pedido-data-faturamento"
+                    name="data-faturamento"
+                    type="date"
+                    className={cn(classesCampoBase, 'h-10')}
+                    aria-invalid={!!erroNoFaturamento}
+                    value={form.dataFaturamento}
+                    disabled={camposDesabilitados}
+                    onChange={(e) => mudarDataFaturamento(e.target.value)}
+                  />
+                  {erroNoFaturamento ? <p className="text-xs text-destructive">{erroDatas}</p> : null}
+                </div>
+                <div className="space-y-1.5 lg:col-span-3">
+                  <Label htmlFor="pedido-previsao-entrega">
+                    Previsão de entrega <span className="text-destructive">*</span>
+                  </Label>
+                  <input
+                    id="pedido-previsao-entrega"
+                    name="previsao-entrega"
+                    type="date"
+                    className={cn(classesCampoBase, 'h-10')}
+                    aria-invalid={!!erroNaPrevisao}
+                    min={form.dataFaturamento || undefined}
+                    value={form.previsaoEntrega}
+                    disabled={camposDesabilitados}
+                    onChange={(e) => setForm((f) => ({ ...f, previsaoEntrega: e.target.value }))}
+                  />
+                  {erroNaPrevisao ? <p className="text-xs text-destructive">{erroDatas}</p> : null}
+                </div>
+
+                {exibeDadosTransporte ? (
+                  <>
+                    <div id="pedido-transportadora" className="space-y-1.5 sm:col-span-2 lg:col-span-6">
+                      {podeAlterar ? (
+                        <ComboboxPessoa
+                          rotulo="Transportadora"
+                          pessoas={transportadoras}
+                          valor={form.transportadoraPessoaId}
+                          aoMudar={(v) => setForm((f) => ({ ...f, transportadoraPessoaId: v }))}
+                          disabled={camposDesabilitados}
+                          placeholder="Digite o nome da transportadora..."
+                          obrigatorio
+                        />
+                      ) : (
+                        <>
+                          <p className="text-sm font-medium leading-none">Transportadora</p>
+                          <p className="flex h-10 items-center text-sm">{nomeTransportadora || 'Não informada'}</p>
+                        </>
+                      )}
+                      {erroDaPendencia('transportadora') ? <p className="text-xs text-destructive">{erroDaPendencia('transportadora')}</p> : null}
+                    </div>
+                    <div className="space-y-1.5 lg:col-span-3">
+                      <Label htmlFor="pedido-valor-frete">Valor do frete (R$)</Label>
+                      <CampoNumeroCompra
+                        id="pedido-valor-frete"
+                              dinheiro
+                        name="valor-frete"
+                        placeholder="0,00"
+                        className={cn(classesCampoBase, 'h-10 text-right tabular-nums')}
                         disabled={camposDesabilitados}
+                        valor={form.valorFrete}
+                        aoMudar={(valor) => setForm((f) => ({ ...f, valorFrete: valor === '0' ? '' : valor }))}
+                      />
+                    </div>
+                    <div className="space-y-1.5 lg:col-span-3">
+                      <Label htmlFor="pedido-frete-sugerido">Frete sugerido (R$)</Label>
+                      <CampoNumeroCompra
+                        id="pedido-frete-sugerido"
+                              dinheiro
+                        name="frete-sugerido"
+                        placeholder="0,00"
+                        className={cn(classesCampoBase, 'h-10 text-right tabular-nums')}
+                        disabled={camposDesabilitados}
+                        valor={form.valorFreteSugerido}
+                        aoMudar={(valor) => setForm((f) => ({ ...f, valorFreteSugerido: valor }))}
                       />
                     </div>
                   </>
-                )}
-                <SelectPadrao
-                  rotulo="Tipo de compra"
-                  valor={form.tipoCompra}
-                  aoMudar={(v) => setForm((f) => ({ ...f, tipoCompra: v }))}
-                  opcoes={TIPOS_COMPRA}
-                  disabled={camposDesabilitados}
-                  obrigatorio
-                />
-                <InputPadrao
-                  rotulo="Data de faturamento"
-                  type="date"
-                  obrigatorio
-                  value={form.dataFaturamento}
-                  onChange={(e) => {
-                    const dataFaturamento = e.target.value
-                    setForm((f) => {
-                      const prazos = f.prazos.map((p) => ({
-                        ...p,
-                        vencimento: calcularVencimentoPorDias(dataFaturamento, p.dias ?? ''),
-                      }))
-                      return {
-                        ...f,
-                        dataFaturamento,
-                        prazos,
-                        condicaoPagamento: condicaoDePrazosForm(prazos),
-                      }
-                    })
-                  }}
-                  disabled={camposDesabilitados}
-                />
-                <InputPadrao
-                  rotulo="Previsão de entrega"
-                  type="date"
-                  obrigatorio
-                  min={form.dataFaturamento || undefined}
-                  value={form.previsaoEntrega}
-                  onChange={(e) => setForm((f) => ({ ...f, previsaoEntrega: e.target.value }))}
-                  disabled={camposDesabilitados}
-                />
+                ) : null}
               </div>
+            </BlocoPedido>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <InputPadrao
-                  rotulo="Observação"
-                  value={form.observacoes}
-                  onChange={(e) => setForm((f) => ({ ...f, observacoes: e.target.value }))}
-                  disabled={camposDesabilitados}
-                />
-                <InputPadrao
-                  rotulo="Observação interna (não será impressa)"
-                  value={form.observacoesInternas}
-                  onChange={(e) => setForm((f) => ({ ...f, observacoesInternas: e.target.value }))}
-                  disabled={camposDesabilitados}
-                />
+            <BlocoPedido
+              numero={4}
+              titulo="Pagamento"
+              situacao={pagamentoAguardaData && !somenteLeitura ? 'pendente' : situacaoDoBloco(faltaNoPagamento)}
+              etiqueta={
+                faltaNoPagamento.length > 1
+                  ? `${faltaNoPagamento.length} pontos a resolver`
+                  : faltaNoPagamento[0]?.texto ?? 'Os vencimentos aparecem quando a data de faturamento for informada.'
+              }
+            >
+              <PagamentoPedidoCompra
+                prazos={form.prazos}
+                rateioParcelas={form.rateioParcelas}
+                dataFaturamento={form.dataFaturamento}
+                totalLiquido={totalLiquidoForm}
+                prazosDoFornecedor={contexto?.prazosPagamentoFornecedor ?? []}
+                creditos={contexto?.creditos ?? []}
+                creditoFornecedorId={form.creditoFornecedorId}
+                creditoAplicado={form.creditoAplicado}
+                saldoMaxCredito={saldoMaxCredito}
+                creditoValido={creditoValido}
+                avisoBaixaCredito={AVISO_BAIXA_CREDITO_NF}
+                somenteLeitura={!podeAlterar}
+                podeCadastrarCredito={podeGerenciarCreditoPendencia && !!form.fornecedorPessoaId}
+                aoMudarPrazos={atualizarPrazos}
+                aoMudarRateio={mudarRateioParcelas}
+                aoUsarCredito={aoSelecionarCredito}
+                aoMudarCreditoAplicado={(v) => setForm((f) => ({ ...f, creditoAplicado: v }))}
+                aoTirarCredito={limparCredito}
+                aoCadastrarCredito={() => {
+                  setErroModalCredito('')
+                  setMensagemPainelFornecedor('')
+                  setFormCredito(creditoVazio)
+                  setModalCreditoAberto(true)
+                }}
+              />
+            </BlocoPedido>
+
+            <BlocoPedido numero={5} titulo="Observações" situacao="neutro">
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="pedido-observacoes">
+                    Observação para o fornecedor <span className="font-normal text-muted-foreground">· sai no pedido</span>
+                  </Label>
+                  <textarea
+                    id="pedido-observacoes"
+                    name="observacoes"
+                    rows={3}
+                    placeholder="Opcional"
+                    className={cn(classesCampoBase, 'min-h-[4.5rem] resize-y py-2')}
+                    value={form.observacoes}
+                    disabled={camposDesabilitados}
+                    onChange={(e) => setForm((f) => ({ ...f, observacoes: e.target.value }))}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="pedido-observacoes-internas">
+                    Observação interna <span className="font-normal text-muted-foreground">· não é impressa</span>
+                  </Label>
+                  <textarea
+                    id="pedido-observacoes-internas"
+                    name="observacoes-internas"
+                    rows={3}
+                    placeholder="Opcional"
+                    className={cn(classesCampoBase, 'min-h-[4.5rem] resize-y py-2')}
+                    value={form.observacoesInternas}
+                    disabled={camposDesabilitados}
+                    onChange={(e) => setForm((f) => ({ ...f, observacoesInternas: e.target.value }))}
+                  />
+                </div>
               </div>
-
-              {modoEdicao && form.status === 'cancelado' && (
-                <div className="space-y-2">
+              {modoEdicao && form.status === 'cancelado' ? (
+                <div className="mt-4 space-y-1.5">
                   <Label htmlFor="motivo-cancelamento">Motivo do cancelamento</Label>
                   <textarea
                     id="motivo-cancelamento"
+                    name="motivo-cancelamento"
                     readOnly
                     value={form.motivoCancelamento || 'Não informado'}
                     rows={3}
                     className={cn(classesCampoBase, 'min-h-[4.5rem] resize-y bg-muted/30 py-2')}
                   />
                 </div>
-              )}
-            </div>
+              ) : null}
+            </BlocoPedido>
+          </div>
 
-            <aside className="min-w-0 space-y-3 rounded-lg border border-border bg-muted/20 p-3 xl:sticky xl:top-0 xl:self-start">
-              <div className="space-y-2">
-                <p className="text-sm font-medium">Painel do fornecedor</p>
-                {!form.fornecedorPessoaId && (
-                  <p className="text-xs text-muted-foreground">Selecione um fornecedor.</p>
-                )}
-                {form.fornecedorPessoaId && mensagemPainelFornecedor && (
-                  <p className="rounded-md bg-primary/10 px-2 py-1.5 text-xs text-primary">
-                    {mensagemPainelFornecedor}
-                  </p>
+          <aside aria-label="Resumo do pedido" className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4 xl:sticky xl:top-4">
+            <div>
+              <p className="text-xs text-muted-foreground">Total do pedido</p>
+              <p id="total-do-pedido" className="text-3xl font-bold leading-tight tabular-nums">
+                {formatarMoeda(totais.liquido)}
+              </p>
+            </div>
+            <dl className="space-y-1 text-sm">
+              <LinhaResumo rotulo="Produtos" valor={formatarMoeda(totais.produtos)} />
+              {totais.descontos > 0.004 ? <LinhaResumo rotulo="Descontos" valor={`− ${formatarMoeda(totais.descontos)}`} tom="negativo" /> : null}
+              {totais.outras > 0.004 ? <LinhaResumo rotulo="Outras despesas" valor={formatarMoeda(totais.outras)} /> : null}
+              {exibeDadosTransporte ? <LinhaResumo rotulo="Frete (FOB)" valor={formatarMoeda(totais.frete)} /> : null}
+              {totais.credito > 0 ? <LinhaResumo rotulo="Crédito usado" valor={`− ${formatarMoeda(totais.credito)}`} tom="positivo" /> : null}
+            </dl>
+
+            {minimo ? (
+              <div className="border-t border-border pt-3 text-xs" id="pedido-minimo-do-fornecedor" role="status">
+                <p className="text-sm font-semibold">Pedido mínimo do fornecedor</p>
+                <div className="my-1.5 h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                  <div className={cn('h-full rounded-full', minimo.atingido ? 'bg-emerald-500' : 'bg-amber-500')} style={{ width: `${minimo.percentual}%` }} />
+                </div>
+                <p>
+                  {formatarMoeda(minimo.valor)} de {formatarMoeda(minimo.minimo)} ·{' '}
+                  {minimo.atingido ? (
+                    <strong className="text-emerald-700 dark:text-emerald-400">mínimo atingido</strong>
+                  ) : (
+                    <strong className="text-amber-700 dark:text-amber-400">faltam {formatarMoeda(minimo.falta)}</strong>
+                  )}
+                </p>
+                <p className="text-muted-foreground">Conta o valor dos itens, sem frete e sem crédito.</p>
+              </div>
+            ) : null}
+
+            {podeAlterar && podeConcluirPedido(form.status) ? (
+              <div className="border-t border-border pt-3" id="falta-para-concluir">
+                <p className="text-sm font-semibold">{bloqueiosParaConcluir.length ? `Falta para concluir (${bloqueiosParaConcluir.length})` : 'Pronto para concluir'}</p>
+                {pendenciasParaConcluir.length === 0 ? (
+                  <p className="mt-1 text-xs text-muted-foreground">Nenhuma pendência.</p>
+                ) : (
+                  <ul className="mt-1 space-y-1.5 text-xs">
+                    {pendenciasParaConcluir.map((p) => (
+                      <li key={p.id} className="flex gap-1.5">
+                        <span aria-hidden="true" className={cn('font-bold', p.bloqueia ? 'text-destructive' : 'text-amber-600')}>
+                          !
+                        </span>
+                        <span>
+                          {p.texto}{' '}
+                          {p.bloqueia ? (
+                            <button type="button" name={`ir-para-${p.id}`} className="font-semibold text-primary hover:underline" onClick={() => irParaPendencia(p.campo)}>
+                              Ir para o campo
+                            </button>
+                          ) : null}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </div>
+            ) : null}
 
-              {contexto && form.fornecedorPessoaId && (
-                <>
-                  <div className="space-y-2">
-                    <p className="text-xs font-medium text-muted-foreground">Botões rápidos</p>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="w-full justify-start"
-                      onClick={() => setModalListaPendenciasAberto(true)}
-                    >
-                      <AlertCircle className="mr-2 size-4" />
-                      Pendências ({totalPendencias})
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="w-full justify-start"
-                      onClick={() => setModalListaCreditosAberto(true)}
-                    >
-                      <CircleDollarSign className="mr-2 size-4" />
-                      Crédito ({formatarMoeda(totalSaldoCreditos)})
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="w-full justify-start"
-                      onClick={() => setModalEntradasAberto(true)}
-                    >
-                      <Truck className="mr-2 size-4" />
-                      Últimas entradas ({contexto.ultimasEntradas.length})
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="w-full justify-start"
-                      onClick={() => setModalPedidosAbertosAberto(true)}
-                    >
-                      <Package className="mr-2 size-4" />
-                      Pedidos em aberto (
-                      {contexto.pedidosAbertos.filter((p) => p.id !== idAtual).length})
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="w-full justify-start"
-                      disabled={!form.itens.some((i) => i.produtoId)}
-                      onClick={() => {
-                        const primeiro = form.itens.find((i) => i.produtoId)
-                        if (primeiro) abrirHistoricoProduto(primeiro.produtoId)
-                      }}
-                    >
-                      <History className="mr-2 size-4" />
-                      Histórico de custo
-                    </Button>
-                  </div>
-
-                  <p className="text-xs text-muted-foreground">{AVISO_CONFERENCIA_NF}</p>
-                </>
-              )}
-            </aside>
-          </div>
-          )}
-
-          {abaAtiva === 'pagamento' && (
-            <BlocoPagamentoPrazos
-              condicaoPagamento={form.condicaoPagamento}
-              rateioParcelas={form.rateioParcelas}
-              prazos={form.prazos}
-              dataFaturamento={form.dataFaturamento}
-              totalLiquido={totalLiquidoForm}
-              creditoFornecedorId={form.creditoFornecedorId}
-              creditoAplicado={form.creditoAplicado}
-              creditos={contexto?.creditos ?? []}
-              saldoMaxCredito={saldoMaxCredito}
-              creditoValido={creditoValido}
-              avisoBaixaCredito={AVISO_BAIXA_CREDITO_NF}
-              disabled={camposDesabilitados}
-              formatarMoeda={formatarMoeda}
-              onRateioChange={mudarRateioParcelas}
-              onPrazosChange={atualizarPrazos}
-              onSelecionarCredito={aoSelecionarCredito}
-              onCreditoAplicadoChange={(v) => setForm((f) => ({ ...f, creditoAplicado: v }))}
-              onLimparCredito={limparCredito}
-              onAdicionarPrazo={adicionarPrazo}
-            />
-          )}
-
-          {abaAtiva === 'itens' && (
-            <LancamentoItensPedido
-              fornecedorPessoaId={form.fornecedorPessoaId}
-              itens={form.itens}
-              produtos={produtos}
-              produtosBusca={produtosBusca}
-              onBuscarProdutos={buscarProdutosPedido}
-              carregandoBuscaProdutos={carregandoBuscaProdutos}
-              disabled={somenteLeitura || !podeSalvar || carregandoCatalogos}
-              formatarMoeda={formatarMoeda}
-              formatarData={formatarData}
-              onPreencherProduto={preencherProdutoRascunho}
-              onAdicionar={adicionarItemLancado}
-              onAtualizar={atualizarItemLancado}
-              onRemoverVarios={removerItensLancados}
-              onSubstituirProduto={substituirProdutoLancado}
-              onAbrirHistorico={abrirHistoricoProduto}
-            />
-          )}
-
-          {abaAtiva === 'avaliacao' && exibeAbaAvaliacao && idAtual && (
-            <AbaAvaliacaoPedido
-              pedidoId={idAtual}
-              podeEditar={podeEditar}
-              anexosFornecedor={anexosFornecedor}
-              mensagemDocumentos={mensagemDocumentos}
-              enviandoAnexo={enviandoAnexo}
-              formatarData={formatarData}
-              onEnviarAnexo={enviarAnexoFornecedorInterno}
-              onBaixarAnexo={baixarAnexoFornecedor}
-              onAbrirConferencia={setAnexoEmConferencia}
-              onAnexoExcluido={removerAnexoDaLista}
-              onAnexoDecidido={() => void carregarPedidoNoForm(idAtual)}
-            />
-          )}
-
-          {abaAtiva === 'avaliacao' && mensagemPortal && (
-            <p className="mt-2 text-sm text-muted-foreground">{mensagemPortal}</p>
-          )}
-          {abaAtiva === 'avaliacao' && erroAprovacao && (
-            <p className="mt-2 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-              {erroAprovacao}
-            </p>
-          )}
-
-          <div className="mt-4 flex flex-col gap-3 border-t border-border pt-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="shrink-0">
-              {podeCancelarPedido && (
+            <div className="space-y-2 border-t border-border pt-3 print:hidden">
+              {botaoConcluir}
+              {botaoSalvar}
+              {modoVisualizacao && podeEditar && !pedidoBloqueado && idAtual ? (
+                <BotaoPrimario type="button" name="editar-pedido" className="w-full" onClick={() => roteador.push(`/pedidos-compra/${idAtual}?modo=editar`)}>
+                  Editar
+                </BotaoPrimario>
+              ) : null}
+              <div className="grid grid-cols-2 gap-2">
+                <Button type="button" variant="outline" name="imprimir-pedido" disabled={itensPreenchidos === 0} onClick={() => setImprimindo(true)}>
+                  <Printer className="mr-1 size-4" aria-hidden="true" />
+                  Imprimir
+                </Button>
+                <Button type="button" variant="outline" name="sair-do-pedido" aria-label={alteracoesNaoSalvas ? 'Sair sem salvar' : 'Sair'} title={alteracoesNaoSalvas ? 'Há alterações não salvas' : undefined} onClick={sair}>
+                  Sair
+                </Button>
+              </div>
+              {podeCancelarPedido ? (
                 <Button
                   type="button"
-                  variant="destructive"
+                  variant="outline"
+                  name="cancelar-pedido"
+                  className="w-full text-destructive hover:bg-destructive/10 hover:text-destructive"
                   onClick={() => {
                     setTextoMotivoCancelamento('')
                     setErroMotivoCancelamento('')
@@ -1564,156 +1797,293 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
                 >
                   Cancelar pedido
                 </Button>
-              )}
+              ) : null}
             </div>
-            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
-              {blocoTotaisRodape}
-              <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="outline" onClick={() => voltarParaLista()}>
-                  {modoVisualizacao ? 'Fechar' : 'Cancelar'}
+            <p className="text-xs text-muted-foreground">{AVISO_CONFERENCIA_NF}</p>
+          </aside>
+
+          {podeAlterar ? (
+            // A folga embaixo (pb-12) é o lugar do aviso flutuante "Pendências desta tela": ele não cobre os botões.
+            <div className="sticky bottom-0 z-20 -mx-1 flex flex-wrap items-center gap-3 rounded-t-lg border border-border bg-card px-3 pb-12 pt-2 shadow-lg xl:hidden print:hidden" aria-label="Resumo rápido do pedido">
+              <div>
+                <p className="text-xs text-muted-foreground">Total</p>
+                <p className="text-lg font-bold leading-tight tabular-nums">{formatarMoeda(totais.liquido)}</p>
+              </div>
+              {podeConcluirPedido(form.status) ? (
+                <button
+                  type="button"
+                  name="ver-pendencias-do-pedido"
+                  className={cn('rounded-md px-2 py-1 text-xs font-semibold', bloqueiosParaConcluir.length ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300' : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400')}
+                  onClick={() => (bloqueiosParaConcluir[0] ? irParaPendencia(bloqueiosParaConcluir[0].campo) : focarCampo('falta-para-concluir'))}
+                >
+                  {bloqueiosParaConcluir.length ? `${bloqueiosParaConcluir.length} ${bloqueiosParaConcluir.length === 1 ? 'pendência' : 'pendências'} · Ver` : 'Pronto para concluir'}
+                </button>
+              ) : null}
+              {minimo && !minimo.atingido ? <span className="text-xs text-muted-foreground">Mínimo: faltam {formatarMoeda(minimo.falta)}</span> : null}
+              <div className="ml-auto flex flex-wrap gap-2">
+                <Button type="button" variant="outline" name="salvar-pedido-barra" onClick={() => void aoSalvar(undefined, false)} disabled={salvando}>
+                  {podeConcluirPedido(form.status) ? 'Salvar rascunho' : 'Salvar'}
                 </Button>
-                {modoVisualizacao && podeEditar && !pedidoBloqueado && idAtual && (
-                  <BotaoPrimario
-                    type="button"
-                    onClick={() => roteador.push(`/pedidos-compra/${idAtual}?modo=editar`)}
-                  >
-                    Editar
+                {podeConcluirPedido(form.status) ? (
+                  <BotaoPrimario type="button" name="concluir-pedido-barra" onClick={() => void aoSalvar(undefined, true)} disabled={salvando}>
+                    Concluir e enviar para avaliação
                   </BotaoPrimario>
-                )}
-                {!somenteLeitura && podeSalvar && (
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+        </form>
+      ) : null}
+
+      {abaAtiva === 'avaliacao' && exibeAbaAvaliacao && idAtual ? (
+        <section className="rounded-xl border border-border bg-card p-4">
+          <AbaAvaliacaoPedido
+            pedidoId={idAtual}
+            podeEditar={podeEditar}
+            anexosFornecedor={anexosFornecedor}
+            mensagemDocumentos={mensagemDocumentos}
+            enviandoAnexo={enviandoAnexo}
+            formatarData={formatarData}
+            onEnviarAnexo={enviarAnexoFornecedorInterno}
+            onBaixarAnexo={baixarAnexoFornecedor}
+            onAbrirConferencia={setAnexoEmConferencia}
+            onAnexoExcluido={removerAnexoDaLista}
+            onAnexoDecidido={() => void carregarPedidoNoForm(idAtual)}
+          />
+          {mensagemPortal ? (
+            <p role="status" className="mt-2 text-sm text-muted-foreground">
+              {mensagemPortal}
+            </p>
+          ) : null}
+          {erroAprovacao ? <p role="alert" className="mt-2 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{erroAprovacao}</p> : null}
+
+          <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
+            <Button type="button" variant="outline" name="sair-da-avaliacao" onClick={sair}>
+              Sair
+            </Button>
+            {podeAlterar && podeEditar && form.status === 'enviado' ? (
+              <>
+                {!!portalLiberadoEm && !portalBloqueadoEm ? (
                   <>
-                    {abaAtiva === 'pagamento' && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => setAbaAtiva('dados-gerais')}
-                      >
-                        Voltar
-                      </Button>
-                    )}
-                    {abaAtiva === 'itens' && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => setAbaAtiva('pagamento')}
-                      >
-                        Voltar
-                      </Button>
-                    )}
-                    {abaAtiva === 'avaliacao' &&
-                      podeEditar &&
-                      form.status === 'enviado' &&
-                      !!portalLiberadoEm &&
-                      !portalBloqueadoEm && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={() => setConfirmandoVoltarRascunho(true)}
-                          disabled={
-                            voltandoParaRascunho || liberandoPortal || abrindoWhatsapp || aprovandoPedido
-                          }
-                        >
-                          {voltandoParaRascunho ? 'Voltando...' : 'Rascunho'}
-                        </Button>
-                      )}
-                    {abaAtiva === 'avaliacao' &&
-                      podeEditar &&
-                      form.status === 'enviado' &&
-                      (!portalLiberadoEm || portalBloqueadoEm) && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={() => void liberarPortalFornecedor()}
-                          disabled={liberandoPortal || voltandoParaRascunho || aprovandoPedido}
-                        >
-                          {liberandoPortal ? 'Enviando...' : 'Enviar ao fornecedor'}
-                        </Button>
-                      )}
-                    {abaAtiva === 'avaliacao' &&
-                      podeEditar &&
-                      form.status === 'enviado' &&
-                      !!portalLiberadoEm &&
-                      !portalBloqueadoEm && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={() => void abrirWhatsappCredenciaisFornecedor()}
-                          disabled={
-                            abrindoWhatsapp || liberandoPortal || voltandoParaRascunho || aprovandoPedido
-                          }
-                        >
-                          {abrindoWhatsapp ? 'Abrindo...' : 'Enviar credenciais'}
-                        </Button>
-                      )}
                     <Button
                       type="button"
                       variant="outline"
-                      onClick={() => void aoSalvar(undefined, false)}
-                      disabled={salvando}
+                      name="voltar-para-rascunho"
+                      onClick={() => setConfirmandoVoltarRascunho(true)}
+                      disabled={voltandoParaRascunho || liberandoPortal || abrindoWhatsapp || aprovandoPedido}
                     >
-                      {salvando
-                        ? 'Salvando...'
-                        : podeConcluirPedido(form.status)
-                          ? 'Salvar rascunho'
-                          : 'Salvar'}
+                      {voltandoParaRascunho ? 'Voltando...' : 'Voltar para rascunho'}
                     </Button>
-                    {abaAtiva === 'dados-gerais' && (
-                      <BotaoPrimario type="button" onClick={avancarParaPagamento}>
-                        Avançar para pagamento
-                      </BotaoPrimario>
-                    )}
-                    {abaAtiva === 'pagamento' && (
-                      <BotaoPrimario type="button" onClick={avancarParaItens}>
-                        Avançar para itens
-                      </BotaoPrimario>
-                    )}
-                    {abaAtiva === 'itens' && podeConcluirPedido(form.status) && (
-                      <BotaoPrimario
-                        type="button"
-                        onClick={() => void aoSalvar(undefined, true)}
-                        disabled={salvando}
-                      >
-                        {salvando ? 'Salvando...' : 'Aprovar pedido'}
-                      </BotaoPrimario>
-                    )}
-                    {abaAtiva === 'avaliacao' && podeEditar && form.status === 'enviado' && (
-                      <BotaoPrimario
-                        type="button"
-                        onClick={() => {
-                          setErroAprovacao('')
-                          setMostrandoSenhaAprovacao(true)
-                        }}
-                        disabled={
-                          !anexosFornecedor.some(
-                            (a) =>
-                              a.tipoAnexo === 'documento_fornecedor' &&
-                              a.statusConferencia === 'aprovado'
-                          ) ||
-                          aprovandoPedido ||
-                          liberandoPortal ||
-                          voltandoParaRascunho
-                        }
-                      >
-                        Aprovar pedido
-                      </BotaoPrimario>
-                    )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      name="enviar-credenciais"
+                      onClick={() => void abrirWhatsappCredenciaisFornecedor()}
+                      disabled={abrindoWhatsapp || liberandoPortal || voltandoParaRascunho || aprovandoPedido}
+                    >
+                      {abrindoWhatsapp ? 'Abrindo...' : 'Enviar credenciais'}
+                    </Button>
                   </>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    name="enviar-ao-fornecedor"
+                    onClick={() => void liberarPortalFornecedor()}
+                    disabled={liberandoPortal || voltandoParaRascunho || aprovandoPedido}
+                  >
+                    {liberandoPortal ? 'Enviando...' : 'Enviar ao fornecedor'}
+                  </Button>
                 )}
-              </div>
-            </div>
+                <BotaoPrimario
+                  type="button"
+                  name="aprovar-pedido"
+                  onClick={() => {
+                    setErroAprovacao('')
+                    setMostrandoSenhaAprovacao(true)
+                  }}
+                  disabled={
+                    !anexosFornecedor.some((a) => a.tipoAnexo === 'documento_fornecedor' && a.statusConferencia === 'aprovado') ||
+                    aprovandoPedido ||
+                    liberandoPortal ||
+                    voltandoParaRascunho
+                  }
+                >
+                  Aprovar pedido (com senha)
+                </BotaoPrimario>
+              </>
+            ) : null}
           </div>
-        </form>
-      </CardPadrao>
+          {podeAlterar && podeEditar && form.status === 'enviado' && !anexosFornecedor.some((a) => a.tipoAnexo === 'documento_fornecedor' && a.statusConferencia === 'aprovado') ? (
+            <p className="mt-2 text-right text-xs text-muted-foreground">Para aprovar o pedido, aprove antes um documento do fornecedor nesta aba.</p>
+          ) : null}
+        </section>
+      ) : null}
+
+      <ModalCopiarPedido aberto={modalCopiarAberto} fornecedorPessoaId={form.fornecedorPessoaId} pedidoAtualId={idAtual} aoFechar={() => setModalCopiarAberto(false)} aoTrazer={(itens, origem) => void trazerItens(itens, origem)} />
+      <ModalTrazerSugestao
+        aberto={modalSugestaoAberto}
+        fornecedorPessoaId={form.fornecedorPessoaId}
+        idsNoPedido={form.itens.map((i) => i.produtoId).filter(Boolean)}
+        aoFechar={() => setModalSugestaoAberto(false)}
+        aoTrazer={(itens, origem) => void trazerItens(itens, origem)}
+      />
 
       <ModalConfirmacao
-        aberto={confirmacaoParcelasAberta}
-        titulo="Confirmar valores das parcelas"
-        mensagem={mensagemConfirmacaoParcelas}
-        textoConfirmar="Prosseguir"
-        textoCancelar="Cancelar"
-        aoConfirmar={() => void confirmarSalvarParcelas()}
-        aoCancelar={cancelarConfirmacaoParcelas}
+        aberto={confirmandoSaida}
+        titulo="Sair sem salvar?"
+        mensagem="Há alterações neste pedido que ainda não foram salvas. Se sair agora, elas se perdem."
+        textoConfirmar="Sair sem salvar"
+        textoCancelar="Continuar no pedido"
+        aoConfirmar={() => {
+          setConfirmandoSaida(false)
+          voltarParaLista()
+        }}
+        aoCancelar={() => setConfirmandoSaida(false)}
       />
+
+      <ModalConfirmacao
+        aberto={confirmandoLimparItens}
+        titulo="Limpar os itens"
+        mensagem={`Tirar ${itensPreenchidos === 1 ? 'o item' : `os ${itensPreenchidos} itens`} deste pedido? O fornecedor e os demais dados continuam.`}
+        textoConfirmar="Limpar itens"
+        textoCancelar="Cancelar"
+        aoConfirmar={() => {
+          setConfirmandoLimparItens(false)
+          setForm((f) => ({ ...f, itens: [] }))
+        }}
+        aoCancelar={() => setConfirmandoLimparItens(false)}
+      />
+
+      {imprimindo
+        ? createPortal(
+            <div className="documento-impressao">
+              <article className="mx-auto w-full bg-white p-0 text-[13px] leading-snug text-neutral-900">
+                <header className="flex items-start justify-between gap-4 border-b-2 border-neutral-900 pb-3">
+                  <div>
+                    <h1 className="text-2xl font-bold">{titulo}</h1>
+                    <p className="text-neutral-600">
+                      {rotuloStatusUi(statusExibido)} · impresso em {new Date().toLocaleDateString('pt-BR')}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-lg font-bold">{nomeFornecedor}</p>
+                    <p className="text-neutral-600">{[contexto?.fornecedor?.documento, contexto?.fornecedor?.cidade, contexto?.fornecedor?.telefone].filter(Boolean).join(' · ')}</p>
+                  </div>
+                </header>
+                <section className="grid grid-cols-2 gap-x-6 gap-y-1 border-b border-neutral-300 py-3">
+                  <p>
+                    <strong>Tipo de frete:</strong> {MODALIDADES.find((m) => m.value === form.modalidadeTransporte)?.label ?? 'Não informado'}
+                  </p>
+                  <p>
+                    <strong>Tipo de compra:</strong> {TIPOS_COMPRA.find((t) => t.value === form.tipoCompra)?.label ?? ''}
+                  </p>
+                  <p>
+                    <strong>Faturamento:</strong> {form.dataFaturamento ? formatarDataBr(form.dataFaturamento) : 'Não informado'}
+                  </p>
+                  <p>
+                    <strong>Previsão de entrega:</strong> {form.previsaoEntrega ? formatarDataBr(form.previsaoEntrega) : 'Não informada'}
+                  </p>
+                  {exibeDadosTransporte ? (
+                    <p className="col-span-2">
+                      <strong>Transportadora:</strong> {nomeTransportadora || 'Não informada'}
+                    </p>
+                  ) : null}
+                </section>
+                <table className="mt-3 w-full border-collapse text-[12px]">
+                  <thead>
+                    <tr className="border-b border-neutral-900 text-left">
+                      <th className="py-1 pr-2">Cód. forn.</th>
+                      <th className="py-1 pr-2">Produto</th>
+                      <th className="py-1 pr-2 text-right">Qtd.</th>
+                      <th className="py-1 pr-2">Un.</th>
+                      <th className="py-1 pr-2 text-right">Preço</th>
+                      <th className="py-1 pr-2 text-right">Desc.</th>
+                      <th className="py-1 text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {form.itens
+                      .filter((i) => i.produtoId)
+                      .map((item, indice) => {
+                        const { bruto, liquido } = calcularTotalItem(item)
+                        return (
+                          <tr key={indice} className="border-b border-neutral-300">
+                            <td className="py-1 pr-2">{item.codigoOriginal || '—'}</td>
+                            <td className="py-1 pr-2">
+                              {item.produtoNome}
+                              {item.produtoSku ? ` (SKU ${item.produtoSku})` : ''}
+                            </td>
+                            <td className="py-1 pr-2 text-right">{parseNum(item.quantidade).toLocaleString('pt-BR')}</td>
+                            <td className="py-1 pr-2">{item.unidade}</td>
+                            <td className="py-1 pr-2 text-right">{formatarMoeda(parseNum(item.precoUnitario))}</td>
+                            <td className="py-1 pr-2 text-right">{bruto - liquido > 0.004 ? formatarMoeda(bruto - liquido) : '—'}</td>
+                            <td className="py-1 text-right">{formatarMoeda(liquido)}</td>
+                          </tr>
+                        )
+                      })}
+                  </tbody>
+                </table>
+                <section className="mt-3 flex justify-between gap-6">
+                  <div>
+                    <p className="font-bold">Pagamento</p>
+                    {form.prazos.filter((p) => p.vencimento).length === 0 ? (
+                      <p>Prazos não informados.</p>
+                    ) : (
+                      montarPrazosParaPayload(form.prazos, form.rateioParcelas, totalLiquidoForm)?.map((p, indice, todas) => (
+                        <p key={p.numero}>
+                          {indice + 1} de {todas.length} · {formatarDataBr(p.vencimento)} · {formatarMoeda(p.valor)}
+                        </p>
+                      )) ?? <p>Prazos incompletos.</p>
+                    )}
+                  </div>
+                  <div className="min-w-[14rem]">
+                    <p className="flex justify-between">
+                      <span>Produtos</span>
+                      <span>{formatarMoeda(totais.produtos)}</span>
+                    </p>
+                    {totais.descontos > 0.004 ? (
+                      <p className="flex justify-between">
+                        <span>Descontos</span>
+                        <span>− {formatarMoeda(totais.descontos)}</span>
+                      </p>
+                    ) : null}
+                    {totais.outras > 0.004 ? (
+                      <p className="flex justify-between">
+                        <span>Outras despesas</span>
+                        <span>{formatarMoeda(totais.outras)}</span>
+                      </p>
+                    ) : null}
+                    {totais.frete > 0 ? (
+                      <p className="flex justify-between">
+                        <span>Frete</span>
+                        <span>{formatarMoeda(totais.frete)}</span>
+                      </p>
+                    ) : null}
+                    {totais.credito > 0 ? (
+                      <p className="flex justify-between">
+                        <span>Crédito</span>
+                        <span>− {formatarMoeda(totais.credito)}</span>
+                      </p>
+                    ) : null}
+                    <p className="mt-1 flex justify-between border-t border-neutral-900 pt-1 text-base font-bold">
+                      <span>Total</span>
+                      <span>{formatarMoeda(totais.liquido)}</span>
+                    </p>
+                  </div>
+                </section>
+                {form.observacoes ? (
+                  <section className="mt-3 border-t border-neutral-300 pt-2">
+                    <p className="font-bold">Observações</p>
+                    <p className="whitespace-pre-wrap">{form.observacoes}</p>
+                  </section>
+                ) : null}
+              </article>
+            </div>,
+            document.body
+          )
+        : null}
+
 
       <ModalConfirmacao
         aberto={confirmandoVoltarRascunho}
@@ -1791,6 +2161,7 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
           <Label htmlFor="motivo-cancelar-pedido">Motivo do cancelamento *</Label>
           <textarea
             id="motivo-cancelar-pedido"
+            name="motivo-cancelar-pedido"
             value={textoMotivoCancelamento}
             onChange={(e) => setTextoMotivoCancelamento(e.target.value)}
             rows={4}
@@ -2123,6 +2494,80 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
           aoConferirConcluida={() => void carregarPedidoNoForm(pedidoId)}
         />
       )}
+    </div>
+  )
+}
+
+
+/** Bloco numerado da tela: o número vira ✓ quando está completo e ! quando falta algo (com o texto do que falta). */
+function BlocoPedido({
+  numero,
+  titulo,
+  situacao,
+  etiqueta,
+  acoes,
+  children,
+}: {
+  numero: number
+  titulo: string
+  situacao: 'ok' | 'pendente' | 'neutro'
+  etiqueta?: string
+  acoes?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <section aria-label={titulo} className="rounded-xl border border-border bg-card p-4">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <span
+          aria-hidden="true"
+          className={cn(
+            'flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-bold',
+            situacao === 'ok' && 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
+            situacao === 'pendente' && 'bg-amber-500/20 text-amber-800 dark:text-amber-300',
+            situacao === 'neutro' && 'bg-muted text-muted-foreground'
+          )}
+        >
+          {situacao === 'ok' ? '✓' : situacao === 'pendente' ? '!' : numero}
+        </span>
+        <h2 className="text-base font-semibold">{titulo}</h2>
+        {situacao === 'pendente' && etiqueta ? (
+          <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-800 dark:text-amber-300">{etiqueta}</span>
+        ) : situacao === 'ok' ? (
+          <span className="sr-only">Completo</span>
+        ) : null}
+        {acoes ? <div className="ml-auto flex flex-wrap items-center gap-2 print:hidden">{acoes}</div> : null}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+/** Número do fornecedor à vista (pedido mínimo, crédito, pendências...), com "Ver" quando abre a lista. */
+function IndicadorFornecedor({ rotulo, valor, nome, alerta = false, aoVer }: { rotulo: string; valor: string; nome?: string; alerta?: boolean; aoVer?: () => void }) {
+  const conteudo = (
+    <>
+      <span className="block text-xs text-muted-foreground">{rotulo}</span>
+      <span className="flex items-baseline gap-1.5">
+        <strong className={cn('tabular-nums', alerta && 'text-amber-700 dark:text-amber-400')}>{valor}</strong>
+        {aoVer ? <span className="text-xs font-semibold text-primary">Ver</span> : null}
+      </span>
+    </>
+  )
+  const classes = 'rounded-md border border-border bg-muted/30 px-3 py-1.5 text-left text-sm'
+  return aoVer ? (
+    <button type="button" name={nome} aria-label={`${rotulo}: ${valor}. Ver`} className={cn(classes, 'hover:bg-accent')} onClick={aoVer}>
+      {conteudo}
+    </button>
+  ) : (
+    <div className={classes}>{conteudo}</div>
+  )
+}
+
+function LinhaResumo({ rotulo, valor, tom }: { rotulo: string; valor: string; tom?: 'negativo' | 'positivo' }) {
+  return (
+    <div className="flex justify-between gap-2">
+      <dt className="text-muted-foreground">{rotulo}</dt>
+      <dd className={cn('tabular-nums', tom === 'negativo' && 'text-destructive', tom === 'positivo' && 'text-emerald-700 dark:text-emerald-400')}>{valor}</dd>
     </div>
   )
 }

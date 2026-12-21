@@ -198,6 +198,7 @@ import { limparRegraPremiacao, validarRegraPremiacao } from '@/lib/rh/premiacoes
 import { ErroNcm, conferirNcmDoProduto, garantirNcmsDosProdutos, tratarNcms } from '@/lib/servidor/ncms'
 import { ACOES_DE_LEITURA_DA_SUGESTAO, ErroSugestao, tratarSugestaoCompras } from '@/lib/servidor/sugestao-compras'
 import { ErroCompras, STATUS_COMPROMETIDO, completarPedidoCompra, conferirAprovacaoPedido, tratarConfigCompras } from '@/lib/servidor/compras-gestao'
+import { ErroApoioPedidoCompra, ehRotaDeApoioPedidoCompra, recusaDoCreditoNoPedido, tratarApoioPedidoCompra } from '@/lib/servidor/pedido-compra-apoio'
 import { rotuloStatusUi } from '@/lib/status-pedido-compra'
 import { pedidosComEsperaVencida, semValorParaReceber, voltarPedidosComEsperaVencida, voltouDoCaixaPorPrazo } from '@/lib/servidor/espera-pagamento'
 import {
@@ -1046,6 +1047,37 @@ async function rotaEspecial(
     }
   }
 
+  // Pedido de compra: dados de apoio da tela (resumo do fornecedor, histórico do produto, estoque,
+  // pendências e créditos do fornecedor). Ver lib/servidor/pedido-compra-apoio.ts.
+  const apoioPedidoCompra = ehRotaDeApoioPedidoCompra(metodo, segmentos)
+  if (apoioPedidoCompra) {
+    try {
+      const resposta =
+        apoioPedidoCompra === 'leitura'
+          ? tratarApoioPedidoCompra(await lerBanco(), metodo, segmentos, corpo, params, usuario)
+          : await alterarBanco((banco) => tratarApoioPedidoCompra(banco, metodo, segmentos, corpo, params, usuario))
+      return json(resposta.corpo, resposta.status ?? 200)
+    } catch (falha) {
+      if (falha instanceof ErroApoioPedidoCompra) return erro(falha.message, falha.status)
+      throw falha
+    }
+  }
+
+  // Pedido de compra com crédito do fornecedor: o crédito tem de ser dele e caber no saldo.
+  if (segmentos[0] === 'pedidos-compra' && !segmentos[2] && ['POST', 'PUT', 'PATCH'].includes(metodo) && (metodo === 'POST' ? !segmentos[1] : !!segmentos[1])) {
+    // Vale o pedido como vai ficar: mudar só o valor usado (ou o fornecedor) de um pedido que já tem crédito também é conferido.
+    const mexeNoCredito = ['creditoFornecedorId', 'creditoAplicado', 'fornecedorPessoaId'].some((campo) => campo in corpo)
+    if (mexeNoCredito) {
+      const banco = await lerBanco()
+      const atual = segmentos[1] ? colecao(banco, 'pedidosCompra').find((p) => p.id === segmentos[1]) : undefined
+      const comoFica: Record<string, unknown> & { id: string } = { ...(atual ?? {}), ...corpo, id: String(atual?.id ?? '') }
+      if (comoFica.creditoFornecedorId) {
+        const recusa = recusaDoCreditoNoPedido(banco, comoFica)
+        if (recusa) return erro(recusa, 409)
+      }
+    }
+  }
+
   // Pedido de compra: a aprovação confere o limite de compras do mês e a alçada.
   if (segmentos[0] === 'pedidos-compra' && segmentos[1] && !['pendencias-fornecedor', 'creditos-fornecedor'].includes(segmentos[1])) {
     // Aprovar por POST, PUT ou PATCH passa sempre pela mesma conferência (o "aprovar" genérico do CRUD pulava o limite).
@@ -1083,7 +1115,8 @@ async function rotaEspecial(
         }
         // Limite do cargo de quem aprova (Limites e funções do cargo).
         const limiteCompra = limiteValorDaPessoa(banco, usuario, 'pedidoCompra')
-        const valorDoPedido = Number(comoFica.totalLiquido) || Number(comoFica.totalPedido) || 0
+        // O limite olha o valor da compra, antes do crédito do fornecedor: usar crédito não deixa aprovar um pedido maior.
+        const valorDoPedido = (Number(comoFica.totalLiquido) || Number(comoFica.totalPedido) || 0) + Math.max(0, Number(comoFica.creditoAplicado) || 0)
         if (limiteCompra != null && passaDoLimiteValor(valorDoPedido, limiteCompra)) {
           return { erro: `Pedido de compra nº ${pedido.numero}: ${mensagemLimite('pedidoCompra', valorDoPedido, limiteCompra)}`, status: 403 }
         }

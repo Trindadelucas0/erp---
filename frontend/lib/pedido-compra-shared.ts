@@ -77,6 +77,7 @@ export type EntradaFornecedor = {
 
 export type HistoricoCompra = {
   pedidoNumero: number
+  fornecedorPessoaId?: string
   fornecedorNome: string
   data: string
   quantidade: number
@@ -93,6 +94,10 @@ export type ContextoFornecedor = {
   historicoComprasProduto: HistoricoCompra[]
   prazosPagamentoFornecedor?: number[]
   modalidadeTransportePadrao?: string | null
+  /** Valor mínimo de um pedido para este fornecedor (cadastro do fornecedor); null = sem mínimo. */
+  pedidoMinimo?: number | null
+  prazoEntregaDias?: number | null
+  fornecedor?: { id: string; nome: string; razaoSocial: string; documento: string; cidade: string; telefone: string }
 }
 
 export type ModoPedidoCompra = 'novo' | 'visualizar' | 'editar'
@@ -366,7 +371,8 @@ export function formatarDataIso(iso: string | Date | null | undefined): string {
 }
 
 export function formatarMoeda(v: number) {
-  return v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+  // Registro antigo sem o valor gravado mostra R$ 0,00 em vez de derrubar a tela.
+  return (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 }
 
 export function formatarData(iso: string) {

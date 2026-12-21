@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState, type FocusEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type FocusEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Search, X } from 'lucide-react'
 import { Label } from '@/components/ui/label'
@@ -70,6 +70,9 @@ export function ComboboxPessoa({
   const inputRowRef = useRef<HTMLDivElement>(null)
   const listaRef = useRef<HTMLUListElement>(null)
   const instanciaId = useInstanciaDropdownCatalogo()
+  // Rótulo ligado ao campo e nome estável ("busca-fornecedor", "busca-transportadora").
+  const idCampo = useId()
+  const nomeCampo = rotulo.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'pessoa'
 
   const selecionado = pessoas.find((p) => p.id === valor) ?? null
 
@@ -217,7 +220,7 @@ export function ComboboxPessoa({
 
   return (
     <div className="space-y-2" ref={containerRef}>
-      <Label>
+      <Label htmlFor={idCampo}>
         {rotulo}
         {obrigatorio ? ' *' : ''}
       </Label>
@@ -225,6 +228,8 @@ export function ComboboxPessoa({
         <div ref={inputRowRef} className="relative flex gap-1">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <input
+            id={idCampo}
+            name={`busca-${nomeCampo}`}
             type="text"
             value={aberto ? busca : textoExibido}
             onChange={(e) => {
