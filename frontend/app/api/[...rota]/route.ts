@@ -197,7 +197,7 @@ import { ErroNcm, conferirNcmDoProduto, garantirNcmsDosProdutos, tratarNcms } fr
 import { ErroSugestao, tratarSugestaoCompras } from '@/lib/servidor/sugestao-compras'
 import { ErroCompras, STATUS_COMPROMETIDO, completarPedidoCompra, conferirAprovacaoPedido, tratarConfigCompras } from '@/lib/servidor/compras-gestao'
 import { rotuloStatusUi } from '@/lib/status-pedido-compra'
-import { pedidosComEsperaVencida, voltarPedidosComEsperaVencida, voltouDoCaixaPorPrazo } from '@/lib/servidor/espera-pagamento'
+import { pedidosComEsperaVencida, semValorParaReceber, voltarPedidosComEsperaVencida, voltouDoCaixaPorPrazo } from '@/lib/servidor/espera-pagamento'
 import {
   COLECOES_DE_TITULO,
   FILTROS_DE_TITULO,
@@ -1444,6 +1444,8 @@ async function rotaEspecial(
         const fechado = pedidoAguardandoPagamento(colecao(banco, 'pedidosVenda'), o)
         if ((o.status ?? 'em_aberto') !== 'em_aberto' && !fechado) return erro(`O orçamento nº ${o.numero} já foi recebido ou fechado.`, 409)
         if (!fechado) {
+          const semValor = semValorParaReceber(o)
+          if (semValor) return erro(semValor, 409)
           const vencido = orcamentoVencido(o)
           if (vencido) return erro(vencido, 409)
         }
@@ -1535,6 +1537,7 @@ async function rotaEspecial(
         if (!o) return erro('Orçamento não encontrado.', 404)
         const fechado = pedidoAguardandoPagamento(colecao(banco, 'pedidosVenda'), o)
         if ((o.status ?? 'em_aberto') !== 'em_aberto' && !fechado) return erro(`O orçamento nº ${o.numero} já foi recebido ou fechado.`, 409)
+        if (!fechado && semValorParaReceber(o)) return erro(semValorParaReceber(o), 409)
         if ((Number(o.creditoUsado) || 0) > 0) return erro('Este orçamento usa crédito do cliente: o recebimento é só no caixa.', 409)
         if (travaDoPixNoOrcamento(banco, o)) return erro('Este orçamento já tem um Pix enviado ao cliente. Cancele o Pix antes de gerar o link de cartão.', 409)
         const configDoLink = situacaoDoLinkCartao(banco)
@@ -1596,7 +1599,8 @@ async function rotaEspecial(
       // Em aberto: orçamentos ainda não fechados e pedidos que o vendedor fechou e o cliente não pagou.
       // O que voltou a orçamento pelo prazo de pagamento é do vendedor até ele fechar de novo.
       const orcamentos = colecao(banco, 'orcamentos')
-        .filter((o) => ((o.status ?? 'em_aberto') === 'em_aberto' && !voltouDoCaixaPorPrazo(o)) || pedidoAguardandoPagamento(pedidos, o))
+        // Rascunho sem itens ou zerado não tem o que receber: fica só com o vendedor.
+        .filter((o) => ((o.status ?? 'em_aberto') === 'em_aberto' && !voltouDoCaixaPorPrazo(o) && !semValorParaReceber(o)) || pedidoAguardandoPagamento(pedidos, o))
         .sort((a, b) => Number(b.numero) - Number(a.numero))
         .map((o) => ({
           id: o.id,
@@ -1672,6 +1676,9 @@ async function rotaEspecial(
         const resultado = await alterarBanco((banco) => {
           const o = colecao(banco, 'orcamentos').find((x) => x.id === id)
           if (!o) return { erro: 'Orçamento não encontrado.', status: 404 }
+          // Sem itens ou zerado: não há o que receber (nem pedido a gerar).
+          const semValor = (o.status ?? 'em_aberto') === 'em_aberto' ? semValorParaReceber(o) : ''
+          if (semValor) return { erro: semValor, status: 409 }
           // Pagamento dividido (2 a 3 formas): cada parte é conferida em conferirPartes, sobre o
           // total geral do orçamento (sem o acréscimo de parcelas do crédito).
           const corpoPartes = Array.isArray(corpo.pagamentos) ? (corpo.pagamentos as Record<string, unknown>[]) : []
@@ -2127,6 +2134,8 @@ async function rotaEspecial(
         orcamento.updatedAt = new Date().toISOString()
       }
       if (acao === 'finalizar' && !orcamento.pedidoVenda) {
+        const semValor = semValorParaReceber(orcamento)
+        if (semValor) return { erro: semValor, status: 409 }
         const conferido = conferirDesconto(banco, orcamento, limiteDaPessoa(banco, usuario), corpo.liberacao)
         if ('erro' in conferido) return { falhaDesconto: conferido }
         const semObservacao = semObservacaoInterna(orcamento)

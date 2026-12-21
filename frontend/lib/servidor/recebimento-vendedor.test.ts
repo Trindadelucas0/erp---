@@ -34,7 +34,7 @@ const orcamento = (id: string, numero: number, extra: Record<string, unknown> = 
   condicaoPagamento: 'pix',
   prazoEntrega: 'a_retirar',
   total: 100,
-  itens: [],
+  itens: [{ id: 'it1', descricao: 'Item de teste', quantidade: 1, precoUnitario: 100 }],
   ...extra,
 })
 const cobranca = (id: string, orcamentoId: string, criadoPorId: string, extra: Record<string, unknown> = {}) => ({

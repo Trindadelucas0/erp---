@@ -32,6 +32,17 @@ export function voltouDoCaixaPorPrazo(orcamento: Registro): boolean {
   return (orcamento.status ?? 'em_aberto') === 'em_aberto' && !!orcamento.voltouDoRecebimento
 }
 
+/**
+ * Por que o orçamento não tem o que receber ('' = tem): sem itens ou com total zerado. Orçamento
+ * assim é rascunho do vendedor: não aparece no caixa, não fecha pedido e não recebe pagamento.
+ */
+export function semValorParaReceber(orcamento: Registro): string {
+  const itens = Array.isArray(orcamento.itens) ? orcamento.itens.length : 0
+  if (!itens) return `O orçamento nº ${orcamento.numero} não tem itens. Inclua os produtos antes de fechar ou receber.`
+  if (!((Number(orcamento.total) || 0) > 0)) return `O orçamento nº ${orcamento.numero} está com o total zerado. Confira os itens antes de fechar ou receber.`
+  return ''
+}
+
 /** Pedidos fechados, sem nenhum recebimento, com o prazo de espera vencido. */
 export function pedidosComEsperaVencida(banco: Banco, agora: Date): Registro[] {
   const horas = normalizarParametrosVendas(banco.parametrosVendas).horasEsperaPagamento

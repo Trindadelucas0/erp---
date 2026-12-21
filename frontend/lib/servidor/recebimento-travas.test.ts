@@ -32,7 +32,7 @@ const orcamento = (id: string, numero: number, extra: Record<string, unknown> = 
   condicaoPagamento: 'pix',
   prazoEntrega: 'a_retirar',
   total: 100,
-  itens: [],
+  itens: [{ id: 'it1', descricao: 'Item de teste', quantidade: 1, precoUnitario: 100 }],
   ...extra,
 })
 const cobranca = (id: string, orcamentoId: string, valor: number, extra: Record<string, unknown> = {}) => ({
@@ -81,6 +81,9 @@ function bancoDeTeste() {
       // Última peça: o5 já está com Pix na mão do cliente; o6 quer a mesma peça.
       orcamento('o5', 5, { itens: [{ produtoId: 'pe', codigo: '900', descricao: 'Peça única', quantidade: 1 }] }),
       orcamento('o6', 6, { itens: [{ produtoId: 'pe', codigo: '900', descricao: 'Peça única', quantidade: 1 }] }),
+      // Rascunhos: o7 sem itens e sem valor; o8 com item de quantidade zero (total zerado).
+      orcamento('o7', 7, { clienteNome: '', total: 0, itens: [] }),
+      orcamento('o8', 8, { total: 0, itens: [{ id: 'it1', descricao: 'Item de teste', quantidade: 0, precoUnitario: 100 }] }),
     ],
     produtos: [{ id: 'pe', sku: '900', nomeVenda: 'Peça única', estoque: 1 }],
     pedidosVenda: [],
@@ -201,5 +204,22 @@ describe('travas do recebimento', () => {
     expect(de('o1')).toMatchObject({ pixSituacao: 'paga', vencido: false })
     expect(de('o2')).toMatchObject({ pixSituacao: 'ativa', vencido: false })
     expect(de('o3')).toMatchObject({ pixSituacao: null, vencido: true })
+  })
+
+  it('orçamento sem itens ou zerado: não aparece no caixa, não recebe e não fecha pedido', async () => {
+    const lista = (await chamar('caixa', 'GET', '/receber-pagamento/a-receber')).json.orcamentos as { id: string }[]
+    expect(lista.map((o) => o.id)).not.toContain('o7')
+    expect(lista.map((o) => o.id)).not.toContain('o8')
+    const semItens = await chamar('caixa', 'POST', '/receber-pagamento/orcamentos/o7', { formaPagamento: 'pix', origem: 'caixa' })
+    expect(semItens.status).toBe(409)
+    expect(semItens.mensagem).toMatch(/orçamento nº 7 não tem itens/)
+    const zerado = await chamar('caixa', 'POST', '/receber-pagamento/orcamentos/o8', { formaPagamento: 'dinheiro', origem: 'caixa' })
+    expect(zerado.status).toBe(409)
+    expect(zerado.mensagem).toMatch(/orçamento nº 8 está com o total zerado/)
+    const fechar = await chamar('vend', 'POST', '/orcamentos/o7/finalizar', {})
+    expect(fechar.status).toBe(409)
+    expect(fechar.mensagem).toMatch(/não tem itens/)
+    for (const id of ['o7', 'o8']) expect(noBanco('orcamentos').find((o) => o.id === id)!.status).toBe('em_aberto')
+    expect(noBanco('pedidosVenda')).toHaveLength(0)
   })
 })
