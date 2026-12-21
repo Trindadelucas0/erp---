@@ -11,6 +11,7 @@ import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { Abas } from '@/components/ui/abas'
 import { Button } from '@/components/ui/button'
 import { CardPadrao } from '@/components/ui/card-padrao'
+import { CardPainelCliente } from '@/components/entregas/card-painel-cliente'
 import { Modal } from '@/components/ui/modal'
 import { TituloPagina } from '@/components/ui/titulo-pagina'
 import { classesCampo } from '@/components/ui/classes-campo'
@@ -343,6 +344,23 @@ function Conteudo() {
                           {p.etapa === 'separado' && (
                             <Button
                               type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={ocupado !== null}
+                              aria-label={`Chamar no painel o pedido ${nomeP(p)}`}
+                              onClick={() =>
+                                void executar(p.id, async () => {
+                                  await clienteHttp.post(`/logistica/pedidos/${p.id}/chamar-painel`, {})
+                                  return `Pedido nº ${nomeP(p)} chamado de novo no painel do cliente.`
+                                })
+                              }
+                            >
+                              Chamar no painel
+                            </Button>
+                          )}
+                          {p.etapa === 'separado' && (
+                            <Button
+                              type="button"
                               size="sm"
                               disabled={ocupado !== null}
                               aria-label={`Entregar ao cliente o pedido ${nomeP(p)}`}
@@ -365,6 +383,8 @@ function Conteudo() {
           </div>
         </CardPadrao>
       )}
+
+      {aba === 'balcao' && <CardPainelCliente />}
 
       <Modal
         aberto={!!agendando}

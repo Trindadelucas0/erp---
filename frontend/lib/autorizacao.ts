@@ -150,6 +150,7 @@ export const ROTAS_COM_CONFERENCIA_PROPRIA = new Set([
   'portal-fornecedor',
   'link-cartao-publico',
   'orcamento-cliente',
+  'painel-pedidos',
   'portal-contratado',
   'terminal-ponto',
   'ponto-celular',

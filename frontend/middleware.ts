@@ -6,7 +6,7 @@ import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 import { origemVistaPeloNavegador } from '@/lib/origem-requisicao'
 
-const ROTAS_PUBLICAS = ['/login', '/assinatura', '/portal-fornecedor', '/uploads', '/terminal-ponto', '/ponto-celular', '/admissao', '/orcamento-cliente', '/pagar-link', '/coletor-app', '/manifest.webmanifest', '/icones-app', '/icon.svg']
+const ROTAS_PUBLICAS = ['/login', '/assinatura', '/portal-fornecedor', '/uploads', '/terminal-ponto', '/ponto-celular', '/admissao', '/orcamento-cliente', '/painel-pedidos','/pagar-link', '/coletor-app', '/manifest.webmanifest', '/icones-app', '/icon.svg']
 
 /** Cookie corrompido (ex.: "%" solto) vale como "sem login", em vez de derrubar a página com erro 500. */
 function decodificar(valor: string): string | undefined {

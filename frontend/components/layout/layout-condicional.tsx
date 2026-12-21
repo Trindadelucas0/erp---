@@ -23,7 +23,7 @@ const LayoutColetor = dynamic(
 )
 
 const ROTAS_SEM_LAYOUT = ['/login']
-const PREFIXOS_SEM_LAYOUT = ['/portal-fornecedor', '/terminal-ponto', '/ponto-celular', '/comprovante-ponto', '/admissao/', '/orcamento-cliente/', '/pagar-link/']
+const PREFIXOS_SEM_LAYOUT = ['/portal-fornecedor', '/terminal-ponto', '/ponto-celular', '/comprovante-ponto', '/admissao/', '/orcamento-cliente/', '/painel-pedidos/','/pagar-link/']
 
 type Props = {
   children: React.ReactNode

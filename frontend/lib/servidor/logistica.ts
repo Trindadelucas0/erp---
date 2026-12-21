@@ -48,6 +48,7 @@ import {
 import { arredQtd } from '@/lib/missoes-separacao'
 import { sugerirEnderecoGuarda } from '@/lib/servidor/wms-operacoes'
 import { hojeDataCivil, retiradaVencida } from '@/lib/entrega-agendada'
+import { chamarNoPainel, gerarTokenDoPainel, tokenDoPainel } from '@/lib/servidor/painel-cliente'
 
 const MENSAGEM_TOTEM_RETIRADA_VENCIDA = 'O prazo para retirar este pedido venceu. Procure o balcão.'
 
@@ -950,6 +951,12 @@ export function tratarLogistica(
     return { corpo: { pedidos } }
   }
 
+  // Painel do cliente (TV): o link é um só para a loja; gerar outro derruba o anterior.
+  if (rota === 'painel-cliente' && !id) {
+    if (metodo === 'GET') return { corpo: { token: tokenDoPainel(banco) } }
+    if (metodo === 'POST') return { corpo: { token: gerarTokenDoPainel(banco, usuario) }, status: 201 }
+  }
+
   if (metodo === 'GET' && rota === 'colaboradores') {
     return { corpo: { separacao: situacaoDosColaboradores(banco, 'separacao'), entrega: situacaoDosColaboradores(banco, 'entrega') } }
   }
@@ -973,6 +980,11 @@ export function tratarLogistica(
       pedido.avisoLogistica = null
       const numeros = criarSeparacaoDoPedido(banco, pedido, usuario)
       return { corpo: { pedido: resumoPedido(banco, pedido), separacoes: numeros }, status: 201 }
+    }
+    if (metodo === 'POST' && acao === 'chamar-painel') {
+      if (etapaDoPedido(pedido) !== 'separado') throw new ErroLogistica('Só dá para chamar no painel um pedido que já está separado.', 409)
+      if (modalidadeDoPedido(pedido.prazoEntrega) === 'entregar') throw new ErroLogistica('Pedido de entrega não aparece no painel do cliente.', 409)
+      return { corpo: { chamadoEm: chamarNoPainel(pedido, usuario) } }
     }
     if (metodo === 'POST' && acao === 'entregue') {
       if (etapaDoPedido(pedido) !== 'saiu_para_entrega') throw new ErroLogistica('Só confirma a entrega de pedido que saiu para entrega.', 409)

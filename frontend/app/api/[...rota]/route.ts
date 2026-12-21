@@ -91,6 +91,7 @@ import {
 } from '@/lib/servidor/recebimento'
 import { calcularRecebiveisCartao, rotuloCartao, type RecebiveisCartao } from '@/lib/financeiro/recebimento-cartao'
 import { ErroLogistica, iniciarLogistica, separacaoPendente, tratarLogistica, tratarRequisicoes } from '@/lib/servidor/logistica'
+import { tratarPainelPublico } from '@/lib/servidor/painel-cliente'
 import { tratarMissoesSeparacao } from '@/lib/servidor/missoes-separacao'
 import { consultaRapida } from '@/lib/servidor/consulta-coletor'
 import { gravarPresenca, lerAparelho, listarColetores, marcarColetorVisto, presencaPrecisaGravar } from '@/lib/servidor/coletores'
@@ -2665,6 +2666,12 @@ async function tratarRequisicao(req: NextRequest, contexto: { params: Promise<{ 
     const orcamento = colecao(bancoPublico, 'orcamentos').find((o) => o.tokenCliente === token)
     if (!orcamento) return erro('Este link de orçamento não existe ou foi desativado.', 404)
     return json({ documento: montarDocumentoOrcamento(bancoPublico, orcamento) })
+  }
+
+  // Painel do cliente (TV da loja): sem login, pelo token do link. Só número e nome curto do pedido.
+  if (segmentos[0] === 'painel-pedidos') {
+    const r = await tratarPainelPublico(req.method, segmentos)
+    return json(r.corpo, r.status)
   }
 
   const banco = await lerBanco()
