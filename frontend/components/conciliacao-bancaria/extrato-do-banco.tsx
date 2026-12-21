@@ -109,7 +109,7 @@ export function ExtratoDoBanco({ contaEmpresaId, dataDe, dataAte, podeEditar, ao
   return (
     <CardPadrao compacto>
       <div data-extrato-do-banco className="flex flex-wrap items-center gap-x-6 gap-y-3">
-        <div className="flex min-w-[220px] flex-1 items-center gap-3">
+        <div className="flex min-w-[min(220px,100%)] flex-1 items-center gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground" aria-hidden>
             <Landmark className="h-5 w-5" />
           </span>

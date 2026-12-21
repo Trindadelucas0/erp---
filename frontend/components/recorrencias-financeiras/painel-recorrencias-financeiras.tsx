@@ -330,7 +330,7 @@ export function PainelRecorrenciasFinanceiras() {
 
       <CardPadrao titulo="Regras ativas" descricao="Lista de recorrências de serviços e consumo.">
         <div className="mb-3 flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[16rem] flex-1">
+          <div className="relative min-w-[min(16rem,100%)] flex-1">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               className="pl-8"

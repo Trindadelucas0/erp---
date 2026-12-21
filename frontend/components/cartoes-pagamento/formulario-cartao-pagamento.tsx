@@ -534,7 +534,7 @@ export function FormularioCartaoPagamento({
           </div>
           <div className="space-y-2 sm:col-span-2">
             <div className="flex flex-wrap items-end gap-2">
-              <div className="min-w-[220px] flex-1">
+              <div className="min-w-[min(220px,100%)] flex-1">
                 <SelectPadrao
                   id="adquirente-cartao"
                   rotulo="Adquirente / Operadora"
@@ -569,7 +569,7 @@ export function FormularioCartaoPagamento({
             )}
             {novaAdquirenteAberta && (
               <div className="flex flex-wrap items-end gap-2 rounded-md border border-border bg-muted/40 p-3">
-                <div className="min-w-[220px] flex-1">
+                <div className="min-w-[min(220px,100%)] flex-1">
                   <InputPadrao
                     rotulo="Nome da nova adquirente"
                     name="nome-nova-adquirente"

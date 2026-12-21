@@ -807,7 +807,7 @@ function ConteudoDaPaginaDeFuncionarios() {
         }
       >
         <div className="mb-4 flex flex-wrap items-center gap-3">
-          <div className="min-w-64 flex-1">
+          <div className="min-w-[min(16rem,100%)] flex-1">
             <CampoBuscaLista
               nomeCampo="busca-lista-funcionarios"
               value={busca}

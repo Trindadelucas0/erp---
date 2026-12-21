@@ -259,7 +259,7 @@ export function ConteudoContas() {
           <p role="status" className="mt-1 text-sm">
             Conta que recebe: {contaPixNome || 'nenhuma'}. Chave Pix: {chavePixGravada || 'nenhuma'}.
           </p>
-          <Link href="/configuracoes?aba=integracoes&secao=boleto" className="mt-2 inline-block text-sm font-medium text-primary underline underline-offset-4">
+          <Link href="/configuracoes?aba=integracoes&secao=boleto" className="mt-2 inline-block text-sm font-medium text-primary underline underline-offset-4 max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">
             Abrir Bancos para alterar o Pix
           </Link>
           {(gravadaInativa || gravadaSumiu) && (
@@ -271,7 +271,7 @@ export function ConteudoContas() {
         </section>
 
         <div className="flex flex-wrap gap-2">
-          <div className="relative min-w-[220px] flex-1">
+          <div className="relative min-w-[min(220px,100%)] flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               className="pl-9"

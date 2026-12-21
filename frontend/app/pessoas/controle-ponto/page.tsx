@@ -258,7 +258,7 @@ function ConteudoPonto() {
         }
       >
         {abasVisiveis.length > 1 && (
-          <div role="tablist" aria-label="Partes do controle de ponto" className="-mt-1 mb-4 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-border print:hidden">
+          <div role="tablist" aria-label="Partes do controle de ponto" className="-mt-1 mb-4 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-border max-sm:flex-wrap print:hidden">
             {abasVisiveis.map((a) => (
               <button
                 key={a.chave}
@@ -289,7 +289,7 @@ function ConteudoPonto() {
             <div className="flex flex-wrap items-end gap-3 print:hidden">
               <SeletorCompetencia valor={competencia} aoMudar={setCompetencia} />
               <SelectNativo
-                className="min-w-64"
+                className="min-w-[min(16rem,100%)]"
                 rotulo="Funcionário"
                 name="funcionarioDetalhe"
                 valor={funcionarioId}

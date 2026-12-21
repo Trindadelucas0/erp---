@@ -457,7 +457,7 @@ function ConteudoContratacao() {
                 Link do contratado (vale até {dataBr(form.linkExpiraEm ?? '')})
               </label>
               <div className="flex flex-wrap gap-2">
-                <input id="link-contratado" name="link-contratado" readOnly value={linkDoContratado} className="min-w-0 flex-1 rounded-md border border-border bg-muted/40 px-2 py-1 font-mono text-xs" onFocus={(e) => e.target.select()} />
+                <input id="link-contratado" name="link-contratado" readOnly value={linkDoContratado} className="min-w-0 flex-1 max-sm:basis-full rounded-md border border-border bg-muted/40 px-2 py-1 font-mono text-xs" onFocus={(e) => e.target.select()} />
                 <Button type="button" size="sm" variant="outline" name="copiar-link" onClick={() => void copiar(linkDoContratado)}>
                   {linkCopiado ? 'Copiado' : 'Copiar link'}
                 </Button>

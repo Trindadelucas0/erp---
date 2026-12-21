@@ -192,7 +192,7 @@ export function PainelParametrosBoleto() {
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground" aria-hidden>
                       <Landmark className="h-5 w-5" />
                     </span>
-                    <div className="min-w-[200px] flex-1">
+                    <div className="min-w-[min(200px,100%)] flex-1">
                       <p className="font-medium">{item.nome}</p>
                       <p className="text-sm text-muted-foreground">
                         {rotuloBancoParametro(item.banco)} · {rotuloAmbienteParametro(item.ambiente)}
@@ -204,7 +204,7 @@ export function PainelParametrosBoleto() {
                         <p className="text-sm font-medium text-amber-800 dark:text-amber-300">Homologação: ambiente de testes, não movimenta dinheiro de verdade.</p>
                       )}
                     </div>
-                    <div className="min-w-[200px] flex-1 text-sm">
+                    <div className="min-w-[min(200px,100%)] flex-1 text-sm">
                       <p
                         className={cn(
                           'font-medium',

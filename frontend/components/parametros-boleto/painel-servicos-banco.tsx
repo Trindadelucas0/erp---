@@ -597,7 +597,7 @@ function ServicoExtrato({ conexoes, podeEditar, aoMudar, aoEditarBanco }: Props)
             const semConta = !banco.contaId
             return (
               <li key={banco.id} data-extrato-banco={banco.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-3">
-                <label htmlFor={`servico-extrato-${banco.id}`} className="flex min-w-[220px] flex-1 cursor-pointer items-center gap-2 text-sm">
+                <label htmlFor={`servico-extrato-${banco.id}`} className="flex min-w-[min(220px,100%)] flex-1 cursor-pointer items-center gap-2 text-sm">
                   <input
                     id={`servico-extrato-${banco.id}`}
                     name={`servicoExtrato-${banco.id}`}

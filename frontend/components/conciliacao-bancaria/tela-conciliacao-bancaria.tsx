@@ -326,7 +326,7 @@ export function TelaConciliacaoBancaria() {
           <SelectPadrao rotulo="Tipo de lançamento" valor={tipo} aoMudar={setTipo} opcoes={[{ value: '', label: 'Todos' }, { value: 'credito', label: 'Crédito' }, { value: 'debito', label: 'Débito' }]} />
           <SelectPadrao rotulo="Status da conciliação" valor={status} aoMudar={setStatus} opcoes={[{ value: '', label: 'Todos' }, { value: 'conciliado', label: 'Conciliado' }, { value: 'pendente', label: 'Pendente' }, { value: 'nao_identificado', label: 'Não identificado' }, { value: 'nao_encontrado', label: 'Não encontrado' }]} />
         </div>
-        <div className="mt-4 flex justify-end gap-2">
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
           <Button variant="outline" onClick={() => { setTipo(''); setStatus(''); setResultado(VAZIO) }}>Limpar</Button>
           <BotaoPrimario onClick={buscar} disabled={carregando}><Search className="mr-2 size-4" />Buscar</BotaoPrimario>
         </div>
@@ -363,7 +363,7 @@ export function TelaConciliacaoBancaria() {
       </CardPadrao>
 
       {modalLancamento && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 max-sm:items-start max-sm:overflow-y-auto">
           <CardPadrao className="w-full max-w-xl" titulo="Novo lançamento" descricao="Cria o título e a baixa na conta selecionada." permitirOverflow>
             {linhaDoLancamento && (
               <p className="mb-3 rounded-md border-2 border-border p-2 text-sm">
@@ -379,7 +379,7 @@ export function TelaConciliacaoBancaria() {
               <label className="space-y-1 text-sm">Documento<Input value={form.documento} onChange={(e) => setForm((f) => ({ ...f, documento: e.target.value }))} /></label>
               <label className="space-y-1 text-sm">Histórico<Input value={form.historico} onChange={(e) => setForm((f) => ({ ...f, historico: e.target.value }))} /></label>
             </div>
-            <div className="mt-4 flex justify-end gap-2"><Button variant="outline" onClick={() => setModalLancamento(false)}>Cancelar</Button><BotaoPrimario onClick={salvarLancamento} disabled={salvandoLancamento || !form.planoFinanceiroId || !form.valor || !form.historico}>Salvar e baixar</BotaoPrimario></div>
+            <div className="mt-4 flex flex-wrap justify-end gap-2"><Button variant="outline" onClick={() => setModalLancamento(false)}>Cancelar</Button><BotaoPrimario onClick={salvarLancamento} disabled={salvandoLancamento || !form.planoFinanceiroId || !form.valor || !form.historico}>Salvar e baixar</BotaoPrimario></div>
           </CardPadrao>
         </div>
       )}

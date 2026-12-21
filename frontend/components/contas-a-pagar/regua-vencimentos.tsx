@@ -69,7 +69,7 @@ export function ReguaVencimentos({ regua, grupoAtivo, aoEscolher, filtrado = fal
               aria-pressed={ativo}
               onClick={() => aoEscolher(ativo ? '' : g.id)}
               className={cn(
-                'min-w-0 rounded-lg border border-transparent px-2.5 py-2 text-left transition-colors hover:bg-muted/60',
+                'min-w-0 rounded-lg border border-transparent px-2.5 py-2 text-left transition-colors hover:bg-muted/60 max-sm:px-1.5',
                 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
                 ativo && 'border-border bg-muted/60'
               )}
@@ -78,7 +78,7 @@ export function ReguaVencimentos({ regua, grupoAtivo, aoEscolher, filtrado = fal
                 <i aria-hidden className={cn('size-2 shrink-0 rounded-[2px]', COR_DO_GRUPO[g.id].fundo)} />
                 {nomes?.[g.id] ?? g.nome}
               </span>
-              <span className="mt-0.5 block truncate font-mono text-[17px] font-medium tabular-nums">{formatarMoedaBr(regua[g.id].valor)}</span>
+              <span className="mt-0.5 block truncate font-mono text-[17px] font-medium tabular-nums max-sm:whitespace-normal max-sm:text-[15px] max-sm:tracking-tight max-[374px]:text-[13px]">{formatarMoedaBr(regua[g.id].valor)}</span>
               <span className="block text-xs text-muted-foreground">
                 {contagem(regua[g.id].quantidade)}
                 {ativo ? ' · filtro ativo' : ''}

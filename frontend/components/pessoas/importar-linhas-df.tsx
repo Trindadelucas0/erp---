@@ -110,7 +110,7 @@ export function ImportarLinhasDf({ config, aoMudar }: { config: ConfigValeTransp
           <input
             id="vt-local-empresa"
             name="vt-local-empresa"
-            className={classesCampo + ' w-72'}
+            className={classesCampo + ' w-72 max-w-full'}
             placeholder="Vazio = ponto de saída do frete"
             value={textoLocal}
             onChange={(e) => setTextoLocal(e.target.value)}
@@ -167,7 +167,7 @@ export function ImportarLinhasDf({ config, aoMudar }: { config: ConfigValeTransp
                   <label htmlFor="vt-filtro-df" className="text-sm font-medium">
                     Filtrar (número, nome ou faixa)
                   </label>
-                  <input id="vt-filtro-df" name="vt-filtro-df" className={classesCampo + ' w-72'} value={filtro} placeholder="Ex.: Gama, 0.110" onChange={(e) => setFiltro(e.target.value)} />
+                  <input id="vt-filtro-df" name="vt-filtro-df" className={classesCampo + ' w-72 max-w-full'} value={filtro} placeholder="Ex.: Gama, 0.110" onChange={(e) => setFiltro(e.target.value)} />
                 </div>
                 <Button
                   type="button"

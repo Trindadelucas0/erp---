@@ -180,7 +180,7 @@ function LinhaPlanoFinanceiro({
       )}
     >
       {arrastarHabilitado && (
-        <td className="px-1 py-3">
+        <td data-cartao="alca" className="px-1 py-3">
           <button
             ref={setDragRef}
             type="button"
@@ -197,7 +197,7 @@ function LinhaPlanoFinanceiro({
         </td>
       )}
 
-      <td className="max-w-0 px-4 py-3">
+      <td data-cartao="titulo" className="max-w-0 px-4 py-3">
         <div
           className="flex min-w-0 flex-col gap-1"
           style={{ paddingLeft: `${linha.nivel * 20}px` }}

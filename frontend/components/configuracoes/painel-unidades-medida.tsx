@@ -132,7 +132,7 @@ export function PainelUnidadesMedida() {
         {erro && <p className="text-sm text-destructive">{erro}</p>}
 
         <div className="overflow-x-auto rounded-lg border border-border">
-          <table className="w-full min-w-[320px] text-sm">
+          <table className="w-full text-sm sm:min-w-[320px]">
             <thead className="bg-muted/50">
               <tr className="border-b border-border text-left">
                 <th className="px-4 py-3 font-medium">Sigla</th>

@@ -387,7 +387,7 @@ export function FormularioParametrosBoleto({
 As credenciais, a conta do sistema e a chave Pix desta conta no banco. Os serviços usam o que está aqui.
           </p>
         </div>
-        <div className="flex shrink-0 gap-2">
+        <div className="flex shrink-0 gap-2 max-sm:flex-wrap">
           <Button type="button" variant="outline" onClick={aoCancelar} disabled={salvando}>
             Cancelar
           </Button>
