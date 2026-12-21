@@ -115,6 +115,19 @@ afterAll(() => {
   rmSync(pasta, { recursive: true, force: true })
 })
 
+describe('painel de orçamentos (lista resumida)', () => {
+  const painel = async (token = 'tk-vend', periodo = '') => (await chamar('GET', `/orcamentos/painel${periodo ? `?periodo=${periodo}` : ''}`, token)).json as { orcamentos: Linha[]; aguardando: Linha[] }
+
+  it('o vendedor recebe só os dele, sem os itens completos, com quem espera recebimento', async () => {
+    const meu = await painel()
+    expect(meu.orcamentos.map((o) => o.id)).not.toContain('o-do-outro')
+    expect(meu.orcamentos.find((o) => o.id === 'o-aberto')).toMatchObject({ numero: '1', clienteNome: 'Cliente de teste', qtdItens: 0, vendedorNome: 'Pessoa vend', total: 100 })
+    expect(meu.aguardando.map((a) => a.orcamentoId)).toContain('o-caixa')
+    const todos = await painel('tk-adm')
+    expect(todos.orcamentos.map((o) => o.id)).toContain('o-do-outro')
+  })
+})
+
 describe('orçamentos aguardando recebimento', () => {
   it('lista o que está no caixa e o que tem Pix ou link enviado; o vendedor vê só os dele', async () => {
     const meus = await lista()

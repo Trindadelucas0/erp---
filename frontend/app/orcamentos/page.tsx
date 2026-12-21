@@ -1,27 +1,28 @@
 'use client'
 
 /**
- * Vendas › Orçamentos — o CRM do vendedor.
+ * Vendas › Orçamentos — a fila de trabalho do vendedor.
  *
- * O vendedor vê só os orçamentos dele (o servidor filtra; Administrador e demais cargos
- * veem todos, com filtro por vendedor). Lista dos orçamentos em aberto (sem funil por etapa),
- * registro de cada contato com o próximo contato agendado, e justificativa obrigatória
- * dos orçamentos que não fecharam (motivo de perda), inclusive os vencidos.
+ * A tela abre em "Para fazer hoje": o que está atrasado, o que é de hoje e o que vem nos próximos
+ * dias, cada linha com o motivo escrito e a ação principal. As etapas (Em negociação, Aguardando
+ * recebimento, Fechados, Perdidos, Todos) trocam a lista; clicar numa linha abre o painel do
+ * orçamento, com o registro de contato, as ações e o histórico.
+ *
+ * O vendedor vê só os orçamentos dele (o servidor filtra); os demais veem todos, com filtro por
+ * vendedor. A lista vem resumida de GET /orcamentos/painel (encerrados só do período escolhido).
  */
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react'
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
 import { ReguaMetaVendedor, type MinhaMeta } from '@/components/orcamentos/regua-meta-vendedor'
 import { ModalCopiarOrcamento } from '@/components/orcamentos/modal-copiar-orcamento'
-import { Copy, CreditCard, FileText, History, MessageSquarePlus, Plus, RotateCcw, ShoppingCart, ThumbsDown, Undo2 } from 'lucide-react'
+import { PainelDoOrcamento } from '@/components/orcamentos/painel-do-orcamento'
+import { Copy, Plus } from 'lucide-react'
 import { atualizarPixAguardando } from '@/lib/pix-aguardando'
 import { ModalConfirmacao } from '@/components/compartilhado/modal-confirmacao'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { CampoBuscaLista } from '@/components/compartilhado/campo-busca-lista'
-import { Abas } from '@/components/ui/abas'
-import { BadgeStatus } from '@/components/ui/badge-status'
 import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { Button } from '@/components/ui/button'
-import { CardPadrao } from '@/components/ui/card-padrao'
 import { Modal } from '@/components/ui/modal'
 import { TituloPagina } from '@/components/ui/titulo-pagina'
 import { Label } from '@/components/ui/label'
@@ -32,7 +33,6 @@ import { marcarAcaoAoAbrirOrcamento } from '@/lib/orcamento-acao-ao-abrir'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { somenteDigitos, textosContemTodosTermos } from '@/lib/normalizar-busca'
-import { nomeCurto } from '@/lib/nome-curto'
 import { formatarDataCivil } from '@/lib/orcamento-layout'
 import { descreverAlteracoes, type AlteracaoPreco } from '@/lib/vendas/reabrir-orcamento'
 import { formatarMoeda } from '@/lib/pedido-compra-shared'
@@ -41,66 +41,66 @@ import { QuadroPixAguardando } from '@/components/orcamentos/pix-aguardando'
 import { QuadroLinksCartao } from '@/components/orcamentos/link-cartao-orcamento'
 import { ModalLiberacaoDesconto, descontoAcimaDoLimite } from '@/components/orcamentos/campos-liberacao-desconto'
 import type { LiberacaoDesconto } from '@/lib/descontos'
+import { MOTIVOS_PERDA, crmDo, proximoContatoAgendado, rotuloMotivo, situacaoCrm, type SituacaoCrm } from '@/lib/vendas/crm'
 import {
-  MOTIVOS_PERDA,
-  ROTULO_SITUACAO_CRM,
-  contatoAtrasado,
-  crmDo,
-  proximoContatoAgendado,
-  rotuloMotivo,
-  situacaoCrm,
-  type CrmOrcamento,
-  type EtapaCrm,
-  type SituacaoCrm,
-} from '@/lib/vendas/crm'
+  PERIODOS_PAINEL,
+  ROTULO_GRUPO_FILA,
+  carteiraContraMeta,
+  dataDeEncerramento,
+  diasAte,
+  inicioDoPeriodo,
+  itemDaFila,
+  prazoEmPalavras,
+  resumoDoMes,
+  ultimoContato,
+  type AguardandoPainel,
+  type GrupoFila,
+  type ItemFila,
+  type OrcamentoPainel,
+  type PeriodoPainel,
+} from '@/lib/vendas/painel-orcamentos'
+import { cn } from '@/lib/utils'
 
-type Orcamento = {
-  id: string
-  numero: string
-  clienteNome: string
-  data: string
-  validade?: string | null
-  status: string
-  total: number
-  vendedorId?: string
-  /** CPF ou CNPJ do cliente (o campo guarda os dois). */
-  cnpj?: string | null
-  crm?: Partial<CrmOrcamento> | null
+type Etapa = 'fila' | 'negociacao' | 'aguardando' | 'ganhos' | 'perdidos' | 'todos'
+
+/** Um orçamento da lista com tudo o que a tela calcula sobre ele. */
+type Linha = {
+  o: OrcamentoPainel
+  situacao: SituacaoCrm
+  proximo: string
+  aguardando: AguardandoPainel | null
+  fila: ItemFila | null
+}
+
+const INTERVALO_AGUARDANDO_MS = 20_000
+const LINHAS_POR_VEZ = 40
+const TITULO_DA_LISTA: Record<Etapa, string> = {
+  fila: 'Para fazer hoje',
+  negociacao: 'Em negociação',
+  aguardando: 'Aguardando recebimento',
+  ganhos: 'Fechados',
+  perdidos: 'Perdidos',
+  todos: 'Todos',
+}
+const GRUPOS_DA_FILA: GrupoFila[] = ['atrasados', 'hoje', 'proximos']
+const COR_DO_GRUPO: Record<GrupoFila, string> = {
+  atrasados: 'text-destructive',
+  hoje: 'text-amber-600 dark:text-amber-400',
+  proximos: '',
 }
 
 /** Nº, nome do cliente ou CPF/CNPJ (com ou sem pontuação). */
-function combinaBusca(o: Orcamento, busca: string): boolean {
+function combinaBusca(o: OrcamentoPainel, busca: string): boolean {
   if (textosContemTodosTermos([o.numero, o.clienteNome, o.cnpj], busca)) return true
   const digitos = somenteDigitos(busca)
   return digitos.length >= 3 && !!o.cnpj && somenteDigitos(o.cnpj).includes(digitos)
 }
-type Usuario = { id: string; name?: string; nome?: string }
-type Visao = 'abertos' | 'aguardando' | 'agendados' | 'vencidos' | 'ganhos' | 'perdidos' | 'todos'
-
-/** Onde o recebimento do orçamento está parado (GET /orcamentos/aguardando-recebimento). */
-type Aguardando = {
-  orcamentoId: string
-  tipo: 'caixa' | 'pix' | 'link'
-  descricao: string
-  desde: string
-  expiraEm: string
-  pedidoNumero: string
-  podeCancelar: boolean
-  motivoNaoCancela: string
-}
-
-const INTERVALO_AGUARDANDO_MS = 20_000
-
-const diaEHora = (iso: string) => {
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
-}
 
 /** O que acontece ao cancelar, conforme onde o recebimento está parado. */
-function efeitoDoCancelamento(a: Aguardando): string {
-  if (a.tipo === 'caixa') return `O pedido nº ${a.pedidoNumero} é cancelado, o estoque reservado é liberado e o orçamento volta para “Orçamentos em aberto”.`
-  if (a.tipo === 'pix') return 'O QR Code enviado ao cliente deixa de valer e o orçamento volta para “Orçamentos em aberto”.'
-  return 'O link de cartão enviado ao cliente deixa de valer e o orçamento volta para “Orçamentos em aberto”.'
+function efeitoDoCancelamento(a: AguardandoPainel): string {
+  if (a.tipo === 'caixa') return `O pedido nº ${a.pedidoNumero} é cancelado, o estoque reservado é liberado e o orçamento volta para “Em negociação”.`
+  if (a.tipo === 'pix') return 'O QR Code enviado ao cliente deixa de valer e o orçamento volta para “Em negociação”.'
+  return 'O link de cartão enviado ao cliente deixa de valer e o orçamento volta para “Em negociação”.'
 }
 
 function hojeIso() {
@@ -108,25 +108,31 @@ function hojeIso() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-function diasAte(data: string, hoje: string) {
-  return Math.round((Date.parse(`${data.slice(0, 10)}T12:00:00`) - Date.parse(`${hoje}T12:00:00`)) / 86_400_000)
+const diaEMes = (data: string) => `${data.slice(8, 10)}/${data.slice(5, 7)}`
+
+/** Tela larga: o painel do orçamento fica ao lado da lista; nas estreitas, abre numa janela. */
+function useTelaLarga(): boolean {
+  const [larga, setLarga] = useState(false)
+  useEffect(() => {
+    const consulta = window.matchMedia('(min-width: 1280px)')
+    const conferir = () => setLarga(consulta.matches)
+    conferir()
+    consulta.addEventListener('change', conferir)
+    return () => consulta.removeEventListener('change', conferir)
+  }, [])
+  return larga
 }
 
-const VARIANTE_SITUACAO: Record<SituacaoCrm, 'info' | 'pendente' | 'sucesso' | 'inativo'> = {
-  negociacao: 'info',
-  vencido: 'pendente',
-  ganho: 'sucesso',
-  perdido: 'inativo',
-}
-
-function Indicador({ rotulo, valor, detalhe, destaque }: { rotulo: string; valor: string; detalhe?: string; destaque?: boolean }) {
-  return (
-    <div className={`rounded-md border p-3 ${destaque ? 'border-amber-500/60 bg-amber-500/5' : 'border-border'}`}>
-      <p className="text-xs text-muted-foreground">{rotulo}</p>
-      <p className="text-xl font-semibold tabular-nums">{valor}</p>
-      {detalhe && <p className="text-xs text-muted-foreground">{detalhe}</p>}
-    </div>
-  )
+/** Selo com o motivo ou a situação, sempre escrito (a cor só reforça). */
+function Selo({ tom, children }: { tom: 'urgente' | 'hoje' | 'espera' | 'bom' | 'neutro'; children: React.ReactNode }) {
+  const cores = {
+    urgente: 'bg-destructive/15 text-destructive',
+    hoje: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+    espera: 'bg-blue-500/15 text-blue-700 dark:text-blue-300',
+    bom: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+    neutro: 'bg-muted text-muted-foreground',
+  }
+  return <span className={cn('inline-block rounded-md px-2 py-0.5 text-xs font-semibold', cores[tom])}>{children}</span>
 }
 
 function ConteudoDaPagina() {
@@ -135,263 +141,227 @@ function ConteudoDaPagina() {
   const podeAprovar = usePermissao('vendas:approve')
   const podeCriar = usePermissao('vendas:create')
   const podeReceberAqui = usePodeReceberNoOrcamento()
+  const telaLarga = useTelaLarga()
   const [copiarAberto, setCopiarAberto] = useState(false)
   const [busca, setBusca] = useState('')
-  const [orcamentos, setOrcamentos] = useState<Orcamento[]>([])
-  /** Código do cliente pelo CNPJ/CPF (só dígitos): o orçamento guarda o documento, não o código. */
-  const [codigoPorDocumento, setCodigoPorDocumento] = useState<Map<string, number>>(new Map())
-  const [usuarios, setUsuarios] = useState<Usuario[]>([])
+  const [orcamentos, setOrcamentos] = useState<OrcamentoPainel[]>([])
+  const [aguardando, setAguardando] = useState<AguardandoPainel[]>([])
+  const [periodo, setPeriodo] = useState<PeriodoPainel>('mes')
   const [vendedorFiltro, setVendedorFiltro] = useState('')
-  const [visao, setVisao] = useState<Visao>('abertos')
+  const [etapa, setEtapa] = useState<Etapa>('fila')
+  const [selecionadoId, setSelecionadoId] = useState<string | null>(null)
+  const [pedirFocoContato, setPedirFocoContato] = useState(0)
+  const [limite, setLimite] = useState(LINHAS_POR_VEZ)
   const [erro, setErro] = useState('')
   const [aviso, setAviso] = useState('')
   const [carregando, setCarregando] = useState(true)
-  const [finalizandoId, setFinalizandoId] = useState<string | null>(null)
+  const [ocupadoId, setOcupadoId] = useState<string | null>(null)
   const [confirmarFinalizar, setConfirmarFinalizar] = useState<{ id: string; numero: string } | null>(null)
   const [liberacaoPendente, setLiberacaoPendente] = useState<{ id: string; mensagem: string } | null>(null)
-  // Modais do CRM
-  const [contato, setContato] = useState<Orcamento | null>(null)
-  const [perda, setPerda] = useState<Orcamento | null>(null)
-  const [reabrir, setReabrir] = useState<Orcamento | null>(null)
-  const [historico, setHistorico] = useState<Orcamento | null>(null)
-  const [textoContato, setTextoContato] = useState('')
-  const [etapaContato, setEtapaContato] = useState<EtapaCrm>('novo')
-  const [proximoContato, setProximoContato] = useState('')
+  const [perda, setPerda] = useState<OrcamentoPainel | null>(null)
+  const [reabrir, setReabrir] = useState<OrcamentoPainel | null>(null)
   const [motivo, setMotivo] = useState('')
   const [detalhe, setDetalhe] = useState('')
   const [erroModal, setErroModal] = useState('')
-  const [minhaMeta, setMinhaMeta] = useState<MinhaMeta | null>(null)
   const [enviando, setEnviando] = useState(false)
-  // Aba "Aguardando recebimento"
-  const [aguardando, setAguardando] = useState<Aguardando[]>([])
-  // Erro do último cancelamento pedido e erro da conferência da lista (some quando ela volta a responder).
-  const [erroAguardando, setErroAguardando] = useState('')
+  const [minhaMeta, setMinhaMeta] = useState<MinhaMeta | null>(null)
+  const [metaAberta, setMetaAberta] = useState(false)
   const [erroListaAguardando, setErroListaAguardando] = useState('')
-  const [cancelarRecebimento, setCancelarRecebimento] = useState<{ o: Orcamento; a: Aguardando } | null>(null)
-  const [cancelandoId, setCancelandoId] = useState<string | null>(null)
+  const [cancelarRecebimento, setCancelarRecebimento] = useState<{ o: OrcamentoPainel; a: AguardandoPainel } | null>(null)
   const hoje = hojeIso()
+  const aguardandoAtual = useRef<AguardandoPainel[]>([])
+  aguardandoAtual.current = aguardando
 
-  const carregarAguardando = useCallback(
-    () =>
-      clienteHttp
-        .get<{ aguardando: Aguardando[] }>('/orcamentos/aguardando-recebimento')
+  const carregar = useCallback(
+    (qualPeriodo: PeriodoPainel, comAviso = true) => {
+      if (comAviso) setCarregando(true)
+      setErro('')
+      return clienteHttp
+        .get<{ orcamentos: OrcamentoPainel[]; aguardando: AguardandoPainel[] }>(`/orcamentos/painel?periodo=${qualPeriodo}`)
         .then(({ data }) => {
-          const nova = data.aguardando ?? []
-          // Sem mudança, mantém a mesma lista: a tela não é redesenhada a cada conferência.
-          setAguardando((atual) => (JSON.stringify(atual) === JSON.stringify(nova) ? atual : nova))
+          setOrcamentos(data.orcamentos ?? [])
+          setAguardando(data.aguardando ?? [])
           setErroListaAguardando('')
         })
-        .catch((falha: unknown) => setErroListaAguardando(extrairMensagemApi(falha, 'Não foi possível conferir os orçamentos aguardando recebimento.'))),
+        .catch((falha: unknown) => setErro(extrairMensagemApi(falha, 'Não foi possível carregar os orçamentos.')))
+        .finally(() => setCarregando(false))
+    },
     []
   )
 
-  const carregar = useCallback(() => {
-    setCarregando(true)
-    setErro('')
-    void carregarAguardando()
-    return clienteHttp
-      .get<{ orcamentos: Orcamento[] }>('/orcamentos')
-      .then(({ data }) => setOrcamentos(data.orcamentos))
-      .catch((falha: unknown) => setErro(extrairMensagemApi(falha, 'Não foi possível carregar os orçamentos.')))
-      .finally(() => setCarregando(false))
-  }, [carregarAguardando])
+  useEffect(() => {
+    void carregar(periodo)
+  }, [carregar, periodo])
 
   // O caixa recebe (ou o cliente paga o Pix/link) com esta tela aberta: confere de tempos em tempos.
+  // Quando a espera muda, a lista é buscada de novo (o orçamento mudou de etapa).
   useEffect(() => {
-    const relogio = window.setInterval(() => void carregarAguardando(), INTERVALO_AGUARDANDO_MS)
+    const relogio = window.setInterval(() => {
+      clienteHttp
+        .get<{ aguardando: AguardandoPainel[] }>('/orcamentos/aguardando-recebimento')
+        .then(({ data }) => {
+          const nova = data.aguardando ?? []
+          setErroListaAguardando('')
+          // Sem mudança, nada é redesenhado; com mudança, a lista vem de novo (o orçamento trocou de etapa).
+          if (JSON.stringify(aguardandoAtual.current) !== JSON.stringify(nova)) void carregar(periodo, false)
+        })
+        .catch((falha: unknown) => setErroListaAguardando(extrairMensagemApi(falha, 'Não foi possível conferir os orçamentos aguardando recebimento.')))
+    }, INTERVALO_AGUARDANDO_MS)
     return () => window.clearInterval(relogio)
-  }, [carregarAguardando])
+  }, [carregar, periodo])
 
-  // Quem acabou de fechar um pedido na tela do orçamento chega aqui já em "Aguardando recebimento".
   useEffect(() => {
+    // Quem acabou de fechar um pedido na tela do orçamento chega aqui já em "Aguardando recebimento".
     const parametros = new URLSearchParams(window.location.search)
-    if (parametros.get('visao') !== 'aguardando') return
-    setVisao('aguardando')
-    const numero = parametros.get('fechado')
-    if (numero) setAviso(`Pedido do orçamento ${numero} fechado. Ele fica em “Aguardando recebimento” até o cliente pagar.`)
-    // O endereço só é limpo quando a pessoa troca de aba (a tela pode montar mais de uma vez ao abrir).
-  }, [])
-
-  function mudarVisao(nova: Visao) {
-    setVisao(nova)
-    if (window.location.search) window.history.replaceState(window.history.state, '', window.location.pathname)
-  }
-
-  useEffect(() => {
-    void carregar()
-    // Códigos dos clientes, para a coluna Cliente. Se falhar, a lista só fica sem o código.
-    clienteHttp
-      .get<{ clientes: { codigo?: number | null; cnpj?: string | null; cpf?: string | null }[] }>('/clientes')
-      .then(({ data }) => {
-        const mapa = new Map<string, number>()
-        for (const c of data.clientes ?? []) {
-          const documento = somenteDigitos(String(c.cnpj || c.cpf || ''))
-          if (documento && c.codigo) mapa.set(documento, Number(c.codigo))
-        }
-        setCodigoPorDocumento(mapa)
-      })
-      .catch(() => setCodigoPorDocumento(new Map()))
+    if (parametros.get('visao') === 'aguardando') {
+      setEtapa('aguardando')
+      const numero = parametros.get('fechado')
+      if (numero) setAviso(`Pedido do orçamento ${numero} fechado. Ele fica em “Aguardando recebimento” até o cliente pagar.`)
+    }
     // Meta do mês de quem está logado (Configurações › Vendas › Metas de Vendas).
     clienteHttp
       .get<MinhaMeta>('/metas-vendas/minha')
       .then(({ data }) => setMinhaMeta(data))
       .catch(() => setMinhaMeta(null))
-    clienteHttp
-      .get<{ usuarios: Usuario[] }>('/users')
-      .then(({ data }) => setUsuarios(data.usuarios ?? []))
-      .catch(() => setUsuarios([]))
-  }, [carregar])
+  }, [])
 
-  const nomeVendedor = useCallback((id?: string) => {
-    const u = usuarios.find((x) => x.id === id)
-    return u?.nome ?? u?.name ?? '—'
-  }, [usuarios])
+  function mudarEtapa(nova: Etapa) {
+    setEtapa(nova)
+    setLimite(LINHAS_POR_VEZ)
+    setSelecionadoId(null)
+    // O endereço só é limpo quando a pessoa troca de etapa (a tela pode montar mais de uma vez ao abrir).
+    if (window.location.search) window.history.replaceState(window.history.state, '', window.location.pathname)
+  }
 
-  const vendedoresNaLista = useMemo(() => [...new Set(orcamentos.map((o) => o.vendedorId).filter(Boolean))] as string[], [orcamentos])
-  const variosVendedores = vendedoresNaLista.length > 1 || (!!perfil?.ehAdmin && vendedoresNaLista.length > 0)
-
-  const visiveis = useMemo(
-    () =>
-      orcamentos.filter(
-        (o) => (!vendedorFiltro || o.vendedorId === vendedorFiltro) && combinaBusca(o, busca)
-      ),
-    [orcamentos, vendedorFiltro, busca]
-  )
+  const vendedores = useMemo(() => {
+    const mapa = new Map<string, string>()
+    for (const o of orcamentos) if (o.vendedorId) mapa.set(o.vendedorId, o.vendedorNome)
+    return [...mapa].map(([id, nome]) => ({ id, nome })).sort((a, b) => a.nome.localeCompare(b.nome))
+  }, [orcamentos])
+  const variosVendedores = vendedores.length > 1 || (!!perfil?.ehAdmin && vendedores.length > 0)
 
   const aguardandoPorOrcamento = useMemo(() => new Map(aguardando.map((a) => [a.orcamentoId, a])), [aguardando])
 
-  const comSituacao = useMemo(
+  /** Todos os orçamentos do vendedor escolhido, já com situação e motivo na fila. */
+  const linhas = useMemo<Linha[]>(
     () =>
-      visiveis.map((o) => ({
-        o,
-        situacao: situacaoCrm(o, hoje),
-        crm: crmDo(o),
-        proximo: proximoContatoAgendado(o, hoje),
-        aguardando: aguardandoPorOrcamento.get(o.id) ?? null,
-      })),
-    [visiveis, hoje, aguardandoPorOrcamento]
+      orcamentos
+        .filter((o) => !vendedorFiltro || o.vendedorId === vendedorFiltro)
+        .map((o) => {
+          const espera = aguardandoPorOrcamento.get(o.id) ?? null
+          return { o, situacao: situacaoCrm(o, hoje), proximo: proximoContatoAgendado(o, hoje), aguardando: espera, fila: itemDaFila(o, hoje, espera) }
+        }),
+    [orcamentos, vendedorFiltro, aguardandoPorOrcamento, hoje]
   )
 
-  const indicadores = useMemo(() => {
-    const mes = hoje.slice(0, 7)
-    const negociacao = comSituacao.filter((x) => x.situacao === 'negociacao')
-    const ganhosMes = comSituacao.filter((x) => x.situacao === 'ganho' && String(x.o.data).startsWith(mes))
-    const perdidosMes = comSituacao.filter((x) => x.situacao === 'perdido' && (x.crm.perda?.em ?? '').startsWith(mes))
-    const encerrados = ganhosMes.length + perdidosMes.length
+  const resumo = useMemo(() => resumoDoMes(linhas.map((l) => l.o), hoje), [linhas, hoje])
+
+  const porEtapa = useMemo(() => {
+    const desde = inicioDoPeriodo(periodo, hoje)
+    const noPeriodo = (l: Linha) => !desde || dataDeEncerramento(l.o) >= desde
     return {
-      negociacao: negociacao.length,
-      valorNegociacao: negociacao.reduce((s, x) => s + Number(x.o.total || 0), 0),
-      vencidos: comSituacao.filter((x) => x.situacao === 'vencido').length,
-      atrasados: comSituacao.filter((x) => contatoAtrasado(x.o, hoje)).length,
-      agendados: comSituacao.filter((x) => x.proximo).length,
-      // Aba "Em aberto": os que têm contato agendado ficam só na aba "Contato agendado", e os que
-      // têm Pix ou link enviado ao cliente, só na aba "Aguardando recebimento".
-      abertosSemAgenda: negociacao.filter((x) => !x.proximo && !x.aguardando).length,
-      aguardando: comSituacao.filter((x) => x.aguardando).length,
-      ganhosMes: ganhosMes.length,
-      valorGanhosMes: ganhosMes.reduce((s, x) => s + Number(x.o.total || 0), 0),
-      perdidosMes: perdidosMes.length,
-      conversao: encerrados ? Math.round((ganhosMes.length / encerrados) * 100) : null,
-    }
-  }, [comSituacao, hoje])
+      fila: linhas.filter((l) => l.fila).sort((a, b) => a.fila!.ordem - b.fila!.ordem || (Number(b.o.total) || 0) - (Number(a.o.total) || 0)),
+      negociacao: linhas.filter((l) => l.situacao === 'negociacao' && !l.aguardando),
+      // Do que espera há mais tempo para o mais recente.
+      aguardando: linhas.filter((l) => l.aguardando).sort((a, b) => (a.aguardando?.desde ?? '').localeCompare(b.aguardando?.desde ?? '')),
+      // Fechados: só os pedidos já recebidos; o que ainda espera o caixa fica em "Aguardando recebimento".
+      ganhos: linhas.filter((l) => l.situacao === 'ganho' && !l.aguardando && noPeriodo(l)),
+      perdidos: linhas.filter((l) => l.situacao === 'perdido' && noPeriodo(l)),
+      todos: linhas,
+    } satisfies Record<Etapa, Linha[]>
+  }, [linhas, periodo, hoje])
 
-  const filtrados = useMemo(() => {
-    if (visao === 'todos') return comSituacao
-    // Contato agendado: do mais próximo (ou atrasado) para o mais distante.
-    if (visao === 'agendados') return comSituacao.filter((x) => x.proximo).sort((a, b) => a.proximo.localeCompare(b.proximo))
-    // Aguardando recebimento: do que espera há mais tempo para o mais recente.
-    if (visao === 'aguardando') return comSituacao.filter((x) => x.aguardando).sort((a, b) => (a.aguardando?.desde ?? '').localeCompare(b.aguardando?.desde ?? ''))
-    const alvo: Record<Exclude<Visao, 'abertos' | 'aguardando' | 'agendados' | 'todos'>, SituacaoCrm> = { vencidos: 'vencido', ganhos: 'ganho', perdidos: 'perdido' }
-    if (visao === 'abertos') return comSituacao.filter((x) => x.situacao === 'negociacao' && !x.proximo && !x.aguardando)
-    // Fechados: só os pedidos já recebidos; o que ainda espera o caixa fica em "Aguardando recebimento".
-    if (visao === 'ganhos') return comSituacao.filter((x) => x.situacao === 'ganho' && !x.aguardando)
-    return comSituacao.filter((x) => x.situacao === alvo[visao])
-  }, [comSituacao, visao])
+  const buscando = busca.trim().length > 0
+  // Com busca, procura em todas as etapas: quem digita o número quer achar o orçamento onde ele estiver.
+  const lista = useMemo(() => (buscando ? linhas.filter((l) => combinaBusca(l.o, busca)) : porEtapa[etapa]), [buscando, linhas, busca, porEtapa, etapa])
+  const emGrupos = etapa === 'fila' && !buscando
+  const visiveis = emGrupos ? lista : lista.slice(0, limite)
 
-  // "Próximo contato" só onde pode haver agenda: Em aberto (sem agenda), Ganhos e Perdidos não têm.
-  const mostrarProximo = visao === 'agendados' || visao === 'vencidos' || visao === 'todos'
+  const selecionada = useMemo(() => {
+    const escolhida = selecionadoId ? linhas.find((l) => l.o.id === selecionadoId) : undefined
+    // Na tela larga o painel nunca fica vazio: sem escolha, mostra o primeiro da lista.
+    return escolhida ?? (telaLarga ? lista[0] : undefined) ?? null
+  }, [selecionadoId, linhas, telaLarga, lista])
+
+  function escolher(l: Linha, focarContato = false) {
+    setSelecionadoId(l.o.id)
+    if (focarContato) setPedirFocoContato((n) => n + 1)
+  }
 
   async function executarFinalizar(id: string, liberacao?: LiberacaoDesconto) {
-    setFinalizandoId(id)
+    setOcupadoId(id)
     setErro('')
     setAviso('')
     try {
       await clienteHttp.post(`/orcamentos/${id}/finalizar`, liberacao ? { liberacao } : {})
       setLiberacaoPendente(null)
       setAviso('Pedido fechado. O orçamento fica em “Aguardando recebimento” até o cliente pagar.')
-      await carregar()
-      setVisao('aguardando')
+      await carregar(periodo, false)
+      setEtapa('aguardando')
     } catch (falha: unknown) {
       if (liberacao) throw falha
       const acima = descontoAcimaDoLimite(falha)
       if (acima) setLiberacaoPendente({ id, mensagem: acima })
       else setErro(extrairMensagemApi(falha, 'Não foi possível fechar o pedido.'))
     } finally {
-      setFinalizandoId(null)
+      setOcupadoId(null)
       setConfirmarFinalizar(null)
     }
   }
 
-  async function executarCancelarRecebimento(o: Orcamento) {
-    setCancelandoId(o.id)
+  async function executarCancelarRecebimento(o: OrcamentoPainel) {
+    setOcupadoId(o.id)
     setCancelarRecebimento(null)
     setErro('')
-    setErroAguardando('')
     setAviso('')
     try {
       await clienteHttp.post(`/orcamentos/${o.id}/cancelar-recebimento`, {})
       const vencido = !!o.validade && o.validade.slice(0, 10) < hoje
       setAviso(
         `Recebimento do orçamento ${o.numero} cancelado. ` +
-          (vencido ? 'Ele voltou a ficar em aberto; como a validade já passou, está na aba “Vencidos para justificar”.' : 'Ele voltou para “Orçamentos em aberto”.')
+          (vencido ? 'Ele voltou a ficar em aberto; como a validade já passou, está em “Para fazer hoje”, nos atrasados.' : 'Ele voltou para “Em negociação”.')
       )
       void atualizarPixAguardando()
     } catch (falha: unknown) {
-      setErroAguardando(extrairMensagemApi(falha, 'Não foi possível cancelar o recebimento.'))
+      setErro(extrairMensagemApi(falha, 'Não foi possível cancelar o recebimento.'))
     } finally {
-      setCancelandoId(null)
-      await carregar()
+      setOcupadoId(null)
+      await carregar(periodo, false)
     }
   }
 
-  function abrirContato(o: Orcamento) {
-    const crm = crmDo(o)
-    setContato(o)
-    setTextoContato('')
-    setEtapaContato(crm.etapa)
-    setProximoContato(crm.proximoContato ?? '')
-    setErroModal('')
+  async function salvarContato(o: OrcamentoPainel, texto: string, proximoContato: string): Promise<string> {
+    setAviso('')
+    try {
+      await clienteHttp.post(`/orcamentos/${o.id}/crm`, { texto, etapa: crmDo(o).etapa, proximoContato: proximoContato || null })
+      setAviso(
+        `Contato do orçamento ${o.numero} registrado.` + (proximoContato ? ` Próximo contato em ${formatarDataCivil(proximoContato)}.` : ' Sem próximo contato agendado.')
+      )
+      await carregar(periodo, false)
+      return ''
+    } catch (falha) {
+      return extrairMensagemApi(falha, 'Não foi possível registrar o contato.')
+    }
   }
 
-  function abrirPerda(o: Orcamento) {
+  function abrirPerda(o: OrcamentoPainel) {
     setPerda(o)
     setMotivo('')
     setDetalhe('')
     setErroModal('')
   }
 
-  function abrirReabrir(o: Orcamento) {
-    setReabrir(o)
-    setErroModal('')
-  }
+  type RespostaAcao = { orcamento?: { validade?: string | null }; precosAlterados?: AlteracaoPreco[] }
 
-  type RespostaAcao = { orcamento?: Orcamento; precosAlterados?: AlteracaoPreco[] }
-
-  async function enviarAcao(
-    o: Orcamento,
-    acao: 'crm' | 'perder' | 'reabrir',
-    corpo: Record<string, unknown>,
-    sucesso: string | ((resposta: RespostaAcao) => string)
-  ) {
+  async function enviarAcao(o: OrcamentoPainel, acao: 'perder' | 'reabrir', corpo: Record<string, unknown>, sucesso: (resposta: RespostaAcao) => string) {
     setEnviando(true)
     setErroModal('')
     try {
       const { data } = await clienteHttp.post<RespostaAcao>(`/orcamentos/${o.id}/${acao}`, corpo)
-      setAviso(typeof sucesso === 'function' ? sucesso(data ?? {}) : sucesso)
-      setContato(null)
+      setAviso(sucesso(data ?? {}))
       setPerda(null)
       setReabrir(null)
-      await carregar()
+      await carregar(periodo, false)
     } catch (falha) {
       setErroModal(extrairMensagemApi(falha, 'Não foi possível registrar.'))
     } finally {
@@ -399,22 +369,12 @@ function ConteudoDaPagina() {
     }
   }
 
-  function salvarContato(e: FormEvent) {
-    e.preventDefault()
-    if (!contato) return
-    const crm = crmDo(contato)
-    if (!textoContato.trim() && etapaContato === crm.etapa && proximoContato === (crm.proximoContato ?? '')) {
-      return setErroModal('Escreva o que foi conversado, mude a etapa ou agende o próximo contato.')
-    }
-    void enviarAcao(contato, 'crm', { texto: textoContato.trim(), etapa: etapaContato, proximoContato: proximoContato || null }, `Contato do orçamento ${contato.numero} registrado.`)
-  }
-
   function salvarPerda(e: FormEvent) {
     e.preventDefault()
     if (!perda) return
     if (!motivo) return setErroModal('Escolha o motivo.')
     if (detalhe.trim().length < 5) return setErroModal('Explique em poucas palavras o que aconteceu.')
-    void enviarAcao(perda, 'perder', { motivo, detalhe: detalhe.trim() }, `Orçamento ${perda.numero} marcado como perdido. Justificativa registrada.`)
+    void enviarAcao(perda, 'perder', { motivo, detalhe: detalhe.trim() }, () => `Orçamento ${perda.numero} marcado como perdido. Justificativa registrada.`)
   }
 
   function salvarReabrir(e: FormEvent) {
@@ -431,373 +391,418 @@ function ConteudoDaPagina() {
     })
   }
 
-  /**
-   * Ações numa linha só, todas como ícones com nome acessível (aria-label) e dica ao passar o mouse
-   * (title); as principais (Fechar pedido e Receber) na cor de destaque.
-   */
-  function Acoes({ o, situacao, aguardando: espera }: { o: Orcamento; situacao: SituacaoCrm; aguardando: Aguardando | null }) {
-    const icone = 'size-8 shrink-0'
-    // Aba "Aguardando recebimento": abrir, cancelar o recebimento e ver o histórico.
-    if (visao === 'aguardando' && espera) {
-      return (
-        <div className="flex flex-nowrap items-center gap-1">
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            className={icone}
-            name={`abrir-orcamento-${o.numero}`}
-            aria-label={`Abrir orçamento ${o.numero}`}
-            title="Abrir"
-            onClick={() => roteador.push(`/orcamentos/${o.id}`)}
-          >
-            <FileText className="size-4" aria-hidden="true" />
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            className="min-h-9 whitespace-nowrap text-destructive"
-            name={`cancelar-recebimento-${o.numero}`}
-            aria-label={`Cancelar o recebimento do orçamento ${o.numero}`}
-            disabled={!espera.podeCancelar || cancelandoId === o.id}
-            onClick={() => setCancelarRecebimento({ o, a: espera })}
-          >
-            <Undo2 className="mr-1 size-4" aria-hidden="true" />
-            {cancelandoId === o.id ? 'Cancelando…' : 'Cancelar recebimento'}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className={icone}
-            name={`historico-orcamento-${o.numero}`}
-            aria-label={`Histórico do orçamento ${o.numero}`}
-            title="Histórico"
-            onClick={() => setHistorico(o)}
-          >
-            <History className="size-4" aria-hidden="true" />
-          </Button>
-        </div>
-      )
+  function receber(o: OrcamentoPainel) {
+    marcarAcaoAoAbrirOrcamento(o.id, 'receber-conferindo')
+    roteador.push(`/orcamentos/${o.id}`)
+  }
+
+  function enviarAoCliente(o: OrcamentoPainel) {
+    marcarAcaoAoAbrirOrcamento(o.id, 'enviar')
+    roteador.push(`/orcamentos/${o.id}`)
+  }
+
+  /** Motivo (na fila) ou situação do orçamento, escrito no selo da linha. */
+  function seloDaLinha(l: Linha) {
+    if (l.fila && (emGrupos || l.fila.grupo !== 'proximos')) {
+      const tom = l.fila.grupo === 'atrasados' ? 'urgente' : l.fila.motivo === 'recebimento_enviado' ? 'espera' : l.fila.grupo === 'hoje' ? 'hoje' : 'neutro'
+      return <Selo tom={tom}>{l.fila.texto}</Selo>
     }
-    return (
-      <div className="flex flex-nowrap items-center gap-1">
-        {podeAprovar && situacao === 'negociacao' && (
-          <Button
-            type="button"
-            size="icon"
-            className={icone}
-            name={`fechar-pedido-${o.numero}`}
-            aria-label={finalizandoId === o.id ? `Fechando o pedido do orçamento ${o.numero}…` : `Fechar pedido do orçamento ${o.numero}`}
-            title={finalizandoId === o.id ? 'Fechando…' : 'Fechar pedido'}
-            disabled={finalizandoId === o.id}
-            onClick={() => setConfirmarFinalizar({ id: o.id, numero: o.numero })}
-          >
-            <ShoppingCart className="size-4" aria-hidden="true" />
-          </Button>
-        )}
-        {podeReceberAqui && situacao === 'negociacao' && (
-          <Button
-            type="button"
-            size="icon"
-            className={icone}
-            name={`receber-orcamento-${o.numero}`}
-            aria-label={`Receber o orçamento ${o.numero} (Pix, cartão ou link de cartão)`}
-            title="Receber: Pix (QR Code), cartão (TEF) ou link de cartão"
-            disabled={finalizandoId === o.id}
-            onClick={() => {
-              marcarAcaoAoAbrirOrcamento(o.id, 'receber-conferindo')
-              roteador.push(`/orcamentos/${o.id}`)
-            }}
-          >
-            <CreditCard className="size-4" aria-hidden="true" />
-          </Button>
-        )}
+    if (l.aguardando) return <Selo tom="espera">Aguardando recebimento{l.aguardando.tipo === 'caixa' ? ' no caixa' : ''}</Selo>
+    if (l.situacao === 'ganho') return <Selo tom="bom">Fechado</Selo>
+    if (l.situacao === 'perdido') return <Selo tom="neutro">Perdido{l.o.crm?.perda ? `: ${rotuloMotivo(l.o.crm.perda.motivo)}` : ''}</Selo>
+    if (l.proximo) return <Selo tom="neutro">Contato em {diaEMes(l.proximo)}</Selo>
+    return <Selo tom="neutro">Em negociação</Selo>
+  }
+
+  /** A ação principal da linha, com texto; as demais ficam no painel do orçamento. */
+  function acoesDaLinha(l: Linha) {
+    const { o } = l
+    const ocupado = ocupadoId === o.id
+    const destaque = !l.fila || l.fila.grupo !== 'proximos'
+    const botaoContato = (
+      <Button type="button" variant={destaque && l.fila ? 'default' : 'outline'} name={`contato-orcamento-${o.numero}`} aria-label={`Registrar contato do orçamento ${o.numero}`} onClick={() => escolher(l, true)}>
+        Registrar contato
+      </Button>
+    )
+    if (l.aguardando) {
+      return (
         <Button
           type="button"
           variant="outline"
-          size="icon"
-          className={icone}
-          name={`abrir-orcamento-${o.numero}`}
-          aria-label={`Abrir orçamento ${o.numero}`}
-          title="Abrir"
-          onClick={() => roteador.push(`/orcamentos/${o.id}`)}
+          className="text-destructive"
+          name={`cancelar-recebimento-${o.numero}`}
+          aria-label={`Cancelar o recebimento do orçamento ${o.numero}`}
+          title={l.aguardando.podeCancelar ? undefined : l.aguardando.motivoNaoCancela}
+          disabled={!l.aguardando.podeCancelar || ocupado}
+          onClick={() => setCancelarRecebimento({ o, a: l.aguardando! })}
         >
-          <FileText className="size-4" aria-hidden="true" />
+          {ocupado ? 'Cancelando…' : 'Cancelar recebimento'}
         </Button>
-        {situacao === 'negociacao' && (
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            className={icone}
-            name={`contato-orcamento-${o.numero}`}
-            aria-label={`Registrar contato do orçamento ${o.numero}`}
-            title="Registrar contato"
-            onClick={() => abrirContato(o)}
-          >
-            <MessageSquarePlus className="size-4" aria-hidden="true" />
+      )
+    }
+    if (l.situacao === 'vencido') {
+      return (
+        <>
+          <Button type="button" variant="outline" name={`reabrir-orcamento-${o.numero}`} aria-label={`Reabrir negociação do orçamento ${o.numero}`} onClick={() => { setReabrir(o); setErroModal('') }}>
+            Reabrir
           </Button>
-        )}
-        {(situacao === 'negociacao' || situacao === 'vencido') && (
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            className={`${icone} text-destructive`}
-            name={`perder-orcamento-${o.numero}`}
-            aria-label={situacao === 'vencido' ? `Justificar que o orçamento ${o.numero} não fechou` : `Orçamento ${o.numero} não fechou`}
-            title={situacao === 'vencido' ? 'Justificar: não fechou' : 'Não fechou'}
-            onClick={() => abrirPerda(o)}
-          >
-            <ThumbsDown className="size-4" aria-hidden="true" />
+          <Button type="button" name={`perder-orcamento-${o.numero}`} aria-label={`Justificar que o orçamento ${o.numero} não fechou`} onClick={() => abrirPerda(o)}>
+            Justificar
           </Button>
-        )}
-        {(situacao === 'vencido' || situacao === 'perdido') && (
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            className={icone}
-            name={`reabrir-orcamento-${o.numero}`}
-            aria-label={`Reabrir negociação do orçamento ${o.numero}`}
-            title="Reabrir negociação"
-            onClick={() => abrirReabrir(o)}
-          >
-            <RotateCcw className="size-4" aria-hidden="true" />
-          </Button>
-        )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className={icone}
-          name={`historico-orcamento-${o.numero}`}
-          aria-label={`Histórico do orçamento ${o.numero}`}
-          title="Histórico"
-          onClick={() => setHistorico(o)}
-        >
-          <History className="size-4" aria-hidden="true" />
+        </>
+      )
+    }
+    if (l.situacao === 'perdido') {
+      return (
+        <Button type="button" variant="outline" name={`reabrir-orcamento-${o.numero}`} aria-label={`Reabrir negociação do orçamento ${o.numero}`} onClick={() => { setReabrir(o); setErroModal('') }}>
+          Reabrir
         </Button>
-      </div>
+      )
+    }
+    if (l.situacao === 'ganho') {
+      return (
+        <Button type="button" variant="outline" name={`abrir-orcamento-${o.numero}`} aria-label={`Abrir orçamento ${o.numero}`} onClick={() => roteador.push(`/orcamentos/${o.id}`)}>
+          Abrir
+        </Button>
+      )
+    }
+    if (l.fila?.acao === 'fechar' && podeAprovar) {
+      return (
+        <Button type="button" name={`fechar-pedido-${o.numero}`} aria-label={`Fechar pedido do orçamento ${o.numero}`} disabled={ocupado} onClick={() => setConfirmarFinalizar({ id: o.id, numero: o.numero })}>
+          {ocupado ? 'Fechando…' : 'Fechar pedido'}
+        </Button>
+      )
+    }
+    return botaoContato
+  }
+
+  function linhaDaLista(l: Linha) {
+    const { o } = l
+    const contato = l.situacao === 'negociacao' || l.situacao === 'vencido' ? ultimoContato(o) : null
+    const escolhida = selecionada?.o.id === o.id
+    const idade = -diasAte(o.data, hoje)
+    return (
+      <li
+        key={o.id}
+        data-testid={`orcamento-${o.numero}`}
+        data-selecionado={escolhida || undefined}
+        className={cn('grid items-center gap-x-4 gap-y-2 border-b border-border/70 px-4 py-3 last:border-b-0 md:grid-cols-[minmax(0,1fr)_auto_auto]', escolhida && 'bg-primary/5 shadow-[inset_3px_0_0_var(--primary)]')}
+      >
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <button
+              type="button"
+              name={`selecionar-orcamento-${o.numero}`}
+              aria-pressed={escolhida}
+              aria-label={`Ver o orçamento ${o.numero}, de ${o.clienteNome}`}
+              className="min-h-7 text-left font-semibold hover:underline"
+              onClick={() => escolher(l)}
+            >
+              {o.numero} · {o.codigoCliente ? <span className="tabular-nums text-muted-foreground" data-codigo-cliente>{o.codigoCliente} - </span> : null}
+              {o.clienteNome}
+            </button>
+            {seloDaLinha(l)}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {o.validade
+              ? l.situacao === 'negociacao' || l.situacao === 'vencido'
+                ? `Validade ${formatarDataCivil(o.validade)} (${prazoEmPalavras(o.validade, hoje)})`
+                : `Validade ${formatarDataCivil(o.validade)}`
+              : 'Sem validade'}
+            {Number.isFinite(idade) ? ` · ${idade <= 0 ? 'criado hoje' : idade === 1 ? 'criado ontem' : `criado há ${idade} dias`}` : ''}
+            {variosVendedores ? ` · ${o.vendedorNome}` : ''}
+            {l.aguardando && l.aguardando.tipo !== 'caixa' ? ` · ${l.aguardando.descricao}` : ''}
+            {l.aguardando?.tipo === 'caixa' ? ` · pedido nº ${l.aguardando.pedidoNumero}` : ''}
+          </p>
+          {contato ? (
+            <p className="border-l-2 border-border pl-2 text-xs">
+              Último contato, {diaEMes(contato.em.slice(0, 10))}: “{contato.texto}”
+            </p>
+          ) : l.situacao === 'negociacao' && !l.aguardando ? (
+            <p className="text-xs text-muted-foreground">Sem contato registrado.</p>
+          ) : null}
+          {l.situacao === 'perdido' && o.crm?.perda?.detalhe ? <p className="border-l-2 border-border pl-2 text-xs">{o.crm.perda.detalhe}</p> : null}
+          {l.aguardando && !l.aguardando.podeCancelar && l.aguardando.motivoNaoCancela ? (
+            <p className="text-xs text-destructive">Não dá para cancelar: {l.aguardando.motivoNaoCancela}</p>
+          ) : null}
+        </div>
+        <div className="md:text-right">
+          <p className="font-semibold tabular-nums">{formatarMoeda(o.total)}</p>
+          <p className="text-xs text-muted-foreground">{o.qtdItens === 1 ? '1 item' : `${o.qtdItens} itens`}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 md:justify-end">{acoesDaLinha(l)}</div>
+      </li>
     )
   }
 
-  const abasVisao = [
-    { id: 'abertos', rotulo: `Orçamentos em aberto (${indicadores.abertosSemAgenda})` },
-    { id: 'aguardando', rotulo: `Aguardando recebimento (${indicadores.aguardando})` },
-    { id: 'agendados', rotulo: `Contato agendado (${indicadores.agendados})` },
-    { id: 'vencidos', rotulo: `Vencidos para justificar (${indicadores.vencidos})` },
-    { id: 'ganhos', rotulo: 'Fechados' },
-    { id: 'perdidos', rotulo: 'Perdidos' },
-    { id: 'todos', rotulo: 'Todos' },
+  const meta = minhaMeta?.meta && minhaMeta.meta > 0 ? minhaMeta : null
+  const faltaDaMeta = meta ? Math.max(0, Math.round((meta.meta! - meta.realizado) * 100) / 100) : 0
+  // Em negociação = o que ainda depende do vendedor (sem o que já espera o pagamento do cliente).
+  const valorEmNegociacao = porEtapa.negociacao.reduce((s, l) => s + (Number(l.o.total) || 0), 0)
+  const fraseCarteira = carteiraContraMeta(meta?.meta ?? null, meta?.realizado ?? 0, valorEmNegociacao)
+
+  const etapas: { id: Etapa; rotulo: string; valor: string; detalhe: string; cor?: string }[] = [
+    { id: 'fila', rotulo: 'Para fazer hoje', valor: String(porEtapa.fila.length), detalhe: 'contatos, vencimentos e justificativas', cor: porEtapa.fila.some((l) => l.fila?.grupo === 'atrasados') ? 'text-destructive' : undefined },
+    { id: 'negociacao', rotulo: 'Em negociação', valor: String(porEtapa.negociacao.length), detalhe: formatarMoeda(valorEmNegociacao) },
+    { id: 'aguardando', rotulo: 'Aguardando recebimento', valor: String(porEtapa.aguardando.length), detalhe: `${formatarMoeda(porEtapa.aguardando.reduce((s, l) => s + (Number(l.o.total) || 0), 0))} · caixa, Pix e link` },
+    { id: 'ganhos', rotulo: 'Fechados no mês', valor: String(resumo.ganhos), detalhe: formatarMoeda(resumo.valorGanhos) },
+    { id: 'perdidos', rotulo: 'Perdidos no mês', valor: String(resumo.perdidos), detalhe: formatarMoeda(resumo.valorPerdidos) },
+    { id: 'todos', rotulo: 'Todos', valor: String(porEtapa.todos.length), detalhe: 'encerrados conforme o período' },
   ]
+  const comPeriodo = !buscando && (etapa === 'ganhos' || etapa === 'perdidos' || etapa === 'todos')
+  const rotuloDaEtapa = etapas.find((e) => e.id === etapa)?.rotulo ?? ''
+
+  const vazio =
+    buscando
+      ? 'Nenhum orçamento encontrado com essa busca. Fechados e perdidos mais antigos aparecem ao escolher um período maior na etapa “Todos”.'
+      : etapa === 'fila'
+        ? 'Nada para fazer hoje: nenhum contato agendado ou atrasado, nenhum orçamento vencendo e nenhum vencido sem justificativa.'
+        : etapa === 'negociacao'
+          ? 'Nenhum orçamento em negociação. Comece por “Novo orçamento”.'
+          : etapa === 'aguardando'
+            ? 'Nenhum orçamento aguardando recebimento. Aparecem aqui os pedidos fechados que o cliente ainda não pagou no caixa e os orçamentos com Pix (QR Code) ou link de cartão enviado ao cliente.'
+            : etapa === 'ganhos'
+              ? 'Nenhum pedido recebido no período. Os pedidos fechados que ainda não foram pagos estão em “Aguardando recebimento”.'
+              : etapa === 'perdidos'
+                ? 'Nenhum orçamento perdido no período.'
+                : 'Nenhum orçamento.'
+
+  const painel = selecionada ? (
+    <PainelDoOrcamento
+      orcamento={selecionada.o}
+      situacao={selecionada.situacao}
+      motivoNaFila={selecionada.fila?.texto ?? ''}
+      aguardando={selecionada.aguardando}
+      hoje={hoje}
+      mostrarVendedor={variosVendedores}
+      podeFecharPedido={podeAprovar}
+      podeReceber={podeReceberAqui}
+      ocupado={ocupadoId === selecionada.o.id}
+      pedirFocoContato={pedirFocoContato}
+      aoSalvarContato={(texto, proximoContato) => salvarContato(selecionada.o, texto, proximoContato)}
+      aoAbrir={() => roteador.push(`/orcamentos/${selecionada.o.id}`)}
+      aoEnviar={() => enviarAoCliente(selecionada.o)}
+      aoFecharPedido={() => setConfirmarFinalizar({ id: selecionada.o.id, numero: selecionada.o.numero })}
+      aoReceber={() => receber(selecionada.o)}
+      aoNaoFechou={() => abrirPerda(selecionada.o)}
+      aoReabrir={() => {
+        setReabrir(selecionada.o)
+        setErroModal('')
+      }}
+      aoCancelarRecebimento={() => selecionada.aguardando && setCancelarRecebimento({ o: selecionada.o, a: selecionada.aguardando })}
+    />
+  ) : null
 
   return (
-    <div className="min-w-0 space-y-6">
-      <TituloPagina caminho="Vendas > Orçamentos">Orçamentos</TituloPagina>
+    <div className="min-w-0 space-y-4">
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="mr-auto">
+          <TituloPagina caminho="Vendas > Orçamentos">Orçamentos</TituloPagina>
+        </div>
+        <div className="w-full sm:w-72 print:hidden">
+          <CampoBuscaLista nomeCampo="busca-lista-orcamentos" rotulo="Busca" placeholder="Nº, cliente ou CPF/CNPJ" value={busca} onChange={(evento) => setBusca(evento.target.value)} />
+        </div>
+        {variosVendedores && (
+          <div className="w-full space-y-1.5 sm:w-56 print:hidden">
+            <Label htmlFor="filtro-vendedor">Vendedor</Label>
+            <select id="filtro-vendedor" name="filtro-vendedor" className={classesCampoLista} value={vendedorFiltro} onChange={(e) => setVendedorFiltro(e.target.value)}>
+              <option value="">Todos os vendedores</option>
+              {vendedores.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.nome}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {podeCriar && (
+          <Button type="button" variant="outline" name="copiar-orcamento-outro-vendedor" className="print:hidden" onClick={() => setCopiarAberto(true)}>
+            <Copy className="mr-1 inline size-4" aria-hidden />
+            Copiar de outro vendedor
+          </Button>
+        )}
+        <BotaoPrimario type="button" name="novo-orcamento" className="print:hidden" onClick={() => roteador.push('/orcamentos/novo')}>
+          <Plus className="mr-1 inline size-4" aria-hidden />
+          Novo orçamento
+        </BotaoPrimario>
+      </div>
 
-      <ReguaMetaVendedor dados={minhaMeta} />
+      <section aria-label="Meta e resultado do mês" className="grid divide-y divide-border rounded-lg border border-border bg-card md:grid-cols-2 md:divide-x md:divide-y-0 xl:grid-cols-[1.5fr_1fr_1fr_1fr]" data-testid="resumo-do-mes">
+        <div className="p-4">
+          <p className="text-xs text-muted-foreground">Minha meta do mês</p>
+          {meta ? (
+            <>
+              <p className="text-xl font-semibold tabular-nums">
+                {formatarMoeda(meta.realizado)}{' '}
+                <span className="text-sm font-normal text-muted-foreground">
+                  de {formatarMoeda(meta.meta!)} · {(meta.percentual ?? 0).toLocaleString('pt-BR')}%
+                </span>
+              </p>
+              <div
+                className="my-2 h-2.5 overflow-hidden rounded-full bg-muted"
+                role="progressbar"
+                aria-label="Percentual da meta alcançado"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.min(100, meta.percentual ?? 0)}
+              >
+                <div className={cn('h-full rounded-full', (meta.percentual ?? 0) >= 100 ? 'bg-emerald-600' : (meta.percentual ?? 0) >= 70 ? 'bg-amber-500' : 'bg-destructive')} style={{ width: `${Math.min(100, meta.percentual ?? 0)}%` }} />
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {faltaDaMeta <= 0 ? 'Meta batida.' : `Faltam ${formatarMoeda(faltaDaMeta)}${meta.faltaPorDia ? ` · ${formatarMoeda(meta.faltaPorDia)} por dia até o fim do mês` : ''}.`}{' '}
+                <button type="button" name="ver-detalhes-meta" className="underline" aria-expanded={metaAberta} onClick={() => setMetaAberta((v) => !v)}>
+                  {metaAberta ? 'Ocultar detalhes' : 'Ver detalhes'}
+                </button>
+              </p>
+            </>
+          ) : (
+            <p className="mt-1 text-sm text-muted-foreground">Nenhuma meta cadastrada para você neste mês. Ela é definida em Configurações › Vendas › Metas de Vendas.</p>
+          )}
+        </div>
+        <div className="p-4">
+          <p className="text-xs text-muted-foreground">Em negociação</p>
+          <p className="text-xl font-semibold tabular-nums">{formatarMoeda(valorEmNegociacao)}</p>
+          <p className="text-xs text-muted-foreground">{fraseCarteira || (porEtapa.negociacao.length === 1 ? '1 orçamento em aberto' : `${porEtapa.negociacao.length} orçamentos em aberto`)}</p>
+        </div>
+        <div className="p-4">
+          <p className="text-xs text-muted-foreground">Conversão no mês</p>
+          <p className="text-xl font-semibold tabular-nums">{resumo.conversao == null ? '—' : `${resumo.conversao}%`}</p>
+          <p className="text-xs text-muted-foreground">
+            {resumo.ganhos} {resumo.ganhos === 1 ? 'fechado' : 'fechados'} · {resumo.perdidos} {resumo.perdidos === 1 ? 'perdido' : 'perdidos'}
+          </p>
+        </div>
+        <div className="p-4">
+          <p className="text-xs text-muted-foreground">Principal motivo de perda no mês</p>
+          <p className="mt-1 font-semibold">{resumo.principalMotivo ? rotuloMotivo(resumo.principalMotivo.motivo) : '—'}</p>
+          <p className="text-xs text-muted-foreground">
+            {resumo.principalMotivo ? `${resumo.principalMotivo.quantidade} de ${resumo.perdidos} ${resumo.perdidos === 1 ? 'perdido' : 'perdidos'} no mês` : 'Nenhum orçamento perdido no mês.'}
+          </p>
+        </div>
+      </section>
+      {metaAberta ? <ReguaMetaVendedor dados={minhaMeta} /> : null}
 
       <QuadroPixAguardando />
 
       <QuadroLinksCartao />
 
-      <section aria-label="Indicadores dos orçamentos" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <Indicador rotulo="Em aberto" valor={String(indicadores.negociacao)} detalhe={formatarMoeda(indicadores.valorNegociacao)} />
-        <Indicador rotulo="Vencidos para justificar" valor={String(indicadores.vencidos)} destaque={indicadores.vencidos > 0} />
-        <Indicador rotulo="Contatos atrasados" valor={String(indicadores.atrasados)} destaque={indicadores.atrasados > 0} />
-        <Indicador rotulo="Fechados no mês" valor={String(indicadores.ganhosMes)} detalhe={formatarMoeda(indicadores.valorGanhosMes)} />
-        <Indicador rotulo="Perdidos no mês" valor={String(indicadores.perdidosMes)} />
-        <Indicador rotulo="Conversão no mês" valor={indicadores.conversao == null ? '—' : `${indicadores.conversao}%`} detalhe="fechados ÷ (fechados + perdidos)" />
-      </section>
+      <nav aria-label="Etapas dos orçamentos" className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
+        {etapas.map((e) => {
+          const ativa = !buscando && etapa === e.id
+          return (
+            <button
+              key={e.id}
+              type="button"
+              name={`etapa-${e.id}`}
+              aria-pressed={ativa}
+              onClick={() => {
+                setBusca('')
+                mudarEtapa(e.id)
+              }}
+              className={cn('rounded-lg border p-3 text-left hover:bg-muted/50', ativa ? 'border-2 border-primary bg-primary/5' : 'border-border bg-card')}
+            >
+              <span className={cn('block text-xs', e.cor ?? 'text-muted-foreground')}>{e.rotulo}</span>
+              <span className="block text-xl font-semibold tabular-nums">{e.valor}</span>
+              <span className="block text-xs text-muted-foreground">{e.detalhe}</span>
+            </button>
+          )
+        })}
+      </nav>
 
-      <CardPadrao
-        titulo={perfil?.ehAdmin ? 'Orçamentos' : 'Meus orçamentos'}
-        acoes={
-          <BotaoPrimario type="button" name="novo-orcamento" onClick={() => roteador.push('/orcamentos/novo')}>
-            <Plus className="mr-1 inline size-4" />
-            Novo orçamento
-          </BotaoPrimario>
-        }
-      >
-        <div className="mb-3 flex flex-wrap items-end gap-3 print:hidden">
-          {/* Largura fixa: sem ela o campo encolhe e corta o texto de exemplo. */}
-          <div className="w-full sm:w-72">
-            <CampoBuscaLista
-              nomeCampo="busca-lista-orcamentos"
-              rotulo="Busca"
-              placeholder="Nº, cliente ou CPF/CNPJ"
-              value={busca}
-              onChange={(evento) => setBusca(evento.target.value)}
-            />
+      {aviso ? (
+        <p className="text-sm text-primary" role="status">
+          {aviso}
+        </p>
+      ) : null}
+      {erroListaAguardando ? (
+        <p className="text-sm text-destructive" role="alert" id="erro-aguardando-recebimento">
+          {erroListaAguardando}
+        </p>
+      ) : null}
+      {erro ? (
+        <p className="text-sm text-destructive" role="alert">
+          {erro}
+        </p>
+      ) : null}
+
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_420px]">
+        <section aria-label={buscando ? 'Resultado da busca' : rotuloDaEtapa} className="min-w-0 overflow-hidden rounded-lg border border-border bg-card" data-testid="lista-orcamentos">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
+            <h2 className="text-sm font-semibold">
+              {buscando ? `Resultado da busca em todas as etapas (${lista.length})` : `${TITULO_DA_LISTA[etapa]} (${lista.length})`}
+            </h2>
+            {comPeriodo ? (
+              <div className="flex items-center gap-2">
+                <Label htmlFor="filtro-periodo" className="text-xs text-muted-foreground">
+                  Fechados e perdidos de
+                </Label>
+                <select id="filtro-periodo" name="filtro-periodo" className={classesCampoLista + ' w-auto'} value={periodo} onChange={(e) => setPeriodo(e.target.value as PeriodoPainel)}>
+                  {PERIODOS_PAINEL.map((p) => (
+                    <option key={p.valor} value={p.valor}>
+                      {p.rotulo}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
           </div>
-          {variosVendedores && (
-            <div className="w-full space-y-1.5 sm:w-64">
-              <Label htmlFor="filtro-vendedor">Vendedor</Label>
-              <select id="filtro-vendedor" name="filtro-vendedor" className={classesCampoLista} value={vendedorFiltro} onChange={(e) => setVendedorFiltro(e.target.value)}>
-                <option value="">Todos os vendedores</option>
-                {vendedoresNaLista.map((id) => (
-                  <option key={id} value={id}>
-                    {nomeVendedor(id)}
-                  </option>
-                ))}
-              </select>
-            </div>
+
+          {carregando ? (
+            <p className="px-4 py-6 text-sm text-muted-foreground">Carregando…</p>
+          ) : lista.length === 0 ? (
+            <p className="px-4 py-6 text-sm text-muted-foreground">{vazio}</p>
+          ) : emGrupos ? (
+            GRUPOS_DA_FILA.map((grupo) => {
+              const doGrupo = lista.filter((l) => l.fila?.grupo === grupo)
+              if (doGrupo.length === 0) return null
+              return (
+                <div key={grupo} data-testid={`fila-${grupo}`}>
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border bg-muted/40 px-4 py-2">
+                    <h3 className={cn('text-sm font-semibold', COR_DO_GRUPO[grupo])}>
+                      {ROTULO_GRUPO_FILA[grupo].titulo} · {doGrupo.length}
+                    </h3>
+                    <span className="text-xs text-muted-foreground">{ROTULO_GRUPO_FILA[grupo].ajuda}</span>
+                  </div>
+                  <ul>{doGrupo.map(linhaDaLista)}</ul>
+                </div>
+              )
+            })
+          ) : (
+            <>
+              <ul>{visiveis.map(linhaDaLista)}</ul>
+              {lista.length > visiveis.length ? (
+                <div className="border-t border-border px-4 py-3">
+                  <Button type="button" variant="outline" name="mostrar-mais-orcamentos" onClick={() => setLimite((n) => n + LINHAS_POR_VEZ)}>
+                    Mostrar mais {Math.min(LINHAS_POR_VEZ, lista.length - visiveis.length)} (faltam {lista.length - visiveis.length})
+                  </Button>
+                </div>
+              ) : null}
+            </>
           )}
-        </div>
+        </section>
 
-        <Abas abas={abasVisao} abaAtiva={visao} aoMudar={(id) => mudarVisao(id as Visao)} />
-
-        {aviso ? (
-          <p className="my-3 text-sm text-primary" role="status">
-            {aviso}
-          </p>
+        {telaLarga ? (
+          <aside aria-label="Orçamento escolhido" className="sticky top-4 max-h-[calc(100vh-2rem)] overflow-y-auto rounded-lg border border-border bg-card p-4">
+            {painel ?? <p className="text-sm text-muted-foreground">Clique num orçamento da lista para ver o resumo, registrar contato e agir.</p>}
+          </aside>
         ) : null}
+      </div>
 
-        {erroAguardando || erroListaAguardando ? (
-          <p className="my-3 text-sm text-destructive" role="alert" id="erro-aguardando-recebimento">
-            {erroAguardando || erroListaAguardando}
-          </p>
-        ) : null}
-
-        {erro ? (
-          <p className="mt-3 text-sm text-destructive" role="alert">
-            {erro}
-          </p>
-        ) : carregando ? (
-          <p className="mt-3 text-sm text-muted-foreground">Carregando…</p>
-        ) : filtrados.length === 0 ? (
-          <p className="mt-3 text-sm text-muted-foreground">
-            {visao === 'vencidos'
-              ? 'Nenhum orçamento vencido sem justificativa.'
-              : visao === 'abertos'
-                ? 'Nenhum orçamento em aberto sem contato agendado. Os agendados estão na aba "Contato agendado" e os que têm Pix ou link enviado, na aba "Aguardando recebimento".'
-                : visao === 'aguardando'
-                  ? 'Nenhum orçamento aguardando recebimento. Aparecem aqui os pedidos fechados que o cliente ainda não pagou no caixa e os orçamentos com Pix (QR Code) ou link de cartão enviado ao cliente.'
-                  : visao === 'ganhos'
-                    ? 'Nenhum pedido recebido. Os pedidos fechados que ainda não foram pagos estão na aba "Aguardando recebimento".'
-                    : visao === 'agendados'
-                      ? 'Nenhum orçamento com contato agendado. Agende pelo botão "Registrar contato" de cada orçamento.'
-                      : 'Nenhum orçamento.'}
-          </p>
-        ) : (
-          <div className="mt-3 min-w-0 overflow-x-auto">
-            {visao === 'vencidos' && (
-              <p className="mb-2 text-sm">Estes orçamentos passaram da validade sem fechar. Justifique por que não fecharam ou reabra com uma nova validade.</p>
-            )}
-            <table className="w-full min-w-[820px] text-sm">
-              <caption className="sr-only">Lista de orçamentos</caption>
-              <thead>
-                <tr className="border-b text-left text-muted-foreground">
-                  <th className="px-2 py-2 font-medium">Nº</th>
-                  <th className="w-[32%] px-2 py-2 font-medium">Cliente</th>
-                  {variosVendedores && <th className="px-2 py-2 font-medium">Vendedor</th>}
-                  <th className="px-2 py-2 font-medium">Data</th>
-                  <th className="px-2 py-2 font-medium">Validade</th>
-                  {mostrarProximo && <th className="px-2 py-2 font-medium">Próximo contato</th>}
-                  <th className="px-2 py-2 font-medium">Situação</th>
-                  <th className="px-2 py-2 text-right font-medium">Total</th>
-                  <th className="px-2 py-2 font-medium">Ações</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtrados.map(({ o, situacao, crm, proximo, aguardando: espera }) => {
-                  const codigoCliente = o.cnpj ? codigoPorDocumento.get(somenteDigitos(o.cnpj)) : undefined
-                  return (
-                  <tr key={o.id} className="border-b border-border/70 align-middle">
-                    <td className="px-2 py-3 font-medium">{o.numero}</td>
-                    <td className="px-2 py-3">
-                      {codigoCliente ? (
-                        <span className="mr-1.5 tabular-nums text-muted-foreground" title="Código do cliente" data-codigo-cliente>
-                          {codigoCliente} -
-                        </span>
-                      ) : null}
-                      {o.clienteNome}
-                      {o.cnpj ? <span className="block text-xs text-muted-foreground">{o.cnpj}</span> : null}
-                    </td>
-                    {variosVendedores && (
-                      <td className="whitespace-nowrap px-2 py-3" title={nomeVendedor(o.vendedorId)}>
-                        {nomeCurto(nomeVendedor(o.vendedorId))}
-                      </td>
-                    )}
-                    <td className="px-2 py-3">{formatarDataCivil(o.data)}</td>
-                    <td className="px-2 py-3">
-                      {o.validade ? (
-                        // No dia do vencimento a data fica em vermelho (o "vence hoje" fica só para leitor de tela).
-                        situacao === 'negociacao' && o.validade.slice(0, 10) === hoje ? (
-                          <span className="font-semibold text-destructive" title="Vence hoje">
-                            {formatarDataCivil(o.validade)}
-                            <span className="sr-only"> (vence hoje)</span>
-                          </span>
-                        ) : (
-                          formatarDataCivil(o.validade)
-                        )
-                      ) : (
-                        '—'
-                      )}
-                    </td>
-                    {mostrarProximo && <td className="whitespace-nowrap px-2 py-3">
-                      {proximo ? (
-                        proximo < hoje ? (
-                          <span className="font-semibold text-destructive">
-                            {formatarDataCivil(proximo)} <span className="text-xs">(atrasado)</span>
-                          </span>
-                        ) : proximo === hoje ? (
-                          <span className="font-semibold text-amber-600 dark:text-amber-400">
-                            {formatarDataCivil(proximo)} <span className="text-xs">(hoje)</span>
-                          </span>
-                        ) : (
-                          formatarDataCivil(proximo)
-                        )
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
-                      )}
-                    </td>}
-                    <td className="px-2 py-3">
-                      {espera ? (
-                        <div className="max-w-xs space-y-0.5" data-aguardando-recebimento={espera.tipo}>
-                          <BadgeStatus variante="pendente">Aguardando recebimento</BadgeStatus>
-                          {/* Parado no caixa: o selo já diz tudo; a frase só aparece para Pix e link de cartão. */}
-                          {espera.tipo !== 'caixa' ? <p className="text-xs">{espera.descricao}.</p> : null}
-                          <p className="text-xs text-muted-foreground">
-                            {diaEHora(espera.desde) ? `Desde ${diaEHora(espera.desde)}.` : ''}
-                            {espera.expiraEm && diaEHora(espera.expiraEm) ? ` Vale até ${diaEHora(espera.expiraEm)}.` : ''}
-                          </p>
-                          {visao === 'aguardando' && !espera.podeCancelar && espera.motivoNaoCancela ? (
-                            <p className="text-xs text-destructive">Não dá para cancelar: {espera.motivoNaoCancela}</p>
-                          ) : null}
-                        </div>
-                      ) : (
-                        <BadgeStatus variante={VARIANTE_SITUACAO[situacao]}>{ROTULO_SITUACAO_CRM[situacao]}</BadgeStatus>
-                      )}
-                      {crm.perda && (
-                        <p className="mt-1 max-w-xs text-xs text-muted-foreground">
-                          {rotuloMotivo(crm.perda.motivo)}: {crm.perda.detalhe}
-                        </p>
-                      )}
-                    </td>
-                    <td className="px-2 py-3 text-right tabular-nums">{formatarMoeda(o.total)}</td>
-                    <td className="px-2 py-3">
-                      <Acoes o={o} situacao={situacao} aguardando={espera} />
-                    </td>
-                  </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {podeCriar && (
-          <div className="mt-4 flex justify-start border-t border-border pt-4 print:hidden">
-            <Button type="button" variant="outline" name="copiar-orcamento-outro-vendedor" onClick={() => setCopiarAberto(true)}>
-              <Copy className="mr-1 inline size-4" aria-hidden />
-              Copiar orçamento de outro vendedor
+      {!telaLarga ? (
+        <Modal
+          aberto={!!selecionadoId && !!selecionada}
+          aoFechar={() => setSelecionadoId(null)}
+          titulo={selecionada ? `Orçamento ${selecionada.o.numero}` : ''}
+          descricao={selecionada?.o.clienteNome}
+          largura="lg"
+          rodape={
+            <Button type="button" variant="outline" name="fechar-painel-orcamento" onClick={() => setSelecionadoId(null)}>
+              Fechar
             </Button>
-          </div>
-        )}
-      </CardPadrao>
+          }
+        >
+          {painel}
+        </Modal>
+      ) : null}
 
       <ModalCopiarOrcamento
         aberto={copiarAberto}
@@ -810,47 +815,12 @@ function ConteudoDaPagina() {
       />
 
       <Modal
-        aberto={!!contato}
-        aoFechar={() => !enviando && setContato(null)}
-        titulo={contato ? `Registrar contato — orçamento ${contato.numero}` : ''}
-        descricao={contato?.clienteNome}
-        largura="lg"
-        rodape={
-          <>
-            <Button type="button" variant="outline" onClick={() => setContato(null)} disabled={enviando}>
-              Cancelar
-            </Button>
-            <BotaoPrimario type="submit" form="form-contato" name="salvar-contato" disabled={enviando}>
-              {enviando ? 'Salvando...' : 'Salvar contato'}
-            </BotaoPrimario>
-          </>
-        }
-      >
-        <form id="form-contato" className="space-y-3" onSubmit={salvarContato} noValidate>
-          {erroModal && <p role="alert" className="text-sm text-destructive">{erroModal}</p>}
-          <div className="space-y-1">
-            <label htmlFor="contato-texto" className="text-sm font-medium">
-              O que foi conversado
-            </label>
-            <textarea id="contato-texto" name="contato-texto" rows={3} className={classesCampo + ' h-auto'} value={textoContato} onChange={(e) => setTextoContato(e.target.value)} placeholder="Ex.: cliente pediu desconto à vista; vai decidir na sexta" />
-          </div>
-          <div className="sm:w-1/2">
-            <div className="space-y-1">
-              <label htmlFor="contato-proximo" className="text-sm font-medium">
-                Próximo contato
-              </label>
-              <input id="contato-proximo" name="contato-proximo" type="date" className={classesCampo} value={proximoContato} onChange={(e) => setProximoContato(e.target.value)} />
-            </div>
-          </div>
-        </form>
-      </Modal>
-
-      <Modal
         aberto={!!perda}
         aoFechar={() => !enviando && setPerda(null)}
         titulo={perda ? `Por que o orçamento ${perda.numero} não fechou?` : ''}
         descricao="A justificativa é obrigatória e fica no histórico. Ajuda a entender por que as vendas se perdem."
         largura="lg"
+        camada="superior"
         rodape={
           <>
             <Button type="button" variant="outline" onClick={() => setPerda(null)} disabled={enviando}>
@@ -890,8 +860,9 @@ function ConteudoDaPagina() {
         aberto={!!reabrir}
         aoFechar={() => !enviando && setReabrir(null)}
         titulo={reabrir ? `Reabrir a negociação do orçamento ${reabrir.numero}` : ''}
-        descricao="O orçamento volta para “Orçamentos em aberto”."
+        descricao="O orçamento volta para “Em negociação”."
         largura="md"
+        camada="superior"
         rodape={
           <>
             <Button type="button" variant="outline" onClick={() => setReabrir(null)} disabled={enviando}>
@@ -911,33 +882,6 @@ function ConteudoDaPagina() {
           </ul>
           <p className="text-xs text-muted-foreground">Depois de reabrir, aparece quais preços mudaram. Confira antes de enviar de novo ao cliente.</p>
         </form>
-      </Modal>
-
-      <Modal
-        aberto={!!historico}
-        aoFechar={() => setHistorico(null)}
-        titulo={historico ? `Histórico do orçamento ${historico.numero}` : ''}
-        descricao={historico?.clienteNome}
-        largura="lg"
-        rodape={
-          <Button type="button" variant="outline" onClick={() => setHistorico(null)}>
-            Fechar
-          </Button>
-        }
-      >
-        {historico && (
-          <ol className="space-y-2 text-sm">
-            {crmDo(historico).interacoes.length === 0 && <li className="text-muted-foreground">Sem registros ainda.</li>}
-            {[...crmDo(historico).interacoes].reverse().map((i, idx) => (
-              <li key={idx} className="rounded-md border border-border p-2">
-                <p className="text-xs text-muted-foreground">
-                  {new Date(i.em).toLocaleString('pt-BR')} · {i.por}
-                </p>
-                <p>{i.texto}</p>
-              </li>
-            ))}
-          </ol>
-        )}
       </Modal>
 
       <ModalConfirmacao

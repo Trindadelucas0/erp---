@@ -14,6 +14,7 @@
  *   GET  /orcamentos/ultimos-precos?documento&cliente&produtoId&codigo → últimas vendas do produto a este cliente
  *   GET  /orcamentos/:id/estoque               → itens sem estoque disponível agora (aviso da tela)
  *   POST /orcamentos/:id/copiar                → cópia do orçamento de outro vendedor para quem está logado
+ *   GET  /orcamentos/painel?periodo=mes        → lista resumida do painel de Orçamentos (encerrados só do período)
  *   GET  /orcamentos/aguardando-recebimento    → orçamentos no caixa ou com Pix/link enviado (lib/servidor/aguardando-recebimento)
  *   POST /orcamentos/:id/cancelar-recebimento  → desiste do recebimento: o orçamento volta a "em aberto"
  *   POST /orcamentos/:id/crm                  → { etapa?, proximoContato?, texto? }
@@ -37,7 +38,7 @@ import {
   type RegraComissaoNomeada,
 } from '@/lib/vendas/comissao'
 import { regraDoCargo, type RegraSalario } from '@/lib/rh/folha'
-import { erroProdutosRepetidos } from '@/lib/orcamento-layout'
+import { entregaSemFrete, erroProdutosRepetidos, rotuloTipoEntrega } from '@/lib/orcamento-layout'
 import { normalizarParametrizacao } from '@/lib/parametrizacao-custos'
 import { erroClienteSemCadastro, erroVendaPessoaFisica, normalizarParametrosVendas } from '@/lib/entrega-agendada'
 import { documentoDoPedido, erroClienteNaoAprovado } from '@/lib/servidor/credito-cliente'
@@ -58,7 +59,8 @@ import { faltaDeEstoqueDoOrcamento, saldosDoProduto } from '@/lib/servidor/estoq
 import { montarPerfilPessoa } from '@/lib/servidor/acessos'
 import { pedidoSemCusto } from '@/lib/servidor/pedido-venda-detalhe'
 import { ehUsuarioAgente } from '@/lib/servidor/agente-claude'
-import { cancelarRecebimentoDoOrcamento, listarAguardandoRecebimento } from '@/lib/servidor/aguardando-recebimento'
+import { cancelarRecebimentoDoOrcamento, listarAguardandoRecebimento, type AguardandoRecebimento } from '@/lib/servidor/aguardando-recebimento'
+import { dataDeEncerramento, ehPeriodoPainel, inicioDoPeriodo, type OrcamentoPainel, type PeriodoPainel } from '@/lib/vendas/painel-orcamentos'
 import { alterarBanco, colecao, lerBanco, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { escopoDoCargo } from '@/lib/regras-cargo'
 import { montarCopiaOrcamento, orcamentoCombinaBusca, type ResumoOrcamentoOutroVendedor } from '@/lib/vendas/copiar-orcamento'
@@ -122,6 +124,67 @@ function nomeDaPessoa(banco: Banco, id: string): string {
 
 function semSegredos<T>(v: T): T {
   return JSON.parse(JSON.stringify(v, (k, valor) => (k === 'senhaHash' || k === 'login' ? undefined : valor))) as T
+}
+
+/** Quantos itens o painel lateral mostra no resumo do orçamento. */
+const ITENS_NO_RESUMO_DO_PAINEL = 3
+
+/**
+ * Lista do painel de Orçamentos. Os abertos vêm todos; os encerrados (fechados e perdidos), só os
+ * do período, mais os que ainda esperam o recebimento. `donoId` restringe ao vendedor.
+ */
+export function montarPainelOrcamentos(
+  banco: Banco,
+  donoId: string | null,
+  periodo: PeriodoPainel
+): { orcamentos: OrcamentoPainel[]; aguardando: AguardandoRecebimento[]; periodo: PeriodoPainel } {
+  const dia = hoje()
+  const desde = inicioDoPeriodo(periodo, dia)
+  const aguardando = listarAguardandoRecebimento(banco, donoId)
+  const esperando = new Set(aguardando.map((a) => a.orcamentoId))
+  const codigoPorDocumento = new Map<string, number>()
+  for (const c of colecao(banco, 'clientes')) {
+    const documento = String(c.cnpj || c.cpf || '').replace(/\D/g, '')
+    if (documento && c.codigo) codigoPorDocumento.set(documento, Number(c.codigo))
+  }
+  const nomes = new Map<string, string>()
+  const nomeDe = (pessoaId: string) => {
+    if (!nomes.has(pessoaId)) nomes.set(pessoaId, nomeDaPessoa(banco, pessoaId))
+    return nomes.get(pessoaId)!
+  }
+  const lista: OrcamentoPainel[] = []
+  for (const o of colecao(banco, 'orcamentos')) {
+    const dono = donoDoOrcamento(o)
+    if (donoId && dono !== donoId) continue
+    const status = String(o.status ?? 'em_aberto')
+    const crm = (o.crm ?? null) as OrcamentoPainel['crm']
+    const data = String(o.data ?? '').slice(0, 10)
+    const encerrado = status === 'convertido' || status === 'perdido'
+    if (encerrado && desde && !esperando.has(String(o.id)) && dataDeEncerramento({ status, data, crm }) < desde) continue
+    const itens = Array.isArray(o.itens) ? (o.itens as Registro[]).filter((i) => String(i.descricao ?? '').trim()) : []
+    const documento = String(o.cnpj ?? '').replace(/\D/g, '')
+    const tipoEntrega = String(o.prazoEntrega ?? '')
+    lista.push({
+      id: String(o.id),
+      numero: String(o.numero ?? ''),
+      clienteNome: String(o.clienteNome ?? ''),
+      cnpj: o.cnpj ? String(o.cnpj) : null,
+      codigoCliente: (documento && codigoPorDocumento.get(documento)) || null,
+      data,
+      validade: o.validade ? String(o.validade).slice(0, 10) : null,
+      status,
+      total: num(o.total),
+      vendedorId: dono,
+      vendedorNome: nomeDe(dono),
+      qtdItens: itens.length,
+      itens: itens.slice(0, ITENS_NO_RESUMO_DO_PAINEL).map((i) => ({ descricao: String(i.descricao), quantidade: num(i.quantidade), unidade: String(i.unidade ?? '') })),
+      entrega: tipoEntrega ? rotuloTipoEntrega(tipoEntrega) : '',
+      frete: entregaSemFrete(tipoEntrega) ? '' : String(o.frete ?? '').toUpperCase(),
+      crm,
+    })
+  }
+  lista.sort((a, b) => (Number(b.numero) || 0) - (Number(a.numero) || 0))
+  return { orcamentos: lista, aguardando, periodo }
 }
 
 // ─── Entrada ─────────────────────────────────────────────────────────────────
@@ -472,6 +535,12 @@ async function tratarOrcamento(
   // Aba "Aguardando recebimento": orçamentos no caixa ou com Pix/link enviado ao cliente.
   if (metodo === 'GET' && id === 'aguardando-recebimento' && !acao) {
     return { corpo: { aguardando: listarAguardandoRecebimento(banco, restrito ? String(usuario.id) : null) } }
+  }
+
+  // Painel de Orçamentos: a lista resumida (sem os itens completos), com os encerrados só do período.
+  if (metodo === 'GET' && id === 'painel' && !acao) {
+    const periodo = query.get('periodo')
+    return { corpo: montarPainelOrcamentos(banco, restrito ? String(usuario.id) : null, ehPeriodoPainel(periodo) ? periodo : 'mes') }
   }
 
   // Aviso da tela do orçamento: o que já não tem estoque disponível (outro vendeu ou reservou enquanto se negociava).
