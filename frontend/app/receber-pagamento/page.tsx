@@ -169,7 +169,7 @@ function OpcaoForma({
         'relative flex min-h-12 cursor-pointer items-center gap-3 rounded-lg border border-border px-3 py-2.5 text-sm transition-colors',
         'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
         (destaque || larga) && 'sm:col-span-2',
-        destaque && 'border-primary/60',
+        destaque && 'border-primary/60 max-sm:flex-wrap',
         larga && !marcada && 'border-dashed',
         !bloqueada && !marcada && 'hover:bg-muted/50',
         marcada && 'border-primary bg-primary/5 ring-1 ring-primary',
@@ -186,13 +186,13 @@ function OpcaoForma({
       >
         <Icone className="size-5" />
       </span>
-      <span className="min-w-0 flex-1">
+      <span className={cn('min-w-0 flex-1', destaque && 'max-sm:basis-[60%]')}>
         <span className={cn('block font-medium', destaque && 'text-base font-semibold')}>{rotulo}</span>
         {nota && !destaque ? <span className={cn('block text-xs', bloqueada ? 'text-destructive' : 'text-muted-foreground')}>{nota}</span> : null}
       </span>
       {destaque && nota ? <span className="shrink-0 rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary">{nota}</span> : null}
       {marcada ? (
-        <span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-primary">
+        <span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-primary max-sm:ml-auto">
           <Check className="size-4" aria-hidden />
           Escolhida
         </span>
@@ -330,6 +330,14 @@ function ConteudoDaPagina() {
     )
   }, [filtro, lista])
   const totalDaLista = useMemo(() => arred2(filtrados.reduce((s, item) => s + (Number(item.total) || 0), 0)), [filtrados])
+  // Tela estreita: o pagamento fica embaixo da lista; ao abrir um orçamento, leva a pessoa até ele.
+  const painelRef = useRef<HTMLDivElement>(null)
+  const detalheId = detalhe?.id
+  useEffect(() => {
+    if (!detalheId || carregandoDetalhe || window.matchMedia?.('(min-width: 1280px)').matches) return
+    painelRef.current?.scrollIntoView?.({ block: 'start' })
+  }, [detalheId, carregandoDetalhe])
+
   const itemAberto = useMemo(() => lista.find((item) => item.id === selecionadoId) ?? null, [lista, selecionadoId])
 
   // ─── Regras de custo da forma (Parâmetros de vendas) ───────────────────────
@@ -961,17 +969,17 @@ function ConteudoDaPagina() {
                       aria-current={aberto ? 'true' : undefined}
                       onClick={() => void carregarDetalhe(item.id, item.condicaoPagamento)}
                       className={cn(
-                        'flex w-full items-center justify-between gap-3 rounded-md border border-border px-3 py-2.5 text-left text-sm',
+                        'flex w-full items-center justify-between gap-3 rounded-md border border-border px-3 py-2.5 text-left text-sm max-sm:flex-wrap max-sm:gap-y-2',
                         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                         aberto ? 'border-primary bg-primary/10' : 'hover:bg-muted/50'
                       )}
                     >
-                      <span className="min-w-0">
-                        <span className="block truncate font-medium">
+                      <span className="min-w-0 max-sm:w-full">
+                        <span className="block truncate font-medium max-sm:whitespace-normal">
                           Nº {item.numero} · {item.clienteNumero ? `${item.clienteNumero} - ` : ''}
                           {item.clienteNome}
                         </span>
-                        <span className="block truncate text-xs text-muted-foreground">
+                        <span className="block truncate text-xs text-muted-foreground max-sm:whitespace-normal">
                           {[dataBr(item.data), vendedor && vendedor !== '—' ? vendedor : '', item.condicaoPagamentoNome || ''].filter(Boolean).join(' · ')}
                         </span>
                         {item.pixSituacao || item.linkSituacao || item.vencido ? (
@@ -986,7 +994,7 @@ function ConteudoDaPagina() {
                           </span>
                         ) : null}
                       </span>
-                      <span className="flex shrink-0 items-center gap-3">
+                      <span className="flex shrink-0 items-center gap-3 max-sm:w-full max-sm:justify-between">
                         <span className="whitespace-nowrap font-semibold tabular-nums">{formatarMoeda(item.total)}</span>
                         <span
                           className={cn(
@@ -1006,6 +1014,7 @@ function ConteudoDaPagina() {
           )}
         </CardPadrao>
 
+        <div ref={painelRef} className="grid min-w-0 scroll-mt-4">
         <CardPadrao titulo={detalhe ? `Orçamento nº ${detalhe.numero}` : 'Pagamento'}>
           {carregandoDetalhe ? (
             <p className="text-sm text-muted-foreground">Carregando…</p>
@@ -1484,6 +1493,7 @@ function ConteudoDaPagina() {
             </>
           )}
         </CardPadrao>
+        </div>
       </div>
 
       <Modal

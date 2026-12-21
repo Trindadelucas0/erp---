@@ -459,7 +459,7 @@ export function EntregaMapaOrcamento({
         </div>
         <div className="flex flex-wrap items-end gap-3">
           <SelectNativo
-            className="min-w-[16rem] sm:w-1/3"
+            className="min-w-[min(16rem,100%)] sm:w-1/3"
             rotulo="Veículo"
             name="entrega-veiculo"
             valor={veiculoId}

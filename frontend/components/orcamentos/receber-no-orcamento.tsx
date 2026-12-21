@@ -489,7 +489,7 @@ export function ReceberNoOrcamento({ orcamentoId, aoReceber, aoFechar, aoMudarPi
               <legend className="mb-2">
                 <TituloDoPasso numero={1}>Como o cliente vai pagar</TituloDoPasso>
               </legend>
-              <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-5">
+              <div className="grid grid-cols-2 gap-2 max-[374px]:grid-cols-1 md:grid-cols-3 xl:grid-cols-5">
                 {opcoes.map(({ modo: m, rotulo, detalhe: sub, icone: Icone, bloqueio }) => {
                   const id = `receber-vendedor-forma-${m}`
                   const marcada = modo === m

@@ -66,7 +66,7 @@ export function ModalTipoEntregaItens({ itens, padrao, desabilitado, aoFechar, a
           </div>
         </fieldset>
 
-        <div className="min-h-0 flex-1 overflow-y-auto rounded-md border">
+        <div className="min-h-0 flex-1 overflow-y-auto rounded-md border max-sm:flex-none max-sm:overflow-visible">
           <table className="w-full text-sm">
             <caption className="sr-only">Tipo de entrega de cada item</caption>
             <thead className="sticky top-0 bg-card">

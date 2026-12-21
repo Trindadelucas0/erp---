@@ -149,7 +149,7 @@ export default function PaginaPainelPedidos({ params }: { params: Promise<{ toke
             id="painel-iniciar-com-som"
             autoFocus
             onClick={() => iniciar(true)}
-            className="min-h-16 rounded-xl bg-emerald-600 px-10 text-2xl font-bold text-white hover:bg-emerald-500 focus:outline-none focus:ring-4 focus:ring-emerald-300"
+            className="min-h-16 rounded-xl bg-emerald-600 px-10 max-sm:py-3 text-2xl font-bold text-white hover:bg-emerald-500 focus:outline-none focus:ring-4 focus:ring-emerald-300"
           >
             Iniciar painel com som
           </button>

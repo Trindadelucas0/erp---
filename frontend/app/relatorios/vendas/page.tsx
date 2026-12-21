@@ -83,10 +83,10 @@ function BarrasPorDia({ dias }: { dias: Relatorio['porDia'] }) {
   return (
     <ul className="space-y-1.5" aria-label="Vendas por dia">
       {dias.map((d) => (
-        <li key={d.data} className="grid grid-cols-[5.5rem_1fr_auto] items-center gap-3 text-sm">
+        <li key={d.data} className="grid grid-cols-[5.5rem_1fr_auto] items-center gap-3 text-sm max-sm:grid-cols-[1fr_auto] max-sm:gap-y-1">
           <span className="tabular-nums text-muted-foreground">{dataBr(d.data)}</span>
-          <span className="h-5 rounded-sm bg-muted" aria-hidden="true">
-            <span className="block h-5 rounded-sm bg-primary/80" style={{ width: `${Math.max(2, (d.valor / maior) * 100)}%` }} />
+          <span className="h-5 rounded-sm bg-muted max-sm:order-last max-sm:col-span-2 max-sm:h-2.5" aria-hidden="true">
+            <span className="block h-full rounded-sm bg-primary/80" style={{ width: `${Math.max(2, (d.valor / maior) * 100)}%` }} />
           </span>
           <span className="whitespace-nowrap tabular-nums">
             {moeda(d.valor)} <span className="text-xs text-muted-foreground">· {d.pedidos} pedido{d.pedidos > 1 ? 's' : ''}</span>

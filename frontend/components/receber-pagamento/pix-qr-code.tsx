@@ -234,7 +234,7 @@ export function PixQrCodeDoCaixa({ orcamentoId, valorFormatado, aoMudar, depoisD
                   className="rounded bg-white"
                 />
               ) : null}
-              <div className="min-w-[220px] flex-1 space-y-2">
+              <div className="min-w-[min(220px,100%)] flex-1 space-y-2">
                 <Label htmlFor="receber-pix-copia-e-cola">Pix copia e cola</Label>
                 <textarea
                   id="receber-pix-copia-e-cola"

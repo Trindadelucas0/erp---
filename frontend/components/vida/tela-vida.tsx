@@ -263,7 +263,7 @@ export function TelaVida({ recurso, quem, caminho, titulo, rotuloTotal, rotuloMo
                   onChange={(e) => setBusca(e.target.value)}
                   onKeyDown={aoTeclarNaBusca}
                   placeholder={ehCliente ? 'Código, CNPJ, CPF, razão social ou nome fantasia' : 'Nome, nome fantasia ou CNPJ/CPF'}
-                  className="h-10 w-full rounded-md border border-input bg-background pl-9 pr-36 text-base outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 md:text-sm"
+                  className="h-10 w-full rounded-md border border-input bg-background pl-9 pr-36 text-base max-sm:placeholder-shown:pr-3 outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 md:text-sm"
                 />
                 <div className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1">
                   {buscando && pessoas !== null ? (
@@ -322,8 +322,8 @@ export function TelaVida({ recurso, quem, caminho, titulo, rotuloTotal, rotuloMo
                           onClick={() => void abrir(p.id)}
                           onMouseEnter={() => setMarcada(posicao)}
                           className={cn(
-                            'grid w-full items-center gap-x-4 gap-y-1 px-4 py-3 text-left focus-visible:bg-muted',
-                            temCodigo ? 'grid-cols-[3.75rem_minmax(0,1fr)_auto]' : 'grid-cols-[minmax(0,1fr)_auto]',
+                            'grid w-full items-center gap-x-4 gap-y-1 px-4 py-3 text-left focus-visible:bg-muted max-sm:gap-x-3 max-sm:px-3',
+                            temCodigo ? 'grid-cols-[3.75rem_minmax(0,1fr)_auto] max-sm:grid-cols-[2rem_minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)_auto] max-sm:grid-cols-1',
                             naMira ? 'bg-muted' : 'hover:bg-muted/60'
                           )}
                         >
@@ -341,13 +341,13 @@ export function TelaVida({ recurso, quem, caminho, titulo, rotuloTotal, rotuloMo
                             </span>
                           ) : null}
                           <span className="min-w-0">
-                            <span className="block truncate text-sm font-medium">
+                            <span className="block truncate text-sm font-medium max-sm:whitespace-normal">
                               <Trechos partes={destacarTrechos(p.nome, buscaDaLista)} />
                               {p.motivo === 'codigo' ? (
                                 <span className="ml-2 rounded bg-emerald-500/15 px-1.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">Código exato</span>
                               ) : null}
                             </span>
-                            <span className="block truncate text-xs text-muted-foreground">
+                            <span className="block truncate text-xs text-muted-foreground max-sm:whitespace-normal">
                               {p.nomeFantasia ? (
                                 <>
                                   Fantasia: <Trechos partes={destacarTrechos(p.nomeFantasia, buscaDaLista)} />
@@ -362,7 +362,7 @@ export function TelaVida({ recurso, quem, caminho, titulo, rotuloTotal, rotuloMo
                               {p.cidade ? ` · ${p.cidade}` : ''}
                             </span>
                           </span>
-                          <span className="text-right text-xs text-muted-foreground">
+                          <span className={cn('text-right text-xs text-muted-foreground max-sm:text-left', temCodigo && 'max-sm:col-start-2')}>
                             <span className="block text-sm font-semibold tabular-nums text-foreground">
                               {rotuloTotal}: {moeda(p.total)}
                             </span>

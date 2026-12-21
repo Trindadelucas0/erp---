@@ -142,7 +142,7 @@ export function TurnoCaixaCard({
             <span className={cn(selo, 'border-emerald-600/40 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300')}>
               Turno nº {turno.numero} aberto
             </span>
-            <p className="min-w-0 flex-1 text-muted-foreground" role="status">
+            <p className="min-w-0 flex-1 text-muted-foreground max-sm:basis-full" role="status">
               Desde {hora(turno.abertoEm)} ({turno.operadorNome}) · Abertura {formatarMoeda(turno.valorAbertura)} · Vendas em dinheiro:{' '}
               {turno.quantidadeVendas} ({formatarMoeda(turno.totalDinheiro)}) ·{' '}
               <strong className="text-foreground">Esperado na gaveta: {formatarMoeda(turno.valorEsperado)}</strong>
@@ -156,7 +156,7 @@ export function TurnoCaixaCard({
         ) : (
           <>
             <span className={cn(selo, 'border-amber-600/40 bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-300')}>Nenhum turno aberto</span>
-            <p className="min-w-0 flex-1 text-muted-foreground" role="status">
+            <p className="min-w-0 flex-1 text-muted-foreground max-sm:basis-full" role="status">
               Para receber em dinheiro, abra o turno com o troco inicial da gaveta.
             </p>
             {podeOperar ? (

@@ -45,7 +45,7 @@ function Bloco({ titulo, children, link }: { titulo: string; children: React.Rea
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold">{titulo}</h2>
         {link && (
-          <Link href={link.href} className="text-sm font-medium text-primary underline-offset-2 hover:underline">
+          <Link href={link.href} className="text-sm font-medium text-primary underline-offset-2 hover:underline max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">
             {link.rotulo}
           </Link>
         )}

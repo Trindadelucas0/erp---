@@ -52,7 +52,7 @@ export function Indicador({ rotulo, valor, detalhe, tom }: { rotulo: string; val
   return (
     <div className={`rounded-md border p-3 ${tom === 'alerta' ? 'border-amber-500/60 bg-amber-500/5' : 'border-border'}`}>
       <p className="text-xs text-muted-foreground">{rotulo}</p>
-      <p className={`text-xl font-semibold tabular-nums ${cor}`}>{valor}</p>
+      <p className={`text-xl font-semibold tabular-nums max-sm:text-lg max-[374px]:text-base ${cor}`}>{valor}</p>
       {detalhe && <p className="text-xs text-muted-foreground">{detalhe}</p>}
     </div>
   )

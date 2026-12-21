@@ -1663,7 +1663,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
             ) : (
               <div className="mt-2 min-w-0 overflow-x-auto">
                 {/* No celular cada item vira um cartão (sem rolagem lateral); a partir de 640px é a tabela. */}
-                <table className="w-full text-sm max-sm:block sm:min-w-[720px]">
+                <table data-sem-cartoes className="w-full text-sm max-sm:block sm:min-w-[720px]">
                   <caption className="sr-only">Itens do orçamento</caption>
                   <thead className="max-sm:block">
                     {/* No celular o cabeçalho mostra só o "Selecionar todos". */}

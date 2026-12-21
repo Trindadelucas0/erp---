@@ -17,7 +17,7 @@ export function DocumentoOrcamento({ dados }: { dados: Dados }) {
   const algumDesconto = dados.itens.some((i) => i.percentualDesconto > 0)
 
   return (
-    <article className="documento-orcamento mx-auto w-full max-w-[210mm] bg-white p-8 text-[13px] leading-snug text-neutral-900 print:max-w-none print:p-0">
+    <article className="documento-orcamento mx-auto w-full max-w-[210mm] bg-white p-8 text-[13px] leading-snug text-neutral-900 max-sm:p-4 max-sm:wrap-anywhere print:max-w-none print:p-0">
       <header className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-neutral-900 pb-4">
         <div className="min-w-0">
           <p className="text-xl font-bold">{dados.empresa.nome || 'Orçamento'}</p>
@@ -25,7 +25,7 @@ export function DocumentoOrcamento({ dados }: { dados: Dados }) {
           {dados.empresa.endereco ? <p className="text-neutral-600">{dados.empresa.endereco}</p> : null}
           <p className="text-neutral-600">{[dados.empresa.telefone, dados.empresa.email].filter(Boolean).join(' · ')}</p>
         </div>
-        <div className="text-right">
+        <div className="text-right max-sm:text-left">
           <h1 className="text-2xl font-bold tracking-tight">Orçamento nº {dados.numero}</h1>
           <p>Data: {formatarDataCivil(dados.data)}</p>
           {dados.validade ? <p className="font-semibold">Válido até {formatarDataCivil(dados.validade)}</p> : null}
