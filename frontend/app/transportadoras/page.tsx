@@ -52,6 +52,7 @@ import {
   validarCpf,
   validarCnpj,
 } from '@/lib/documentos'
+import { AvisoPessoaCompartilhada } from '@/components/compartilhado/aviso-pessoa-compartilhada'
 import { useConsultaDocumento } from '@/hooks/use-consulta-documento'
 import { ListaContatos, type ContatoForm } from '@/components/clientes/lista-contatos'
 import { ListaEnderecos, type EnderecoForm } from '@/components/clientes/lista-enderecos'
@@ -1071,6 +1072,7 @@ function ConteudoDaPaginaDeTransportadoras() {
           )
         }
       >
+        {modoEdicao || modoVisualizacao ? <AvisoPessoaCompartilhada documento={form.documento} papelAtual="transportadora" /> : null}
         {!modoVisualizacao && avisoDuplicidade && (
           <div className={`mb-4 rounded-md px-3 py-2 text-sm ${avisoDuplicidade.tipo === 'transportadora_existente' ? 'bg-destructive/10 text-destructive' : 'bg-amber-50 text-amber-800 dark:bg-amber-900/20 dark:text-amber-400'}`}>
             {avisoDuplicidade.mensagem}

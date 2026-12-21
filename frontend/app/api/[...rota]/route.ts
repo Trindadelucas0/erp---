@@ -52,6 +52,7 @@ import { tratarCelularesPonto, tratarPontoCelular } from '@/lib/servidor/ponto-c
 import { origemVistaPeloNavegador } from '@/lib/origem-requisicao'
 import { tratarContratacao, tratarPortalContratado } from '@/lib/servidor/contratacao'
 import { COLECOES_COM_CONTAS, comContas, documentoDaPessoa, gravarContasDaPessoa, migrarContasParaPessoa } from '@/lib/servidor/contas-pessoa'
+import { ehColecaoDePessoa, gravarPessoaDoRegistro, mensagemDeRepetido, migrarParaPessoaUnica, removerPessoaSemPapel, repetidoNoMesmoPapel } from '@/lib/servidor/pessoa-unica'
 import { ehVendedorRestrito, tratarVendasGestao, vendedorDoPedido } from '@/lib/servidor/vendas-gestao'
 import { aplicarCondicaoNoOrcamento, tratarCondicoesPagamento } from '@/lib/servidor/condicoes-pagamento'
 import { precoNaCondicao } from '@/lib/financeiro/condicoes-pagamento'
@@ -1010,12 +1011,19 @@ async function rotaEspecial(
     const cpf = typeof corpo.cpf === 'string' ? corpo.cpf.trim() : ''
     const cnpj = typeof corpo.cnpj === 'string' ? corpo.cnpj.trim() : ''
     // Só confere documento novo ou alterado: cadastros antigos continuam editáveis.
-    const existente = segmentos[1]
-      ? colecao(await lerBanco(), ENTIDADES_PESSOA.find((e) => e.rota === segmentos[0])!.colecao).find((r) => r.id === segmentos[1])
-      : undefined
+    const bancoDasPessoas = await lerBanco()
+    const colecaoDaEntidade = ENTIDADES_PESSOA.find((e) => e.rota === segmentos[0])!.colecao
+    const existente = segmentos[1] ? colecao(bancoDasPessoas, colecaoDaEntidade).find((r) => r.id === segmentos[1]) : undefined
     const mudou = (novo: string, antigo: unknown) => somenteDocumento(novo) !== somenteDocumento(antigo)
     if (cpf && mudou(cpf, existente?.cpf) && !validarCpf(cpf)) return erro('CPF inválido: confira os dígitos.', 400)
     if (cnpj && mudou(cnpj, existente?.cnpj) && !validarCnpj(cnpj)) return erro('CNPJ inválido: confira os dígitos.', 400)
+    // O mesmo CPF/CNPJ não entra duas vezes no mesmo papel (lib/servidor/pessoa-unica.ts). Só confere
+    // cadastro novo ou documento alterado; a edição de um registro inexistente segue para o 404.
+    const documentoNovo = somenteDocumento(cpf) || somenteDocumento(cnpj)
+    if (documentoNovo && (!segmentos[1] || (existente && documentoNovo !== documentoDaPessoa(existente)))) {
+      const repetido = repetidoNoMesmoPapel(bancoDasPessoas, colecaoDaEntidade, documentoNovo, existente ? String(existente.id) : undefined)
+      if (repetido) return erro(mensagemDeRepetido(colecaoDaEntidade, documentoNovo, repetido), 409)
+    }
   }
 
   // Devolução de vendas: solicitação (vendedor), conferência e baixa (logística). Ver lib/servidor/devolucoes.ts.
@@ -2313,6 +2321,8 @@ async function crud(
         }
       }
       itens.push(novo)
+      // Pessoa que já existe em outro papel: o cadastro novo e os antigos ficam com os mesmos dados.
+      if (ehColecaoDePessoa(recurso.colecao)) gravarPessoaDoRegistro(banco, recurso.colecao, novo, corpo)
       if (contasEnviadas !== undefined) gravarContasDaPessoa(banco, documentoDaPessoa(novo), contasEnviadas)
       return paraTela(banco, novo)
     })
@@ -2382,7 +2392,8 @@ async function crud(
       if (indice < 0) return false
       const travado = travaDeFluxo(itens[indice], banco)
       if (travado) return { travado }
-      itens.splice(indice, 1)
+      const [removido] = itens.splice(indice, 1)
+      if (ehColecaoDePessoa(recurso.colecao)) removerPessoaSemPapel(banco, documentoDaPessoa(removido))
       return true
     })
     if (typeof resultado === 'object') return erro(resultado.travado, 409)
@@ -2397,6 +2408,7 @@ async function crud(
     travadoNaEdicao = travaDeFluxo(item, banco)
     if (travadoNaEdicao) return null
     const liquidoAntes = ehTitulo ? liquidoDoTitulo(item) : 0
+    const documentoAntes = ehColecaoDePessoa(recurso.colecao) ? documentoDaPessoa(item) : ''
     if (acao === 'ativo') {
       const valor = corpo.ativo ?? corpo.active
       if ('active' in item) item.active = valor ?? !item.active
@@ -2440,6 +2452,11 @@ async function crud(
     }
     if (ehTitulo && !acao) ajustarTituloEditado(banco, item, liquidoAntes)
     item.updatedAt = new Date().toISOString()
+    // Dados comuns da pessoa: valem para todos os papéis do mesmo CPF/CNPJ.
+    if (ehColecaoDePessoa(recurso.colecao)) {
+      gravarPessoaDoRegistro(banco, recurso.colecao, item, corpo)
+      if (documentoAntes !== documentoDaPessoa(item)) removerPessoaSemPapel(banco, documentoAntes)
+    }
     if (contasEnviadas !== undefined) gravarContasDaPessoa(banco, documentoDaPessoa(item), contasEnviadas)
     return paraTela(banco, item)
   })
@@ -2462,8 +2479,10 @@ async function garantirMigracoes() {
   if (migracoesFeitas) return
   await garantirMigracaoAcessos()
   const banco = await lerBanco()
-  if (!banco.contasBancariasPessoas || !Array.isArray(banco.ncms) || Array.isArray(banco.auditoria) || haClienteSemCodigo(banco)) {
+  if (!banco.contasBancariasPessoas || !banco.pessoas || !Array.isArray(banco.ncms) || Array.isArray(banco.auditoria) || haClienteSemCodigo(banco)) {
     await alterarBanco(async (b) => {
+      // Cadastro único de pessoas por CPF/CNPJ: montado uma vez com os cadastros que já existem.
+      if (!b.pessoas) migrarParaPessoaUnica(b)
       // Clientes que ainda não têm código recebem um, pela ordem de cadastro.
       numerarClientesSemCodigo(b)
       if (!b.contasBancariasPessoas) {

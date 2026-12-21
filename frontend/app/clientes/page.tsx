@@ -57,6 +57,7 @@ import {
   validarCpf,
   validarCnpj,
 } from '@/lib/documentos'
+import { AvisoPessoaCompartilhada } from '@/components/compartilhado/aviso-pessoa-compartilhada'
 import { useConsultaDocumento } from '@/hooks/use-consulta-documento'
 import { mesclarTexto, mesclarArray, mesclarBoolean } from '@/lib/mesclar-pre-preenchimento'
 import { ListaContatos, type ContatoForm } from '@/components/clientes/lista-contatos'
@@ -1422,6 +1423,7 @@ function ConteudoDaPaginaDeClientes() {
           </div>
         )}
 
+        {modoEdicao || modoVisualizacao ? <AvisoPessoaCompartilhada documento={form.documento} papelAtual="cliente" /> : null}
         {!modoVisualizacao && avisoDuplicidade && (
           <div
             className={`mb-4 flex items-start justify-between gap-3 rounded-md px-3 py-2 text-sm ${

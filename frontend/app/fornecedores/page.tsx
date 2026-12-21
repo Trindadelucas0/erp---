@@ -56,6 +56,7 @@ import {
   validarCpf,
   validarCnpj,
 } from '@/lib/documentos'
+import { AvisoPessoaCompartilhada } from '@/components/compartilhado/aviso-pessoa-compartilhada'
 import { useConsultaDocumento } from '@/hooks/use-consulta-documento'
 import {
   gravarDeepLinkFornecedor,
@@ -1506,6 +1507,7 @@ function ConteudoDaPaginaDeFornecedores() {
           )
         }
       >
+        {modoEdicao || modoVisualizacao ? <AvisoPessoaCompartilhada documento={form.documento} papelAtual="fornecedor" /> : null}
         {!modoVisualizacao && avisoDuplicidade && (
           <div className={`mb-4 rounded-md px-3 py-2 text-sm ${
             avisoDuplicidade.tipo === 'fornecedor_existente'

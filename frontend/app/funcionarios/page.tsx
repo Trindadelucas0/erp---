@@ -17,6 +17,7 @@ import { CardPadrao } from '@/components/ui/card-padrao'
 import { InputPadrao } from '@/components/ui/input-padrao'
 import { Modal } from '@/components/ui/modal'
 import { usePermissao } from '@/hooks/use-permissao'
+import { AvisoPessoaCompartilhada } from '@/components/compartilhado/aviso-pessoa-compartilhada'
 import { useConsultaDocumento } from '@/hooks/use-consulta-documento'
 import { clienteHttp } from '@/services/api'
 import { mascaraCpf, normalizarCpf } from '@/lib/documentos'
@@ -635,6 +636,7 @@ function ConteudoDaPaginaDeFuncionarios() {
             </fieldset>
           )}
 
+          {idEmEdicao ? <AvisoPessoaCompartilhada documento={form.cpf} papelAtual="funcionário" /> : null}
           {!form.externo && idEmEdicao && (() => {
             // Resumo só para consulta: declarar e aprovar o trajeto é na tela Pessoas › Vale-transporte.
             const registro = lista.find((f) => f.id === idEmEdicao) as (Funcionario & { optaValeTransporte?: boolean; valeTransporte?: Partial<ValeTransporteFuncionario> | null }) | undefined
