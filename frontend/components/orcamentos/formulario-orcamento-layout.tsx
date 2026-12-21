@@ -777,6 +777,54 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     setOrcamento((atual) => ({ ...atual, ...aplicarClienteNoOrcamento(cliente), creditoUsado: 0 }))
     aplicarEnderecoDoCliente(cliente)
     setTrocandoCliente(false)
+    // Cliente novo com itens já na tela: o preço de cada item é buscado de novo.
+    if (orcamento.itens.some((item) => item.produtoId)) void recalcularPrecosDosItens(cliente.nome)
+  }
+
+  /** Busca de novo o preço de cada item (cadastro ou promoção vigente). Quantidade, desconto e entrega ficam como estão. */
+  async function recalcularPrecosDosItens(nomeCliente: string) {
+    const ids = Array.from(new Set(orcamento.itens.map((item) => item.produtoId).filter((id): id is string => Boolean(id))))
+    if (ids.length === 0) return
+    setOcupado(true)
+    try {
+      const [promocoes, ...produtos] = await Promise.all([
+        clienteHttp
+          .get<{ precos: Record<string, { preco: number }> }>('/promocoes/vigentes')
+          .then((r) => r.data.precos ?? {})
+          .catch(() => ({}) as Record<string, { preco: number }>),
+        ...ids.map((id) =>
+          clienteHttp
+            .get<{ produto: Record<string, unknown> }>(`/produtos/${id}`)
+            .then((r) => r.data.produto)
+            .catch(() => null)
+        ),
+      ])
+      const precos = new Map<string, number>()
+      let semResposta = 0
+      ids.forEach((id, indice) => {
+        const produto = produtos[indice]
+        const promocao = promocoes[id]
+        if (promocao) precos.set(id, promocao.preco)
+        else if (produto && produto.precoVenda != null && Number.isFinite(Number(produto.precoVenda))) precos.set(id, Number(produto.precoVenda))
+        else semResposta += 1
+      })
+      const mudaram = orcamento.itens.filter((item) => item.produtoId && precos.has(item.produtoId) && precos.get(item.produtoId) !== item.precoUnitario).length
+      setOrcamento((atual) => ({
+        ...atual,
+        itens: atual.itens.map((item) => {
+          const preco = item.produtoId ? precos.get(item.produtoId) : undefined
+          return preco == null || preco === item.precoUnitario ? item : { ...item, precoUnitario: preco }
+        }),
+      }))
+      mostrarAviso(
+        `Cliente trocado para ${nomeCliente}: preços conferidos de novo. ` +
+          (mudaram === 0 ? 'Nenhum preço mudou.' : `${mudaram} ${mudaram === 1 ? 'item mudou' : 'itens mudaram'} de preço; confira o total.`) +
+          (semResposta > 0 ? ` ${semResposta} ${semResposta === 1 ? 'item ficou' : 'itens ficaram'} com o preço anterior porque o cadastro não respondeu.` : ''),
+        semResposta > 0
+      )
+    } finally {
+      setOcupado(false)
+    }
   }
 
   function usarEnderecoDoCadastro() {
