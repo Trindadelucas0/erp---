@@ -96,7 +96,8 @@ import {
   resumoPorTipoEntrega,
   rotuloTipoEntrega,
   tipoEntregaDoItem,
-  tipoEntregaParaGravar,
+  padraoPelaHierarquia,
+  trocarPadraoDeEntrega,
   tiposDeEntregaDoOrcamento,
   opcoesVendedorOrcamento,
   formatarQuantidade,
@@ -242,6 +243,8 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   const [enderecoAberto, setEnderecoAberto] = useState(false)
   const [janela, setJanela] = useState<'anexos' | 'historico' | null>(null)
   const [confirmarSaida, setConfirmarSaida] = useState(false)
+  /** Padrão de entrega escolhido à mão que espera confirmação (os itens têm tipos diferentes). */
+  const [padraoEntregaPendente, setPadraoEntregaPendente] = useState<string | null>(null)
   // Tela larga: o resumo fica fixo ao lado; nas estreitas, uma barra no rodapé mantém total e ações à vista.
   const telaLarga = useTelaLarga()
   const [ultimoPedido, setUltimoPedido] = useState<{ id: string; numero: string; data: string; total: number } | null>(null)
@@ -952,22 +955,36 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     }))
   }
 
-  /** Grava no item só o tipo que foge do padrão do orçamento. */
+  /**
+   * Troca os itens e acerta o padrão de entrega pelo item de nível mais alto (hierarquia: No ato <
+   * A retirar < Entregar < Por encomenda). Avisa na tela quando o padrão muda sozinho.
+   */
+  function gravarItensComHierarquia(novosItens: (itens: ItemOrcamentoLayout[]) => ItemOrcamentoLayout[]) {
+    const previsto = padraoPelaHierarquia({ prazoEntrega: orcamento.prazoEntrega, itens: novosItens(orcamento.itens) }).prazoEntrega
+    if (previsto !== orcamento.prazoEntrega) {
+      mostrarAviso(
+        `O tipo de entrega do pedido passou de "${rotuloTipoEntrega(orcamento.prazoEntrega)}" para "${rotuloTipoEntrega(previsto)}": ele acompanha o item de nível mais alto.`
+      )
+    }
+    setOrcamento((atual) => ({ ...atual, ...padraoPelaHierarquia({ prazoEntrega: atual.prazoEntrega, itens: novosItens(atual.itens) }) }))
+  }
+
+  /** Tipo escolhido para cada item na janela "Entrega por item". */
   function aplicarTiposDeEntrega(tipos: Record<string, string>) {
-    setOrcamento((atual) => ({
-      ...atual,
-      itens: atual.itens.map((item) =>
-        item.id in tipos ? { ...item, tipoEntrega: tipoEntregaParaGravar(tipos[item.id], atual.prazoEntrega) } : item
-      ),
-    }))
+    gravarItensComHierarquia((itens) => itens.map((item) => (item.id in tipos ? { ...item, tipoEntrega: tipos[item.id] } : item)))
     setModalEntregaAberto(false)
   }
 
+  /** Padrão trocado à mão: todos os itens passam a seguir o novo. Com tipos misturados, pede confirmação antes. */
+  function escolherPadraoDeEntrega(novo: string) {
+    if (novo === orcamento.prazoEntrega) return
+    if (tiposEntrega.length > 1) return setPadraoEntregaPendente(novo)
+    mostrarAviso('')
+    setOrcamento((atual) => ({ ...atual, ...trocarPadraoDeEntrega(atual, novo) }))
+  }
+
   function removerLinha(id: string) {
-    setOrcamento((atual) => ({
-      ...atual,
-      itens: atual.itens.filter((item) => item.id !== id),
-    }))
+    gravarItensComHierarquia((itens) => itens.filter((item) => item.id !== id))
     setItensSelecionados((atual) => atual.filter((itemId) => itemId !== id))
   }
 
@@ -1288,7 +1305,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   }
 
   function removerSelecionados() {
-    setOrcamento((atual) => ({ ...atual, itens: atual.itens.filter((item) => !itensSelecionados.includes(item.id)) }))
+    gravarItensComHierarquia((itens) => itens.filter((item) => !itensSelecionados.includes(item.id)))
     setItensSelecionados([])
   }
 
@@ -1791,7 +1808,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                           'h-[calc(2.5rem-2px)] flex-auto whitespace-nowrap border-r border-input px-3 text-sm font-medium last:border-r-0 disabled:cursor-not-allowed disabled:opacity-60',
                           escolhido ? 'bg-primary text-primary-foreground' : 'bg-background hover:bg-muted'
                         )}
-                        onClick={() => atualizar('prazoEntrega', opcao.value)}
+                        onClick={() => escolherPadraoDeEntrega(opcao.value)}
                       >
                         {opcao.label}
                       </button>
@@ -2370,6 +2387,20 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
           {orcamento.historico.length === 0 ? <li className="text-sm text-muted-foreground">Nenhum registro</li> : null}
         </ul>
       </Modal>
+      <ModalConfirmacao
+        aberto={padraoEntregaPendente !== null}
+        titulo={`Mudar o tipo de entrega para "${rotuloTipoEntrega(padraoEntregaPendente ?? '')}"?`}
+        mensagem={`Hoje os itens têm tipos de entrega diferentes. Se você mudar o padrão do pedido, todos os itens passam para "${rotuloTipoEntrega(padraoEntregaPendente ?? '')}".`}
+        textoConfirmar="Mudar todos os itens"
+        textoCancelar="Cancelar"
+        aoConfirmar={() => {
+          const novo = padraoEntregaPendente
+          if (novo) setOrcamento((atual) => ({ ...atual, ...trocarPadraoDeEntrega(atual, novo) }))
+          mostrarAviso('')
+          setPadraoEntregaPendente(null)
+        }}
+        aoCancelar={() => setPadraoEntregaPendente(null)}
+      />
       <ModalConfirmacao
         aberto={confirmarSaida}
         mensagem="As alterações que não foram salvas neste orçamento serão perdidas."

@@ -46,7 +46,8 @@ export function ModalTipoEntregaItens({ itens, padrao, desabilitado, aoFechar, a
         <div>
           <h2 id="titulo-modal-tipo-entrega" className="text-lg font-semibold">Tipo de entrega dos itens</h2>
           <p className="text-sm text-muted-foreground">
-            O padrão do orçamento é <strong>{rotuloTipoEntrega(padrao)}</strong>. Mude aqui só os itens que saem de outro jeito.
+            O padrão do orçamento é <strong>{rotuloTipoEntrega(padrao)}</strong>. Mude aqui só os itens que saem de outro jeito. O padrão acompanha o item de
+            nível mais alto, nesta ordem: No ato, A retirar, Entregar, Por encomenda.
           </p>
         </div>
 

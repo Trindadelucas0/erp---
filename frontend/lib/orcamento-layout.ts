@@ -103,6 +103,35 @@ export function tipoEntregaParaGravar(tipo: string | null | undefined, padrao: s
   return valor && valor !== padrao && OPCOES_TIPO_ENTREGA.some((o) => o.value === valor) ? valor : undefined
 }
 
+// Hierarquia dos tipos, na ordem de OPCOES_TIPO_ENTREGA: No ato (1) < A retirar (2) < Entregar (3) <
+// Por encomenda (4). O padrão do orçamento é sempre o nível mais alto entre os itens.
+
+const linhaComProduto = (i: ItemComTipoEntrega) => Boolean(i.codigo?.trim() || i.descricao?.trim())
+
+/**
+ * Acerta o padrão do orçamento pelo item de nível mais alto (sobe e desce sozinho) e regrava em
+ * cada item só o tipo que foge do novo padrão. Sem itens, ou com padrão antigo ("A combinar"),
+ * o padrão fica como está.
+ */
+export function padraoPelaHierarquia<T extends ItemComTipoEntrega>(orcamento: { prazoEntrega: string; itens: readonly T[] }): {
+  prazoEntrega: string
+  itens: T[]
+} {
+  const ordem = OPCOES_TIPO_ENTREGA.map((o) => o.value)
+  const padrao = orcamento.prazoEntrega
+  const niveis = orcamento.itens.filter(linhaComProduto).map((i) => ordem.indexOf(tipoEntregaDoItem(i, padrao)))
+  const novo = niveis.length && ordem.includes(padrao) ? ordem[Math.max(...niveis)] : padrao
+  return {
+    prazoEntrega: novo,
+    itens: orcamento.itens.map((i) => ({ ...i, tipoEntrega: linhaComProduto(i) ? tipoEntregaParaGravar(tipoEntregaDoItem(i, padrao), novo) : undefined })),
+  }
+}
+
+/** Padrão trocado à mão: todos os itens passam a seguir o novo padrão. */
+export function trocarPadraoDeEntrega<T extends ItemComTipoEntrega>(orcamento: { itens: readonly T[] }, novo: string): { prazoEntrega: string; itens: T[] } {
+  return { prazoEntrega: novo, itens: orcamento.itens.map((i) => ({ ...i, tipoEntrega: undefined })) }
+}
+
 /** Tipos de entrega presentes no orçamento (sem itens: só o padrão), na ordem das opções. */
 export function tiposDeEntregaDoOrcamento(orcamento: OrcamentoComTipos): string[] {
   const preenchidos = orcamento.itens.filter((i) => Boolean(i.codigo?.trim() || i.descricao?.trim()))

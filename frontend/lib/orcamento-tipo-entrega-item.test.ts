@@ -3,6 +3,8 @@ import { ENDERECO_ORCAMENTO_VAZIO, montarCorpoOrcamento } from './orcamento-api'
 import {
   EXEMPLO_ORCAMENTO,
   algumTipoDeEntrega,
+  padraoPelaHierarquia,
+  trocarPadraoDeEntrega,
   resumoPorTipoEntrega,
   tipoEntregaDoItem,
   tipoEntregaParaGravar,
@@ -39,6 +41,45 @@ describe('tipo de entrega por item', () => {
     expect(tipoEntregaParaGravar('entregar', 'entregar')).toBeUndefined()
     expect(tipoEntregaParaGravar('', 'entregar')).toBeUndefined()
     expect(tipoEntregaParaGravar('qualquer', 'entregar')).toBeUndefined()
+  })
+
+  describe('hierarquia: o padrão acompanha o item de nível mais alto', () => {
+    const tiposDe = (o: { prazoEntrega: string; itens: Array<{ tipoEntrega?: string | null }> }) => o.itens.map((i) => tipoEntregaDoItem(i, o.prazoEntrega))
+
+    it('um item "Entregar" sobe o padrão "No ato"; os outros continuam no ato', () => {
+      const r = padraoPelaHierarquia(orcamento('no_ato', [undefined, 'entregar', undefined, undefined]))
+      expect(r.prazoEntrega).toBe('entregar')
+      expect(tiposDe(r)).toEqual(['no_ato', 'entregar', 'no_ato', 'no_ato'])
+      // Só o que foge do novo padrão fica gravado no item.
+      expect(r.itens.map((i) => i.tipoEntrega)).toEqual(['no_ato', undefined, 'no_ato', 'no_ato'])
+    })
+
+    it('"Por encomenda" fica acima de "Entregar"', () => {
+      expect(padraoPelaHierarquia(orcamento('entregar', [undefined, 'por_encomenda', 'no_ato', 'a_retirar'])).prazoEntrega).toBe('por_encomenda')
+    })
+
+    it('padrão "Entregar" com um item "No ato" continua "Entregar"', () => {
+      const r = padraoPelaHierarquia(orcamento('entregar', ['no_ato', undefined, undefined, undefined]))
+      expect(r.prazoEntrega).toBe('entregar')
+      expect(tiposDe(r)).toEqual(['no_ato', 'entregar', 'entregar', 'entregar'])
+    })
+
+    it('desce sozinho quando o item de nível mais alto sai ou muda', () => {
+      const r = padraoPelaHierarquia(orcamento('entregar', ['no_ato', 'a_retirar', 'no_ato', 'no_ato']))
+      expect(r.prazoEntrega).toBe('a_retirar')
+      expect(tiposDe(r)).toEqual(['no_ato', 'a_retirar', 'no_ato', 'no_ato'])
+    })
+
+    it('sem itens ou com padrão antigo, o padrão fica como está', () => {
+      expect(padraoPelaHierarquia({ prazoEntrega: 'entregar', itens: [] }).prazoEntrega).toBe('entregar')
+      expect(padraoPelaHierarquia(orcamento('a_combinar', [undefined, 'entregar', undefined, undefined])).prazoEntrega).toBe('a_combinar')
+    })
+
+    it('padrão trocado à mão: todos os itens seguem o novo', () => {
+      const r = trocarPadraoDeEntrega(orcamento('entregar', ['no_ato', undefined, 'a_retirar', undefined]), 'no_ato')
+      expect(r.prazoEntrega).toBe('no_ato')
+      expect(tiposDe(r)).toEqual(['no_ato', 'no_ato', 'no_ato', 'no_ato'])
+    })
   })
 
   it('lista os tipos presentes na ordem das opções', () => {
