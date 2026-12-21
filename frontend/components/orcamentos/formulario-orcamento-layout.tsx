@@ -1528,7 +1528,6 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                     {orcamento.itens.map((item, indice) => {
                       const naCondicao = itemNaCondicao(item, orcamento.ajusteCondicaoPercentual)
                       const tipoDoItem = tipoEntregaDoItem(item, orcamento.prazoEntrega)
-                      const porEncomenda = tipoDoItem === 'por_encomenda'
                       const situacao = situacaoEstoque(item.estoque, item.quantidade)
                       const unidade = item.unidade.toLowerCase()
                       const marcado = itensSelecionados.includes(item.id)
@@ -1590,45 +1589,14 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                             </div>
                           </td>
                           <td className="px-2 py-2">
-                            <p className="flex items-center gap-2 whitespace-nowrap" title={rotuloSituacaoEstoque(situacao, item.estoque, item.quantidade)}>
-                              <span
-                                className={cn(
-                                  'rounded px-1.5 py-0.5 text-xs font-semibold',
-                                  situacao === 'ok' && 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
-                                  situacao === 'baixo' && 'bg-amber-500/15 text-amber-700 dark:text-amber-400',
-                                  situacao === 'sem' && (porEncomenda ? 'bg-muted text-muted-foreground' : 'bg-destructive/15 text-destructive'),
-                                  situacao === 'desconhecido' && 'bg-muted text-muted-foreground'
-                                )}
-                              >
-                                {situacao === 'ok'
-                                  ? 'Tem'
-                                  : situacao === 'baixo'
-                                    ? 'Pouco'
-                                    : situacao === 'desconhecido'
-                                      ? 'Não informado'
-                                      : porEncomenda
-                                        ? 'Encomenda'
-                                        : (item.estoque ?? 0) > 0
-                                          ? `Faltam ${formatarQuantidade(Math.round((item.quantidade - (item.estoque ?? 0)) * 1000) / 1000)}`
-                                          : 'Sem estoque'}
+                            {/* Ponto colorido + estoque atual; a explicação da cor fica no title e para leitores de tela. */}
+                            <span className="flex items-center gap-2 whitespace-nowrap" title={rotuloSituacaoEstoque(situacao, item.estoque, item.quantidade)}>
+                              <span className={cn('size-3 shrink-0 rounded-full', classePontoEstoque(situacao))} aria-hidden />
+                              <span className="tabular-nums" aria-hidden>
+                                {item.estoque != null ? `${formatarEstoque(item.estoque)} ${unidade}` : '—'}
                               </span>
-                              {item.estoque != null ? (
-                                <span className="text-xs tabular-nums text-muted-foreground">
-                                  {formatarEstoque(item.estoque)} {unidade}
-                                </span>
-                              ) : null}
-                            </p>
-                            {situacao === 'sem' && !porEncomenda && !bloqueado ? (
-                              <button
-                                type="button"
-                                name="passar-para-encomenda"
-                                className="mt-1 text-xs font-medium text-primary underline-offset-2 hover:underline print:hidden"
-                                aria-label={`Passar ${item.descricao} para encomenda`}
-                                onClick={() => atualizarItem(item.id, { tipoEntrega: tipoEntregaParaGravar('por_encomenda', orcamento.prazoEntrega) })}
-                              >
-                                Passar para encomenda
-                              </button>
-                            ) : null}
+                              <span className="sr-only">{rotuloSituacaoEstoque(situacao, item.estoque, item.quantidade)}</span>
+                            </span>
                           </td>
                           <td className="px-2 py-2">
                             <div className="flex items-center gap-1">
