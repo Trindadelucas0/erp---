@@ -88,6 +88,7 @@ import {
   tratarParametrosBoleto,
   tratarTurnosCaixa,
   turnoAbertoDe,
+  FORMAS_VALIDAS,
   type BoletoGerado,
 } from '@/lib/servidor/recebimento'
 import { calcularRecebiveisCartao, rotuloCartao, type RecebiveisCartao } from '@/lib/financeiro/recebimento-cartao'
@@ -1875,6 +1876,10 @@ async function rotaEspecial(
             if ((Number(o.creditoUsado) || 0) > 0) {
               return { erro: 'Este orçamento usa crédito do cliente: o recebimento é só no caixa. Encaminhe o cliente ao caixa.', status: 409 }
             }
+          }
+          // Forma única: só as formas que o sistema sabe lançar (o dividido confere cada parte).
+          if (!dividido && !FORMAS_VALIDAS.includes(forma)) {
+            return { erro: 'Escolha a forma de pagamento: dinheiro, Pix, cartão de crédito, cartão de débito ou boleto.', status: 400 }
           }
           // Condição cadastrada: a forma dela ou outra de custo igual ou menor e, no crédito da
           // condição, até o máximo de parcelas.

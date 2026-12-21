@@ -13,6 +13,7 @@ import { FORMAS_DO_VENDEDOR, ROTULO_FORMA_DO_VENDEDOR, type FormaDoVendedor } fr
 import { TEXTO_ESTADO_TEF, type EstadoTef } from '@/lib/financeiro/tef'
 import { formatarMoeda, parcelasOferecidas, type OrcamentoRecebimento } from '@/lib/receber-pagamento-orcamento'
 import { novoIdTransacaoTef, type ClienteTef } from '@/lib/tef/cliente-tef'
+import { AVISO_VENDA_GRAVADA_SEM_RESPOSTA, AVISO_VENDA_INCERTA, situacaoDaVendaAposFalha } from '@/lib/venda-apos-falha'
 import { clienteHttp } from '@/services/api'
 
 export const MAXIMO_PARTES_DO_VENDEDOR = 3
@@ -249,6 +250,32 @@ export function ReceberDivididoDoVendedor({ detalhe, total, cartoes, clienteTef,
       setEtapa('montando')
     } catch (falha: unknown) {
       const motivo = extrairMensagemApi(falha, 'Não foi possível receber o pagamento.')
+      if (lista.length) {
+        // Sem resposta do servidor a venda pode ter sido gravada: confere antes de desfazer os cartões.
+        const situacao = await situacaoDaVendaAposFalha(falha, () =>
+          clienteHttp.get<{ orcamento: OrcamentoRecebimento }>(`/receber-pagamento/orcamentos/${detalhe.id}`).then((r) => !!r.data.orcamento.jaRecebido)
+        )
+        if (situacao !== 'recusada') {
+          // Daqui em diante estes cartões não são desfeitos sozinhos (nem ao fechar o painel).
+          guardarAprovadas([])
+          setEtapa('montando')
+          if (situacao === 'gravada') {
+            concluido.current = true
+            const confirmadas = await Promise.all(lista.map((a) => tefRef.current.confirmar(a.transacaoId).then(() => true, () => false)))
+            aoReceber(
+              {},
+              {
+                formas: partes.map((p) => `${ROTULO_FORMA_DO_VENDEDOR[p.forma]} ${formatarMoeda(valorDe(p))}`).join(' + '),
+                fraseMeio: AVISO_VENDA_GRAVADA_SEM_RESPOSTA + (confirmadas.every(Boolean) ? '' : ' Atenção: o TEF não confirmou uma das transações; confira no sistema do TEF.'),
+                comprovante: lista.map((a) => a.comprovanteCliente).filter(Boolean).join('\n\n'),
+              }
+            )
+          } else {
+            setErro(`${AVISO_VENDA_INCERTA} (${motivo})`)
+          }
+          return
+        }
+      }
       const pixPago = pixCobrancaId
         ? ` O Pix de ${formatarMoeda(valorDoPix)} já foi pago pelo cliente e continua guardado neste orçamento: resolva o motivo acima e receba de novo, com o Pix neste mesmo valor (ou peça ao Administrador a devolução).`
         : ''

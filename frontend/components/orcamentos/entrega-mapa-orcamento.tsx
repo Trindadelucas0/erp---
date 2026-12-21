@@ -84,6 +84,7 @@ export function EntregaMapaOrcamento({
   const [quantidade, setQuantidade] = useState(Math.max(1, calculo?.quantidadeVeiculos ?? 1))
   const [peso, setPeso] = useState<PesoPedido | null>(null)
   const [pesando, setPesando] = useState(false)
+  const [configLida, setConfigLida] = useState(false)
   // Com frete já salvo ou troca feita pelo vendedor, a sugestão por peso não mexe na escolha.
   const escolhaManual = useRef(!!calculo)
   const [rota, setRota] = useState<Rota | null>(
@@ -117,6 +118,7 @@ export function EntregaMapaOrcamento({
         const ativos = ordenarVeiculosPorPeso((v.data.tiposVeiculo ?? []).filter((x) => x.ativo !== false))
         setVeiculos(ativos)
         setVeiculoId((atual) => atual || ativos[0]?.id || '')
+        setConfigLida(true)
       })
       .catch(() => undefined)
   }, [])
@@ -357,9 +359,20 @@ export function EntregaMapaOrcamento({
     resultado && rota && veiculo && !semCapacidade ? [veiculo.id, quantidade, rota.distanciaKm, rota.tempoMin, pesoKg, resultado.preco].join('|') : ''
   useEffect(() => {
     if (bloqueado || !chaveResultado || !seguirCalculo.current) return
+    // Frete digitado à mão (diferente do último calculado, inclusive zero): não é trocado sozinho.
+    // O vendedor volta ao calculado com "Usar R$ X no orçamento". Endereço novo desfaz o cálculo e recalcula.
+    if (calculo ? Math.abs(valorFreteAtual - calculo.valorCalculado) >= 0.005 : valorFreteAtual > 0.005) return
     usarValor()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chaveResultado, bloqueado])
+
+  // Problema que impede o frete automático (veículo sem capacidade, configuração faltando, rota
+  // estimada em linha reta): o bloco pode estar recolhido, então a tela abre para o aviso aparecer.
+  const pedeAtencao = !bloqueado && !!destino && (!!semCapacidade || (configLida && !!faltaConfig) || rota?.fonte === 'linha_reta')
+  useEffect(() => {
+    if (pedeAtencao) aoPrecisarDeAtencao?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pedeAtencao])
 
   // Frete automático ainda a caminho (localizando o endereço, traçando a rota ou pesando os itens):
   // a tela do orçamento espera antes de salvar ou fechar, para não gravar frete zero ou antigo.

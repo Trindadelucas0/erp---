@@ -48,6 +48,7 @@ import { PixQrCodeDoCaixa, type PixDoCaixa } from '@/components/receber-pagament
 import { classesCampo, classesCampoLista } from '@/components/ui/classes-campo'
 import { nomeDoVendedor } from '@/lib/orcamento-layout'
 import { useVendedores } from '@/hooks/use-vendedores'
+import { AVISO_VENDA_GRAVADA_SEM_RESPOSTA, AVISO_VENDA_INCERTA, situacaoDaVendaAposFalha } from '@/lib/venda-apos-falha'
 import { clienteHttp } from '@/services/api'
 import { cn } from '@/lib/utils'
 import { TurnoCaixaCard, type TurnoCaixa } from '@/components/receber-pagamento/turno-caixa'
@@ -780,6 +781,29 @@ function ConteudoDaPagina() {
     } catch (falha: unknown) {
       const motivo = extrairMensagemApi(falha, 'Não foi possível receber o pagamento.')
       if (tefAprovados.length) {
+        // Sem resposta do servidor a venda pode ter sido gravada: confere antes de desfazer o cartão.
+        const situacao = await situacaoDaVendaAposFalha(falha, () =>
+          clienteHttp.get<{ orcamento: OrcamentoRecebimento }>(`/receber-pagamento/orcamentos/${detalhe.id}`).then((r) => !!r.data.orcamento.jaRecebido)
+        )
+        if (situacao === 'gravada') {
+          const confirmadas = await Promise.all(tefAprovados.map((t) => clienteTef.confirmar(t).then(() => true, () => false)))
+          tefAprovados.length = 0
+          setParteNoPinpad(null)
+          setAviso(
+            AVISO_VENDA_GRAVADA_SEM_RESPOSTA +
+              (confirmadas.every(Boolean) ? '' : ' Atenção: o TEF não confirmou uma transação; confira no sistema do TEF.')
+          )
+          carregar()
+          return
+        }
+        if (situacao === 'incerta') {
+          tefAprovados.length = 0
+          setParteNoPinpad(null)
+          setEstadoTef('erro')
+          setMensagemTef(AVISO_VENDA_INCERTA)
+          setErroReceber(motivo)
+          return
+        }
         // A venda não foi gravada: desfaz o TEF para o cliente não ser cobrado.
         const desfeita = await desfazerTef()
         setParteNoPinpad(null)

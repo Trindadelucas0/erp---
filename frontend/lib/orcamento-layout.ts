@@ -757,7 +757,7 @@ function documentoFormatado(cliente: ClienteCadastroOrcamento): string {
 
 function centavosLinha(item: ItemOrcamentoLayout): number {
   if (!linhaPreenchida(item)) return 0
-  const preco4 = Math.round(item.precoUnitario * 10000)
-  const liquido4 = Math.round((preco4 * (100 - item.percentualDesconto)) / 100)
-  return Math.round((liquido4 * item.quantidade) / 100)
+  // A mesma conta do servidor (totalOrcamento em app/api): quantidade × preço × desconto, arredondado
+  // uma vez só ao centavo. Arredondar o unitário antes dava diferença de centavos no total cobrado.
+  return Math.round(item.quantidade * item.precoUnitario * (1 - (Number(item.percentualDesconto) || 0) / 100) * 100)
 }

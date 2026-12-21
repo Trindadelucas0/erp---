@@ -36,6 +36,7 @@ import { formatarMoeda, parcelasOferecidas, type OrcamentoRecebimento } from '@/
 import { criarClienteTef, novoIdTransacaoTef } from '@/lib/tef/cliente-tef'
 import { concluirPixDoVendedor } from '@/lib/pix-aguardando'
 import { cn } from '@/lib/utils'
+import { AVISO_VENDA_GRAVADA_SEM_RESPOSTA, AVISO_VENDA_INCERTA, situacaoDaVendaAposFalha } from '@/lib/venda-apos-falha'
 import { clienteHttp } from '@/services/api'
 
 type Props = {
@@ -363,6 +364,24 @@ export function ReceberNoOrcamento({ orcamentoId, aoReceber, aoFechar, aoMudarPi
       } catch (falha: unknown) {
         const motivo = extrairMensagemApi(falha, 'Não foi possível receber o pagamento.')
         if (tefAprovado) {
+          // Sem resposta do servidor a venda pode ter sido gravada: confere antes de desfazer o cartão.
+          const situacao = await situacaoDaVendaAposFalha(falha, () =>
+            clienteHttp.get<{ orcamento: OrcamentoRecebimento }>(`/receber-pagamento/orcamentos/${detalhe.id}`).then((r) => !!r.data.orcamento.jaRecebido)
+          )
+          if (situacao === 'gravada') {
+            const confirmada = await clienteTef.confirmar(tefAprovado).then(
+              () => true,
+              () => false
+            )
+            mostrarRecebido({}, AVISO_VENDA_GRAVADA_SEM_RESPOSTA + (confirmada ? '' : ' Atenção: o TEF não confirmou a transação; confira no sistema do TEF.'))
+            return
+          }
+          if (situacao === 'incerta') {
+            setEstadoTef('erro')
+            setMensagemTef(AVISO_VENDA_INCERTA)
+            setErro(motivo)
+            return
+          }
           // A venda não foi gravada: desfaz o TEF para o cliente não ser cobrado.
           const desfeita = await clienteTef.desfazer(tefAprovado).then(
             () => true,

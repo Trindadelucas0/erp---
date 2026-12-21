@@ -1308,7 +1308,9 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     : calculoFrete && Math.abs(orcamento.valorFrete - calculoFrete.valorCalculado) < 0.005
       ? `Rota de ${calculoFrete.distanciaKm.toLocaleString('pt-BR')} km · frete de ${orcamento.valorFrete.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} já no orçamento`
       : endereco.latitude != null && endereco.longitude != null
-        ? 'Ponto marcado no mapa · frete pela rota ainda não aplicado (confira em “Ver no mapa”)'
+        ? orcamento.valorFrete > 0
+          ? 'Frete digitado à mão, diferente do calculado pela rota (compare em “Ver no mapa”)'
+          : 'Ponto marcado no mapa · frete pela rota ainda não aplicado (confira em “Ver no mapa”)'
         : 'Aguardando localizar o endereço no mapa (confira em “Ver no mapa” se demorar)'
 
   function escolherEnderecoDoCliente(opcao: OpcaoEnderecoCliente) {
@@ -2070,7 +2072,8 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       />
                     </div>
                     <EntregaMapaOrcamento
-                      itens={orcamento.itens}
+                      // Só o que vai no veículo: item "No ato" ou "A retirar" o cliente leva, não pesa no frete.
+                      itens={orcamento.itens.filter((item) => !entregaSemFrete(tipoEntregaDoItem(item, orcamento.prazoEntrega)))}
                       endereco={endereco}
                       aoMudarEndereco={setEndereco}
                       calculo={orcamento.calculoFrete}

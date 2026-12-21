@@ -951,7 +951,7 @@ export function emitirBoletosDaVenda(banco: Banco, pedido: Registro): BoletoGera
 // ─── Pagamento em várias formas (até 3) ──────────────────────────────────────
 
 export const MAXIMO_FORMAS_PAGAMENTO = 3
-const FORMAS_VALIDAS = ['dinheiro', 'pix', 'cartao_credito', 'cartao_debito', 'boleto', FORMA_CREDITO_CLIENTE]
+export const FORMAS_VALIDAS = ['dinheiro', 'pix', 'cartao_credito', 'cartao_debito', 'boleto', FORMA_CREDITO_CLIENTE]
 const ROTULO_FORMA: Record<string, string> = {
   dinheiro: 'dinheiro',
   pix: 'Pix',
