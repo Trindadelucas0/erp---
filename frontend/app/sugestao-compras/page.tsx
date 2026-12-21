@@ -43,7 +43,7 @@ type Resultado = {
   meses: string[]
   diasUteis: { doMes: number; corridos: number; restantes: number }
 }
-type Opcoes = { fornecedores: { id: string; nome: string }[]; marcas: string[] }
+type Opcoes = { fornecedores: { id: string; nome: string; pedidoMinimo?: number | null }[]; marcas: string[] }
 type Agrupar = 'fornecedor' | 'marca' | 'nenhum'
 type Ordenar = 'urgencia' | 'nome' | 'valor' | 'curva'
 
@@ -349,12 +349,13 @@ function Conteudo() {
   }, [linhas, fila, busca, agrupar, ordenar])
   const totalVisivel = grupos.reduce((s, g) => s + g.itens.length, 0)
 
+  const pedidoMinimoDe = useMemo(() => new Map(opcoes.fornecedores.filter((f) => f.pedidoMinimo).map((f) => [f.id, f.pedidoMinimo as number])), [opcoes.fornecedores])
   const pedidos: PedidoEmMontagem[] = useMemo(() => {
     const mapa = new Map<string, PedidoEmMontagem>()
     for (const l of linhas) {
       if (!l.marcado || l.quantidade <= 0 || l.pedidoGerado != null) continue
       const chave = l.fornecedorEscolhido ?? ''
-      const p = mapa.get(chave) ?? { fornecedorId: l.fornecedorEscolhido, fornecedorNome: l.fornecedorEscolhidoNome, itens: [], total: 0, diasEntrega: 0, itensPeloCustoMedio: 0, itensComProblema: 0 }
+      const p = mapa.get(chave) ?? { fornecedorId: l.fornecedorEscolhido, fornecedorNome: l.fornecedorEscolhidoNome, itens: [], total: 0, diasEntrega: 0, itensPeloCustoMedio: 0, itensComProblema: 0, pedidoMinimo: pedidoMinimoDe.get(chave) ?? null }
       p.itens.push(l)
       p.total = Math.round((p.total + l.valor) * 100) / 100
       p.diasEntrega = Math.max(p.diasEntrega, l.diasEntrega)
@@ -364,7 +365,7 @@ function Conteudo() {
     }
     // Com fornecedor primeiro (por nome); "sem fornecedor" por último.
     return [...mapa.values()].sort((a, b) => Number(!a.fornecedorId) - Number(!b.fornecedorId) || a.fornecedorNome.localeCompare(b.fornecedorNome, 'pt-BR'))
-  }, [linhas])
+  }, [linhas, pedidoMinimoDe])
 
   async function gerarPedidos(fornecedorId?: string) {
     const alvo = pedidos.filter((p) => p.fornecedorId && !p.itensComProblema && (!fornecedorId || p.fornecedorId === fornecedorId))

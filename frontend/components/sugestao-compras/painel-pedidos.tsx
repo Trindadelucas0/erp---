@@ -22,6 +22,8 @@ export type PedidoEmMontagem = {
   diasEntrega: number
   itensPeloCustoMedio: number
   itensComProblema: number
+  /** Pedido mínimo do cadastro do fornecedor (R$); null = sem mínimo. */
+  pedidoMinimo: number | null
 }
 
 export type PedidoCriado = { id: string; numero: number; itens: number; total: number; fornecedor: string; itensComCustoMedio?: number }
@@ -106,6 +108,20 @@ export function PainelPedidos({
           <p className="text-xs text-muted-foreground">
             {p.itens.length} item(ns){p.fornecedorId ? ` · chega por volta de ${chegada(p.diasEntrega)}` : ''}
           </p>
+          {p.pedidoMinimo != null && (
+            <div data-testid={`pedido-minimo-${p.fornecedorId}`}>
+              <div className="my-1 h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                <span className={cn('block h-full', p.total >= p.pedidoMinimo ? 'bg-emerald-600' : 'bg-amber-500')} style={{ width: `${Math.min(100, (p.total / p.pedidoMinimo) * 100)}%` }} />
+              </div>
+              {p.total >= p.pedidoMinimo ? (
+                <p className="text-xs text-emerald-700 dark:text-emerald-300">Pedido mínimo de {formatarMoeda(p.pedidoMinimo)} atingido.</p>
+              ) : (
+                <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                  Faltam {formatarMoeda(p.pedidoMinimo - p.total)} para o pedido mínimo de {formatarMoeda(p.pedidoMinimo)}. O pedido pode ser gerado mesmo assim.
+                </p>
+              )}
+            </div>
+          )}
           {p.itensPeloCustoMedio > 0 && <p className="text-xs text-muted-foreground">{p.itensPeloCustoMedio} item(ns) pelo custo médio: confira o preço no pedido.</p>}
           {p.itensComProblema > 0 && <p className="text-xs font-medium text-destructive">{p.itensComProblema} item(ns) com quantidade quebrada: corrija na lista para gerar.</p>}
           {p.fornecedorId ? (

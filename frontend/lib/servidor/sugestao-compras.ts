@@ -416,7 +416,7 @@ function opcoesDosFiltros(banco: Banco) {
   return {
     fornecedores: colecao(banco, 'fornecedores')
       .filter((f) => f.ativo !== false)
-      .map((f) => ({ id: String(f.id), nome: String(f.nomeFantasia || f.nome || '') }))
+      .map((f) => ({ id: String(f.id), nome: String(f.nomeFantasia || f.nome || ''), pedidoMinimo: num(f.pedidoMinimo) > 0 ? num(f.pedidoMinimo) : null }))
       .sort((a, b) => texto(a.nome, b.nome)),
     marcas: [...new Set(produtos.map((p) => String(p.marca ?? '')).filter(Boolean))].sort(texto),
   }

@@ -38,6 +38,7 @@ import { useOrdenacaoColunas } from '@/hooks/use-ordenacao-colunas'
 import { ordenarLista } from '@/lib/ordenacao-lista'
 import { filtrarCadastroPessoa } from '@/lib/normalizar-busca'
 import { InputPadrao } from '@/components/ui/input-padrao'
+import { lerQuantidade } from '@/lib/sugestao-compras'
 import { Modal } from '@/components/ui/modal'
 import { Abas } from '@/components/ui/abas'
 import { Separator } from '@/components/ui/separator'
@@ -135,6 +136,10 @@ type Fornecedor = {
   permitirVinculoManual?: boolean
   exigirItensEntrada?: boolean
   modalidadeTransportePadrao?: string | null
+  /** Compras: valor mínimo de um pedido para este fornecedor (R$). */
+  pedidoMinimo?: number | null
+  /** Compras: dias corridos para o fornecedor entregar. */
+  prazoEntregaDias?: number | null
   regraRateioFrete?: string | null
   prazosPagamento?: (number | null)[]
   planosFinanceiros?: ItemCatalogo[]
@@ -177,6 +182,8 @@ type FormFornecedor = {
   permitirVinculoManual: boolean
   exigirItensEntrada: boolean
   modalidadeTransportePadrao: string
+  pedidoMinimo: string
+  prazoEntregaDias: string
   regraRateioFrete: string
   prazosPagamento: string[]
   planosFinanceiros: ItemCatalogo[]
@@ -229,6 +236,8 @@ const FORM_VAZIO: FormFornecedor = {
   permitirVinculoManual: false,
   exigirItensEntrada: false,
   modalidadeTransportePadrao: '',
+  pedidoMinimo: '',
+  prazoEntregaDias: '',
   regraRateioFrete: '',
   prazosPagamento: ['', '', '', '', '', ''],
   planosFinanceiros: [],
@@ -291,6 +300,8 @@ function fornecedorParaForm(f: Fornecedor): FormFornecedor {
     permitirVinculoManual: f.permitirVinculoManual ?? false,
     exigirItensEntrada: f.exigirItensEntrada ?? false,
     modalidadeTransportePadrao: normalizarModalidadeTransporte(f.modalidadeTransportePadrao),
+    pedidoMinimo: f.pedidoMinimo ? f.pedidoMinimo.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '',
+    prazoEntregaDias: f.prazoEntregaDias ? String(f.prazoEntregaDias) : '',
     regraRateioFrete: f.regraRateioFrete || '',
     prazosPagamento: prazos.slice(0, 6).map((p) => (p != null ? String(p) : '')),
     planosFinanceiros: f.planosFinanceiros ?? [],
@@ -1280,6 +1291,9 @@ function ConteudoDaPaginaDeFornecedores() {
           ? form.regraRateioFrete || null
           : null,
       prazosPagamento,
+      // Compras (Sugestão de compras): vazio = sem pedido mínimo / prazo da tela.
+      pedidoMinimo: lerQuantidade(form.pedidoMinimo) > 0 ? Math.round(lerQuantidade(form.pedidoMinimo) * 100) / 100 : null,
+      prazoEntregaDias: Number(form.prazoEntregaDias) > 0 ? Number(form.prazoEntregaDias) : null,
       planosFinanceirosIds: form.planosFinanceiros.map((p) => p.id),
       cfopsEntradaIds: form.cfopsEntrada.map((c) => c.id),
       paresPlanoCfopPadrao: form.paresPlanoCfopPadrao
@@ -1886,6 +1900,46 @@ function ConteudoDaPaginaDeFornecedores() {
                         maxLength={4}
                       />
                     ))}
+                  </div>
+                </div>
+
+                <div>
+                  <h3 className="mb-3 text-sm font-medium">Compras</h3>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    <div>
+                      <InputPadrao
+                        rotulo="Pedido mínimo (R$)"
+                        id="fornecedor-pedido-minimo"
+                        name="fornecedor-pedido-minimo"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        placeholder="1.500,00"
+                        maxLength={14}
+                        value={form.pedidoMinimo}
+                        onChange={(e) => set('pedidoMinimo', e.target.value.replace(/[^\d.,]/g, ''))}
+                        disabled={somenteLeitura}
+                      />
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Valor mínimo de um pedido. A Sugestão de compras avisa quando o pedido não chega nele. Vazio = sem mínimo.
+                      </p>
+                    </div>
+                    <div>
+                      <InputPadrao
+                        rotulo="Prazo de entrega (dias corridos)"
+                        id="fornecedor-prazo-entrega-dias"
+                        name="fornecedor-prazo-entrega-dias"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        placeholder="7"
+                        maxLength={3}
+                        value={form.prazoEntregaDias}
+                        onChange={(e) => set('prazoEntregaDias', e.target.value.replace(/\D/g, ''))}
+                        disabled={somenteLeitura}
+                      />
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Usado na Sugestão de compras quando o produto não tem prazo próprio. Vazio = o prazo informado na tela.
+                      </p>
+                    </div>
                   </div>
                 </div>
 
