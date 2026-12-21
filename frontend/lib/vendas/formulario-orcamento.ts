@@ -23,6 +23,8 @@ export type DadosParaPendencias = {
   faltaParametroBoleto: boolean
   erroAgendamento: string | null
   erroFrete: string | null
+  /** Frete FOB sem valor quando Parâmetros de vendas não permite. */
+  erroFobSemFrete?: string | null
   faltaObservacao: string | null
   erroProdutosRepetidos: string | null
   /** Uma mensagem por item com quantidade fora do múltiplo de venda. */
@@ -52,6 +54,7 @@ export function pendenciasParaFechar(d: DadosParaPendencias): PendenciaOrcamento
   else if (d.faltaParametroBoleto) aviso('boleto', 'Escolha o parâmetro de boleto.', 'orcamento-parametro-boleto')
   if (d.erroAgendamento) bloqueio('agendamento', d.erroAgendamento, 'data-entrega')
   if (d.erroFrete) bloqueio('frete', d.erroFrete, 'orcamento-frete')
+  else if (d.erroFobSemFrete) bloqueio('valor-frete', d.erroFobSemFrete, 'orcamento-valor-frete')
   if (d.faltaObservacao) bloqueio('observacao', d.faltaObservacao, 'observacao-interna')
   return lista
 }

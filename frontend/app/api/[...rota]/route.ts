@@ -36,6 +36,7 @@ import { montarDocumentoOrcamento, telefonesParaEnvio } from '@/lib/servidor/orc
 import {
   erroAgendamentoEntrega,
   erroClienteSemCadastro,
+  erroFobSemValor,
   erroFreteNaoPermitido,
   erroVendaPessoaFisica,
   ehPessoaFisica,
@@ -312,9 +313,11 @@ function erroAgendamentoDoOrcamento(banco: Banco, orcamento: Registro): string |
   )
 }
 
-/** Frete (FOB/CIF) do orçamento fora dos tipos permitidos em Parâmetros de vendas. */
+/** Frete (FOB/CIF) do orçamento fora dos tipos permitidos em Parâmetros de vendas, ou FOB sem valor quando não é permitido. */
 function erroFreteDoOrcamento(banco: Banco, orcamento: Registro): string | null {
-  return erroFreteNaoPermitido(normalizarParametrosVendas(banco.parametrosVendas), orcamento.frete, !tiposDoOrcamento(orcamento).every(entregaSemFrete))
+  const parametros = normalizarParametrosVendas(banco.parametrosVendas)
+  const temFrete = !tiposDoOrcamento(orcamento).every(entregaSemFrete)
+  return erroFreteNaoPermitido(parametros, orcamento.frete, temFrete) ?? erroFobSemValor(parametros, orcamento.frete, orcamento.valorFrete, temFrete)
 }
 
 /** Observação interna obrigatória quando algum item é para entregar ou por encomenda. */

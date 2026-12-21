@@ -17,6 +17,7 @@ import {
   erroVendaPessoaFisica,
   dataMaximaEntrega,
   erroAgendamentoEntrega,
+  erroFobSemValor,
   erroFreteNaoPermitido,
   exigeAgendamento,
   freteParaPreencher,
@@ -466,6 +467,8 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   const semFrete = tiposEntrega.every(entregaSemFrete)
   // Frete (Parâmetros de vendas): só os tipos permitidos; o já gravado fora deles aparece marcado.
   const erroFrete = erroFreteNaoPermitido(parametrosVendas, orcamento.frete, !semFrete)
+  // FOB sem valor (quando Parâmetros de vendas não permite): não impede salvar, só fechar o pedido.
+  const erroFobSemFrete = erroFobSemValor(parametrosVendas, orcamento.frete, orcamento.valorFrete, !semFrete)
   const opcoesFrete = useMemo(
     () =>
       OPCOES_FRETE.filter((o) => parametrosVendas.fretesPermitidos.some((f) => f === o.value) || o.value === orcamento.frete).map((o) =>
@@ -1249,6 +1252,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
         faltaParametroBoleto: aceitaBoleto && !orcamento.parametroBoletoId,
         erroAgendamento,
         erroFrete,
+        erroFobSemFrete,
         faltaObservacao: faltaObservacaoInterna(tipoQueObserva, observacoes),
         erroProdutosRepetidos: erroProdutosRepetidos(orcamento.itens),
         quantidadesInvalidas: orcamento.itens.flatMap((item) => {
@@ -1872,7 +1876,14 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       disabled={bloqueado}
                       valor={orcamento.valorFrete}
                       aoMudar={(v) => atualizar('valorFrete', v)}
+                      aria-invalid={!bloqueado && erroFobSemFrete ? true : undefined}
+                      aria-describedby={!bloqueado && erroFobSemFrete ? 'erro-valor-frete' : undefined}
                     />
+                    {!bloqueado && erroFobSemFrete ? (
+                      <p id="erro-valor-frete" role="alert" className="text-xs text-destructive">
+                        Frete FOB: preencha o valor para fechar o pedido.
+                      </p>
+                    ) : null}
                   </div>
                 </>
               )}

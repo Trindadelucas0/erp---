@@ -42,6 +42,7 @@ export function PainelParametrosVendas({ podeAlterar }: { podeAlterar: boolean }
   const [permitirPf, setPermitirPf] = useState(PARAMETROS_VENDAS_PADRAO.permitirVendaPessoaFisica)
   const [fretePadrao, setFretePadrao] = useState<TipoFrete | ''>(PARAMETROS_VENDAS_PADRAO.fretePadraoEntrega)
   const [fretesPermitidos, setFretesPermitidos] = useState<TipoFrete[]>(PARAMETROS_VENDAS_PADRAO.fretesPermitidos)
+  const [permitirFobSemFrete, setPermitirFobSemFrete] = useState(PARAMETROS_VENDAS_PADRAO.permitirFobSemFrete)
   const [carregando, setCarregando] = useState(true)
   const [salvando, setSalvando] = useState(false)
   const [mensagem, setMensagem] = useState<{ texto: string; erro: boolean } | null>(null)
@@ -59,6 +60,7 @@ export function PainelParametrosVendas({ podeAlterar }: { podeAlterar: boolean }
     setTravarCredito(p.regrasPagamento.travarCreditoDeFormaMaisCara)
     setFretePadrao(p.fretePadraoEntrega)
     setFretesPermitidos(p.fretesPermitidos)
+    setPermitirFobSemFrete(p.permitirFobSemFrete)
   }
 
   function alternarFretePermitido(tipo: TipoFrete, marcado: boolean) {
@@ -84,6 +86,7 @@ export function PainelParametrosVendas({ podeAlterar }: { podeAlterar: boolean }
     horasEsperaPagamento: horasEspera.trim() === '' ? NaN : Number(horasEspera),
     fretePadraoEntrega: fretePadrao,
     fretesPermitidos,
+    permitirFobSemFrete,
   }
   const problema = validarParametrosVendas(proposta)
   // Erro de cada campo, para aparecer embaixo do campo certo.
@@ -291,6 +294,40 @@ export function PainelParametrosVendas({ podeAlterar }: { podeAlterar: boolean }
               Pode marcar mais de um. O vendedor só escolhe os tipos marcados, e o pedido não fecha com um tipo desmarcado.
             </p>
             {!carregando && erroFrete ? <p role="alert" className="text-sm text-destructive">{erroFrete}</p> : null}
+          </fieldset>
+          <fieldset className="space-y-2" disabled={bloqueado}>
+            <legend className="text-sm font-medium">Se frete for FOB, permitir vender sem frete?</legend>
+            <div className="flex gap-6">
+              <label htmlFor="permitir-fob-sem-frete-sim" className="flex cursor-pointer items-center gap-2 text-sm">
+                <input
+                  type="radio"
+                  id="permitir-fob-sem-frete-sim"
+                  name="permitir-fob-sem-frete"
+                  value="sim"
+                  className="h-4 w-4"
+                  checked={permitirFobSemFrete}
+                  onChange={() => setPermitirFobSemFrete(true)}
+                />
+                Sim
+              </label>
+              <label htmlFor="permitir-fob-sem-frete-nao" className="flex cursor-pointer items-center gap-2 text-sm">
+                <input
+                  type="radio"
+                  id="permitir-fob-sem-frete-nao"
+                  name="permitir-fob-sem-frete"
+                  value="nao"
+                  className="h-4 w-4"
+                  checked={!permitirFobSemFrete}
+                  onChange={() => setPermitirFobSemFrete(false)}
+                />
+                Não
+              </label>
+            </div>
+            <p className="text-sm text-muted-foreground">
+              {permitirFobSemFrete
+                ? 'Sim: o pedido com frete FOB fecha mesmo com o valor do frete zerado.'
+                : 'Não: o pedido com frete FOB só fecha (e só é recebido) com o valor do frete preenchido. O orçamento pode ser salvo sem o valor.'}
+            </p>
           </fieldset>
         </section>
         </div>

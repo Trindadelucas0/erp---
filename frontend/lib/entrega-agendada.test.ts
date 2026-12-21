@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   erroAgendamentoEntrega,
   erroClienteSemCadastro,
+  erroFobSemValor,
   erroFreteNaoPermitido,
   erroVendaPessoaFisica,
   freteParaPreencher,
@@ -53,6 +54,7 @@ describe('parâmetros de vendas', () => {
       regrasPagamento: REGRAS_PAGAMENTO_PADRAO,
       fretePadraoEntrega: '',
       fretesPermitidos: ['fob', 'cif'],
+      permitirFobSemFrete: true,
     })
     expect(
       normalizarParametrosVendas({ diasMaximoEntrega: 7, permitirClienteSemCadastro: false, validadeOrcamentoDias: 10, diasRetirada: 3 })
@@ -67,6 +69,7 @@ describe('parâmetros de vendas', () => {
       regrasPagamento: REGRAS_PAGAMENTO_PADRAO,
       fretePadraoEntrega: '',
       fretesPermitidos: ['fob', 'cif'],
+      permitirFobSemFrete: true,
     })
     expect(normalizarParametrosVendas({ acaoRetiradaVencida: 'devolver_credito' }).acaoRetiradaVencida).toBe('devolver_credito')
     expect(normalizarParametrosVendas({ acaoRetiradaVencida: 'outra' }).acaoRetiradaVencida).toBe('bloquear_supervisor')
@@ -110,6 +113,22 @@ describe('Frete: tipo padrão na entrega e tipos permitidos na venda', () => {
     expect(erroFreteNaoPermitido(soFob, '', true)).toBeNull()
     // No ato e A retirar não têm frete.
     expect(erroFreteNaoPermitido(soFob, 'cif', false)).toBeNull()
+  })
+
+  it('FOB sem valor: só é recusado quando o parâmetro diz Não', () => {
+    const nao = { permitirFobSemFrete: false }
+    expect(erroFobSemValor(nao, 'fob', 0, true)).toMatch(/Frete FOB sem valor/)
+    expect(erroFobSemValor(nao, 'FOB', '', true)).toMatch(/Frete FOB sem valor/)
+    expect(erroFobSemValor(nao, 'fob', 35.5, true)).toBeNull()
+    // CIF e frete em branco não entram na regra; No ato e A retirar não têm frete.
+    expect(erroFobSemValor(nao, 'cif', 0, true)).toBeNull()
+    expect(erroFobSemValor(nao, '', 0, true)).toBeNull()
+    expect(erroFobSemValor(nao, 'fob', 0, false)).toBeNull()
+    expect(erroFobSemValor({ permitirFobSemFrete: true }, 'fob', 0, true)).toBeNull()
+    // Sem nada gravado, continua permitido (como era antes do parâmetro).
+    expect(normalizarParametrosVendas({}).permitirFobSemFrete).toBe(true)
+    expect(normalizarParametrosVendas({ permitirFobSemFrete: false }).permitirFobSemFrete).toBe(false)
+    expect(validarParametrosVendas({ diasMaximoEntrega: 5, permitirFobSemFrete: 'talvez' })).toMatch(/FOB/)
   })
 
   it('o padrão só entra com o frete em branco, em entrega que tem frete', () => {

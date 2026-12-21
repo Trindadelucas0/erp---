@@ -47,6 +47,11 @@ export type ParametrosVendas = {
   fretePadraoEntrega: TipoFrete | ''
   /** Tipos de frete que o vendedor pode escolher na venda (pelo menos um). */
   fretesPermitidos: TipoFrete[]
+  /**
+   * Frete FOB (pago pelo cliente): se não, o pedido só fecha com o valor do frete preenchido.
+   * Se sim, o FOB pode ir com o valor zerado (o cliente acerta o frete por fora).
+   */
+  permitirFobSemFrete: boolean
 }
 
 export type TipoFrete = 'fob' | 'cif'
@@ -76,6 +81,17 @@ export function erroFreteNaoPermitido(parametros: Pick<ParametrosVendas, 'fretes
   if (!temFrete || !valor || parametros.fretesPermitidos.some((f) => f === valor)) return null
   const permitidos = parametros.fretesPermitidos.map((f) => f.toUpperCase()).join(' ou ')
   return `Frete ${valor.toUpperCase()} não é permitido na venda: escolha ${permitidos} no campo Frete (Configurações › Vendas › Parâmetros de vendas).`
+}
+
+/**
+ * Frete FOB sem valor quando Parâmetros de vendas não permite; null = pode. Vale ao fechar o
+ * pedido e ao receber (o rascunho do orçamento pode ficar sem o valor). `temFrete`: o tipo de
+ * entrega usa frete.
+ */
+export function erroFobSemValor(parametros: Pick<ParametrosVendas, 'permitirFobSemFrete'>, frete: unknown, valorFrete: unknown, temFrete: boolean): string | null {
+  if (parametros.permitirFobSemFrete || !temFrete) return null
+  if (String(frete ?? '').trim().toLowerCase() !== 'fob' || (Number(valorFrete) || 0) > 0) return null
+  return 'Frete FOB sem valor: preencha o valor do frete para fechar o pedido (Configurações › Vendas › Parâmetros de vendas).'
 }
 
 /**
@@ -142,6 +158,7 @@ export const PARAMETROS_VENDAS_PADRAO: ParametrosVendas = {
   horasEsperaPagamento: 0,
   fretePadraoEntrega: '',
   fretesPermitidos: ['fob', 'cif'],
+  permitirFobSemFrete: true,
 }
 
 /** O prazo gravado, em horas. Quem gravou em dias (campo antigo) continua com o mesmo prazo. */
@@ -178,6 +195,7 @@ export function normalizarParametrosVendas(bruto: unknown): ParametrosVendas {
     horasEsperaPagamento: horasEsperaGravada(obj),
     fretePadraoEntrega: tipoFreteValido(obj.fretePadraoEntrega) && fretesPermitidos.includes(obj.fretePadraoEntrega) ? obj.fretePadraoEntrega : '',
     fretesPermitidos,
+    permitirFobSemFrete: typeof obj.permitirFobSemFrete === 'boolean' ? obj.permitirFobSemFrete : PARAMETROS_VENDAS_PADRAO.permitirFobSemFrete,
   }
 }
 
@@ -244,6 +262,9 @@ export function validarParametrosVendas(bruto: unknown): string | null {
   }
   if (obj.permitirVendaPessoaFisica !== undefined && typeof obj.permitirVendaPessoaFisica !== 'boolean') {
     return 'Escolha se é permitido vender para pessoa física: sim ou não.'
+  }
+  if (obj.permitirFobSemFrete !== undefined && typeof obj.permitirFobSemFrete !== 'boolean') {
+    return 'Escolha se o frete FOB pode ser vendido sem valor de frete: sim ou não.'
   }
   if (obj.fretesPermitidos !== undefined && !fretesPermitidosGravados(obj.fretesPermitidos)) {
     return 'Marque pelo menos um tipo de frete permitido na venda: FOB ou CIF.'
