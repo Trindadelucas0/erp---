@@ -91,7 +91,7 @@ export function SeletorLocalMapa({
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-end gap-2">
-        <div className="min-w-64 flex-1 space-y-1.5">
+        <div className="min-w-[min(16rem,100%)] flex-1 space-y-1.5">
           <label htmlFor={`${nome}-busca`} className="text-sm font-medium">Buscar endereço no mapa</label>
           <input
             id={`${nome}-busca`}
@@ -150,7 +150,7 @@ export function SeletorLocalMapa({
       </p>
 
       <div className="flex flex-wrap items-end gap-2">
-        <div className="min-w-72 space-y-1.5">
+        <div className="min-w-[min(18rem,100%)] space-y-1.5">
           <label htmlFor={`${nome}-coordenadas`} className="text-xs font-medium">
             Coordenadas (latitude, longitude — cole do Google Maps)
           </label>
@@ -174,7 +174,7 @@ export function SeletorLocalMapa({
                 aplicarCoordenadas(coordenadas)
               }
             }}
-            className={cn(classesCampo, 'w-80')}
+            className={cn(classesCampo, 'w-80 max-w-full')}
           />
         </div>
         <Button type="button" variant="outline" size="sm" onClick={() => aplicarCoordenadas(coordenadas)} disabled={desabilitado}>

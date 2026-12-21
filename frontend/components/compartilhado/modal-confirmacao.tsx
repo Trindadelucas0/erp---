@@ -32,7 +32,7 @@ export function ModalConfirmacao({
       }}
     >
       <div
-        className="w-full max-w-md rounded-lg border border-border bg-card p-6 shadow-xl"
+        className="w-full max-w-md rounded-lg border border-border bg-card p-6 shadow-xl max-sm:p-4"
         role="alertdialog"
         aria-labelledby="modal-confirmacao-titulo"
         aria-describedby="modal-confirmacao-mensagem"
@@ -43,7 +43,7 @@ export function ModalConfirmacao({
         <p id="modal-confirmacao-mensagem" className="mt-2 whitespace-pre-line text-sm text-muted-foreground">
           {mensagem}
         </p>
-        <div className="mt-6 flex justify-end gap-2">
+        <div className="mt-6 flex flex-wrap justify-end gap-2">
           <Button type="button" variant="outline" onClick={aoCancelar}>
             {textoCancelar}
           </Button>

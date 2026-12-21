@@ -10,6 +10,7 @@ import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario
 import { AlternadorDeTema } from '@/components/layout/alternador-de-tema'
 import { BotaoTrocarSenha } from '@/components/layout/botao-trocar-senha'
 import { resolverTituloRota } from '@/components/layout/cabecalho'
+import { useTabelasEmCartoes } from '@/components/layout/tabelas-em-cartoes'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { CAMINHO_CONSULTA_COLETOR, CAMINHO_INICIO_COLETOR, EVENTO_LEITURA_COLETOR, aparelhoDoColetor, marcarAtividadeDoColetor, telaDoColetor, turnoVencido } from '@/lib/coletor-app'
 import { clienteHttp } from '@/services/api'
@@ -90,27 +91,8 @@ export function LayoutColetor({ children }: Props) {
     return () => window.clearInterval(relogio)
   }, [carregando, estaAutenticado, perfil?.usuario.id])
 
-  // Listas em tabela viram cartões: cada célula ganha o nome da coluna (o CSS do modo coletor faz o resto).
-  useEffect(() => {
-    const rotular = () => {
-      for (const tabela of document.querySelectorAll<HTMLTableElement>('main table')) {
-        const colunas = [...tabela.querySelectorAll('thead th')].map((th) => (th.textContent ?? '').trim())
-        if (colunas.length < 3) continue
-        if (tabela.dataset.cartoes !== '1') tabela.dataset.cartoes = '1'
-        for (const linha of tabela.querySelectorAll('tbody tr')) {
-          const celulas = linha.querySelectorAll<HTMLTableCellElement>(':scope > td')
-          if (celulas.length !== colunas.length) continue
-          celulas.forEach((celula, i) => {
-            if (celula.dataset.rotulo !== colunas[i]) celula.dataset.rotulo = colunas[i]
-          })
-        }
-      }
-    }
-    rotular()
-    const observador = new MutationObserver(rotular)
-    observador.observe(document.body, { childList: true, subtree: true })
-    return () => observador.disconnect()
-  }, [])
+  // Listas em tabela viram cartões em qualquer largura (o visual está em globals.css).
+  useTabelasEmCartoes(true)
 
   const titulo = noInicio ? 'Logística' : resolverTituloRota(caminho)
   const classeBotao =

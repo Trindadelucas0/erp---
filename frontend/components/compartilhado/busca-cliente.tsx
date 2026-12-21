@@ -143,7 +143,7 @@ export function BuscaCliente<T extends ClienteBuscavel>({
           aria-controls={idLista}
           aria-autocomplete="list"
           aria-activedescendant={mostrarLista && visiveis.length ? `${idLista}-${marcadaValida}` : undefined}
-          className="h-10 w-full rounded-md border border-input bg-background pl-9 pr-36 text-base outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60 md:text-sm"
+          className="h-10 w-full rounded-md border border-input bg-background pl-9 pr-36 text-base max-sm:placeholder-shown:pr-3 outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60 md:text-sm"
           placeholder="Código, CNPJ, CPF, razão social ou nome fantasia"
           value={busca}
           autoComplete="off"
@@ -216,7 +216,7 @@ export function BuscaCliente<T extends ClienteBuscavel>({
                       aria-selected={naMira}
                       name={`escolher-cliente-${cliente.codigo ?? cliente.id}`}
                       className={cn(
-                        'grid w-full grid-cols-[3.75rem_minmax(0,1fr)_auto] items-center gap-3 border-b border-border/60 px-3 py-2 text-left',
+                        'grid w-full grid-cols-[3.75rem_minmax(0,1fr)_auto] items-center gap-3 border-b border-border/60 px-3 py-2 text-left max-sm:grid-cols-[2rem_minmax(0,1fr)_auto]',
                         naMira ? 'bg-accent' : 'hover:bg-accent/60'
                       )}
                       onMouseEnter={() => setMarcada(posicao)}
@@ -234,10 +234,10 @@ export function BuscaCliente<T extends ClienteBuscavel>({
                         )}
                       </span>
                       <span className="min-w-0">
-                        <span className="block truncate">
+                        <span className="block truncate max-sm:whitespace-normal">
                           <Trechos partes={destacarTrechos(cliente.nome, busca)} />
                         </span>
-                        <span className="block truncate text-xs text-muted-foreground">
+                        <span className="block truncate text-xs text-muted-foreground max-sm:whitespace-normal">
                           {cliente.nomeFantasia ? (
                             <>
                               Fantasia: <Trechos partes={destacarTrechos(cliente.nomeFantasia, busca)} />
@@ -256,7 +256,7 @@ export function BuscaCliente<T extends ClienteBuscavel>({
                       </span>
                       <span className="flex items-center gap-1 whitespace-nowrap text-xs text-muted-foreground">
                         {motivo === 'codigo' ? <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-medium text-emerald-700 dark:text-emerald-300">Código exato</span> : null}
-                        {naMira ? <Tecla>Enter</Tecla> : null}
+                        {naMira ? <span className="max-sm:hidden"><Tecla>Enter</Tecla></span> : null}
                       </span>
                     </button>
                   </li>

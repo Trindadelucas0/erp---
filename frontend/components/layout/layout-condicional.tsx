@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { usePathname } from 'next/navigation'
+import { TabelasEmCartoes } from '@/components/layout/tabelas-em-cartoes'
 import { aplicarModoColetorDoEndereco, modoColetor } from '@/lib/coletor-app'
 
 const LayoutPrincipal = dynamic(
@@ -43,11 +44,21 @@ export function LayoutCondicional({ children }: Props) {
       PREFIXOS_SEM_LAYOUT.some((prefixo) => caminho.startsWith(prefixo)))
 
   if (semLayout) {
-    return <>{children}</>
+    return (
+      <>
+        <TabelasEmCartoes />
+        {children}
+      </>
+    )
   }
 
   if (coletor === null) return null
   if (coletor) return <LayoutColetor>{children}</LayoutColetor>
 
-  return <LayoutPrincipal>{children}</LayoutPrincipal>
+  return (
+    <>
+      <TabelasEmCartoes />
+      <LayoutPrincipal>{children}</LayoutPrincipal>
+    </>
+  )
 }

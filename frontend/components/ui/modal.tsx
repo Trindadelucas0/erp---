@@ -102,7 +102,7 @@ export function Modal({
       className={cn(
         'fixed inset-0 flex justify-center bg-black/60 p-1.5 sm:p-4',
         camada === 'superior' ? 'z-[60]' : 'z-50',
-        manterPosicao ? 'items-start pt-[6vh] sm:pt-[8vh]' : 'items-center'
+        manterPosicao ? 'items-start sm:pt-[8vh]' : 'items-center'
       )}
     >
       <div

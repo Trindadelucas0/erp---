@@ -39,8 +39,8 @@ export function RodapeModalVisualizacao({
   const mostrarAlternarStatus = podeDesativar && aoAlternarStatus
 
   return (
-    <div className="flex w-full items-center justify-between gap-2">
-      <div className="flex shrink-0 gap-2">
+    <div className="flex w-full flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap gap-2">
         {mostrarAlternarStatus && (
           <Button
             type="button"
@@ -56,7 +56,7 @@ export function RodapeModalVisualizacao({
           </Button>
         )}
       </div>
-      <div className="flex shrink-0 gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" onClick={aoFechar}>
           Fechar
         </Button>

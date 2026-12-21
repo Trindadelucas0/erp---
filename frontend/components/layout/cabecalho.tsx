@@ -122,7 +122,7 @@ export function Cabecalho({ titulo, acoes, aoAbrirMenuMobile }: Props) {
   return (
     <>
     <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border bg-background px-3 py-2 print:hidden sm:h-14 sm:flex-nowrap sm:px-4 sm:py-0 md:px-6">
-      <div className="flex min-w-0 flex-1 items-center gap-2 md:gap-3">
+      <div className="flex min-w-0 flex-1 items-center gap-2 max-sm:flex-none md:gap-3">
         <Button
           type="button"
           variant="ghost"
@@ -146,7 +146,8 @@ export function Cabecalho({ titulo, acoes, aoAbrirMenuMobile }: Props) {
           {perfil.ehAdmin && <BotaoAprovacoesPendentes />}
         </div>
       )}
-      <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
+      {/* No celular ocupa o que sobra ao lado do menu; o nome da empresa é que encolhe. */}
+      <div className="flex shrink-0 items-center gap-1.5 max-sm:min-w-0 max-sm:flex-1 max-sm:basis-0 max-sm:justify-end max-sm:gap-0.5 sm:gap-3">
         <span
           className="hidden max-w-[11rem] truncate text-[11px] text-muted-foreground sm:inline lg:max-w-none"
           title={textoVersaoSistema()}

@@ -83,7 +83,7 @@ export function DockPendencias({ itens, total, tela, ocultos, aoFechar }: Props)
       </div>
 
       {expandido && (
-        <div id="lista-pendencias-tela" className="flex flex-col-reverse gap-2">
+        <div id="lista-pendencias-tela" className="flex flex-col-reverse gap-2 max-sm:pointer-events-auto max-sm:max-h-[55dvh] max-sm:overflow-y-auto">
           {restantes > 0 && (
             <div className="pointer-events-auto">
               <Link
@@ -99,8 +99,9 @@ export function DockPendencias({ itens, total, tela, ocultos, aoFechar }: Props)
               key={item.id}
               size="sm"
               className={cn(
-                'pointer-events-auto animate-in fade-in slide-in-from-bottom-2 border-2 shadow-md duration-200',
-                classeUrgenciaPendencia(item.urgencia)
+                'pointer-events-auto animate-in fade-in slide-in-from-bottom-2 border-2 shadow-md duration-200 max-sm:shrink-0',
+                classeUrgenciaPendencia(item.urgencia),
+                'max-sm:bg-card'
               )}
             >
               <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0 pb-1">

@@ -150,12 +150,17 @@
     html {
       font-size: 16px;
     }
+    /* O navegador não deixa o fieldset ficar menor que o conteúdo; no celular ele alargava a tela. */
+    fieldset {
+      min-width: 0;
+    }
   }
 
   /* Tela de toque: botões, campos e links-botão com altura boa para o dedo (44px). */
   @media (pointer: coarse) {
     button:not([role='switch']):not([role='checkbox']):not([role='radio']):not([role='tab']),
     [role='button'],
+    a[data-slot='button'],
     select,
     input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']) {
       min-height: 2.75rem;
@@ -163,6 +168,12 @@
 
     button:not([role='switch']):not([role='checkbox']):not([role='radio']):not([role='tab']) {
       min-width: 2.75rem;
+    }
+
+    summary,
+    input[type='file'] {
+      min-height: 2.75rem;
+      padding-block: 0.5rem;
     }
 
     input[type='checkbox'],
@@ -186,6 +197,15 @@
   select,
   textarea {
     font-size: 16px;
+  }
+  /* Linha de botões (Cancelar + ação): quebra em vez de cortar o primeiro botão. */
+  .flex.justify-end:has(> [data-slot='button']) {
+    flex-wrap: wrap;
+  }
+  /* Janela feita à mão (sem o componente Modal): cabe na tela e rola por dentro. */
+  .fixed.inset-0.items-center > .bg-card:not(.overflow-hidden) {
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
   }
 }
 
@@ -316,52 +336,172 @@
   to { opacity: 0; }
 }
 
-/* Modo coletor: listas em tabela viram cartões (a casca escreve o nome da coluna em cada célula). */
-[data-modo='coletor'] main table[data-cartoes] {
-  display: block;
-  width: 100%;
-  min-width: 0 !important;
-  border: 0;
-}
-[data-modo='coletor'] main table[data-cartoes] thead {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-[data-modo='coletor'] main table[data-cartoes] tbody {
-  display: block;
-}
-[data-modo='coletor'] main table[data-cartoes] tbody tr {
-  display: block;
-  margin-bottom: 0.5rem;
-  padding: 0.5rem 0.75rem;
-  border: 2px solid var(--border);
-  border-radius: 0.75rem;
-  background: var(--card);
-}
-[data-modo='coletor'] main table[data-cartoes] tbody td {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.75rem;
-  width: auto;
-  padding: 0.25rem 0;
-  border: 0;
-  text-align: right;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-[data-modo='coletor'] main table[data-cartoes] tbody td[data-rotulo]::before {
-  content: attr(data-rotulo);
-  flex-shrink: 0;
-  max-width: 45%;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  text-align: left;
-  color: var(--muted-foreground);
-}
-[data-modo='coletor'] main table[data-cartoes] tbody td[data-rotulo='']::before {
-  content: none;
+/* ---------------------------------------------------------------------------------------------
+   Listas em tabela viram cartões no celular e no modo coletor: cada linha é um cartão, com o nome
+   da coluna à esquerda e o valor à direita. Quem marca a tabela (data-cartoes) e escreve o nome da
+   coluna em cada célula (data-rotulo) é components/layout/tabelas-em-cartoes.tsx.
+   --------------------------------------------------------------------------------------------- */
+@media screen {
+  table[data-cartoes] {
+    display: block;
+    width: 100% !important;
+    min-width: 0 !important;
+    border: 0;
+  }
+  /* A moldura em volta da tabela sai: cada cartão já tem a sua. */
+  :has(> table[data-cartoes]) {
+    border-width: 0;
+    background: transparent;
+  }
+  table[data-cartoes] > :is(tbody, tfoot) {
+    display: block;
+  }
+  /* Do cabeçalho ficam só os controles: ordenar pela coluna e selecionar todos. */
+  table[data-cartoes] > thead {
+    display: none;
+  }
+  table[data-cartoes] > thead:has(button, input, select, [role='checkbox']) {
+    display: block;
+    border: 0;
+  }
+  table[data-cartoes] > thead tr {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.25rem 0 0.5rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+    border: 0;
+    background: transparent;
+  }
+  table[data-cartoes] > thead:has(th button:not([role='checkbox'])) tr::before {
+    content: 'Ordenar:';
+    flex-shrink: 0;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-align: left;
+    color: var(--muted-foreground);
+  }
+  /* Caixinha do cabeçalho sem texto: diz o que ela faz. */
+  table[data-cartoes] > thead th[data-selecionar-todos] {
+    display: flex !important;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  table[data-cartoes] > thead th[data-selecionar-todos]::after {
+    content: 'Selecionar todos';
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+  table[data-cartoes] > thead th button:not([role='checkbox']) {
+    min-height: 2.5rem;
+    padding-inline: 0.625rem;
+    border: 1px solid var(--border);
+    border-radius: 0.375rem;
+  }
+  table[data-cartoes] > thead th {
+    display: none;
+  }
+  table[data-cartoes] > thead th:has(button, input, select, [role='checkbox']) {
+    display: block;
+    position: relative !important;
+    inset: auto !important;
+    flex-shrink: 0;
+    width: auto !important;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none !important;
+  }
+  table[data-cartoes] > :is(tbody, tfoot) > tr {
+    display: block;
+    height: auto;
+    margin: 0 0 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--border) !important;
+    border-radius: 0.75rem;
+  }
+  /* Nome da coluna flutuando à esquerda: o valor ocupa o resto e desce se não couber ao lado. */
+  table[data-cartoes] > :is(tbody, tfoot) > tr > :is(td, th) {
+    display: flow-root;
+    position: static !important;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    height: auto;
+    padding: 0.25rem 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none !important;
+    text-align: right;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  table[data-cartoes] > :is(tbody, tfoot) > tr > :is(td, th)[data-rotulo='']:not(:has(button:not([role='checkbox']))) {
+    text-align: left;
+  }
+  table[data-cartoes] > :is(tbody, tfoot) > tr > :is(td, th)[data-rotulo]:not([data-rotulo=''])::before {
+    content: attr(data-rotulo);
+    float: left;
+    max-width: 45%;
+    padding-right: 0.75rem;
+    font-family: var(--font-sans), sans-serif;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 1.25rem;
+    text-align: left;
+    white-space: normal;
+    word-break: normal;
+    overflow-wrap: break-word;
+    color: var(--muted-foreground);
+  }
+  /* Célula vazia ou só com enfeite (faixa de cor). */
+  table[data-cartoes] > :is(tbody, tfoot) > tr > :is(td, th):is(:empty, :has(> i[aria-hidden]:only-child)) {
+    display: none;
+  }
+  /* Um valor só na célula: duas colunas, para o texto comprido não passar por baixo do nome. */
+  table[data-cartoes] > :is(tbody, tfoot) > tr > :is(td, th)[data-simples]:not([data-rotulo='']) {
+    display: grid;
+    grid-template-columns: fit-content(42%) minmax(0, 1fr);
+    align-items: start;
+    justify-items: end;
+  }
+  table[data-cartoes] > :is(tbody, tfoot) > tr > :is(td, th)[data-simples]:not([data-rotulo=''])::before {
+    max-width: none;
+    justify-self: start;
+  }
+  /* Listas em árvore: a primeira linha do cartão é a alça de arrastar com o nome ao lado. */
+  table[data-cartoes] > tbody > tr > td[data-cartao='alca'] {
+    float: left;
+    padding-right: 0.25rem;
+  }
+  table[data-cartoes] > tbody > tr > td[data-cartao='titulo'] {
+    text-align: left !important;
+  }
+  table[data-cartoes] > tbody > tr > td[data-cartao='titulo'] > .flex {
+    justify-content: flex-start;
+  }
+  /* Nome da linha que é um botão da largura toda acompanha o lado do valor. */
+  table[data-cartoes] > tbody > tr > td[data-rotulo]:not([data-rotulo='']) > button.block.w-full {
+    text-align: right;
+  }
+  /* Link no meio do cartão: área de toque maior sem mudar o espaço entre as linhas. */
+  table[data-cartoes] > tbody > tr > td a:not([data-slot='button'], .inline-flex, .flex) {
+    display: inline-block;
+    padding-block: 0.625rem;
+    margin-block: -0.625rem;
+  }
+  /* Coluna escondida no celular e sem nome (alça de arrastar) continua escondida. */
+  table[data-cartoes] > tbody > tr > td.hidden[data-rotulo=''] {
+    display: none;
+  }
+  /* Botões e selos dentro da célula acompanham o lado do valor. */
+  table[data-cartoes] > :is(tbody, tfoot) > tr > :is(td, th)[data-rotulo]:not([data-rotulo='']) > .flex:not(.flex-col) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  table[data-cartoes] > :is(tbody, tfoot) > tr > :is(td, th) .truncate {
+    overflow: visible;
+    white-space: normal;
+  }
 }

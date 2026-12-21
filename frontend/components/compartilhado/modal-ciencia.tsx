@@ -35,7 +35,7 @@ export function ModalCiencia({
       role="presentation"
     >
       <div
-        className="w-full max-w-lg rounded-lg border border-amber-300 bg-card p-6 shadow-xl dark:border-amber-800/60"
+        className="w-full max-w-lg rounded-lg border border-amber-300 bg-card p-6 shadow-xl max-sm:p-4 dark:border-amber-800/60"
         role="alertdialog"
         aria-labelledby="modal-ciencia-titulo"
         aria-describedby="modal-ciencia-mensagem"

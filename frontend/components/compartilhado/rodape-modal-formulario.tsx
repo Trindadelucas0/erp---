@@ -36,8 +36,8 @@ export function RodapeModalFormulario({
   const bloqueado = desabilitado || salvando
 
   return (
-    <div className="flex w-full items-center justify-between gap-2">
-      <div className="flex shrink-0 gap-2">
+    <div className="flex w-full flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap gap-2">
         <BotaoPrimario
           form={formId}
           type="submit"
@@ -68,19 +68,19 @@ export function RodapeModalFormulario({
           variant="outline"
           onClick={aoAnterior}
           disabled={bloqueado}
-          className={cn(!mostrarAnterior && 'invisible pointer-events-none')}
+          className={cn(!mostrarAnterior && 'invisible pointer-events-none max-sm:hidden')}
           tabIndex={mostrarAnterior ? 0 : -1}
           aria-hidden={!mostrarAnterior}
         >
           ← Anterior
         </Button>
       </div>
-      <div className="flex shrink-0 gap-2">
+      <div className="flex flex-wrap gap-2">
         <BotaoPrimario
           type="button"
           onClick={aoProximo}
           disabled={!podeProximo || bloqueado}
-          className={cn(!mostrarProximo && 'invisible pointer-events-none')}
+          className={cn(!mostrarProximo && 'invisible pointer-events-none max-sm:hidden')}
           tabIndex={mostrarProximo ? 0 : -1}
           aria-hidden={!mostrarProximo}
         >
