@@ -206,7 +206,7 @@ export function CampoFotoProduto({ urlAtual, disabled, aoComprimir, aoRemover, c
       </div>
 
       {emRecorte && (
-        <div className={cn('space-y-3 rounded-lg border border-primary/40 bg-muted/20 p-4', classeRecorte)} role="group" aria-label="Recorte da foto">
+        <div className={cn('space-y-3 rounded-lg border border-primary/40 bg-muted/20 p-4', classeRecorte)} role="group" aria-label="Recorte da foto" data-recorte-foto>
           <div>
             <p className="text-sm font-medium">Ajuste o recorte da foto (formato quadrado)</p>
             <p className="text-xs text-muted-foreground">
