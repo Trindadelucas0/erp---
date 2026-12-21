@@ -1,5 +1,6 @@
 import { mascaraCep, mascaraCnpj, mascaraCpf, mascaraTelefone } from '@/lib/documentos'
 import { precoNaCondicao } from '@/lib/financeiro/condicoes-pagamento'
+import { pontoSalvoDoCliente } from '@/lib/ponto-entrega'
 
 export const AVISO_SEM_GRAVACAO =
   'Gravação, impressão e envio ficam para a próxima etapa.'
@@ -631,6 +632,34 @@ export type ClienteCadastroOrcamento = {
   bairro?: string | null
   cidade?: string | null
   estado?: string | null
+  /** Cadastro com mais de um endereço: o principal (o da nota fiscal) e os de entrega. */
+  enderecos?: EnderecoCadastroCliente[] | null
+}
+
+export type EnderecoCadastroCliente = {
+  tipo?: string | null
+  apelido?: string | null
+  cep?: string | null
+  logradouro?: string | null
+  numero?: string | null
+  bairro?: string | null
+  cidade?: string | null
+  estado?: string | null
+  /** Ponto do mapa guardado neste endereço por um pedido pago (lib/ponto-entrega). */
+  ponto?: unknown
+}
+
+/** Um endereço do cadastro que o vendedor pode escolher para a entrega do orçamento. */
+export type OpcaoEnderecoCliente = {
+  chave: string
+  /** "Principal" ou o apelido do endereço de entrega (sem apelido: "Entrega"). */
+  nome: string
+  /** O endereço em uma linha: "Rua X, 10 · Bairro · Cidade/UF". */
+  linha: string
+  principal: boolean
+  /** Já tem ponto guardado no mapa (de um pedido pago neste endereço). */
+  temPonto: boolean
+  endereco: EnderecoEntregaOrcamento
 }
 
 export type EnderecoEntregaOrcamento = {
@@ -669,17 +698,54 @@ export function aplicarClienteNoOrcamento(cliente: ClienteCadastroOrcamento): Da
   }
 }
 
+function enderecoDoCadastro(e: EnderecoCadastroCliente): EnderecoEntregaOrcamento {
+  return {
+    cep: e.cep ? mascaraCep(String(e.cep)) : '',
+    logradouro: e.logradouro?.trim() ?? '',
+    numero: e.numero?.trim() ?? '',
+    bairro: e.bairro?.trim() ?? '',
+    cidade: e.cidade?.trim() ?? '',
+    uf: e.estado?.trim() ?? '',
+  }
+}
+
+const enderecoTemConteudo = (e: EnderecoEntregaOrcamento) => !!(e.cep || e.logradouro || e.cidade)
+
+function enderecoEmUmaLinha(e: EnderecoEntregaOrcamento): string {
+  const rua = [e.logradouro, e.numero].filter(Boolean).join(', ')
+  const local = [e.cidade, e.uf].filter(Boolean).join('/')
+  return [rua, e.bairro, local].filter(Boolean).join(' · ') || e.cep
+}
+
+/**
+ * Endereços do cadastro que servem para a entrega, na ordem da lista do orçamento: o principal
+ * (o da nota fiscal, que também pode receber a entrega) e depois os de entrega. No cadastro com
+ * um endereço só (campos simples), ele é o principal. Endereço em branco não entra.
+ */
+export function enderecosDoCliente(cliente: ClienteCadastroOrcamento): OpcaoEnderecoCliente[] {
+  const lista = Array.isArray(cliente.enderecos) ? cliente.enderecos.filter(Boolean) : []
+  const doPrincipal = lista.find((e) => e.tipo === 'principal')
+  const principalDaLista = doPrincipal ? enderecoDoCadastro(doPrincipal) : null
+  const principal = principalDaLista && enderecoTemConteudo(principalDaLista) ? principalDaLista : enderecoDoCadastro(cliente)
+  const opcoes: OpcaoEnderecoCliente[] = []
+  const temPonto = (endereco: EnderecoEntregaOrcamento) => pontoSalvoDoCliente(cliente as Record<string, unknown>, endereco) !== null
+  if (enderecoTemConteudo(principal)) {
+    opcoes.push({ chave: 'principal', nome: 'Principal', linha: enderecoEmUmaLinha(principal), principal: true, temPonto: temPonto(principal), endereco: principal })
+  }
+  lista.forEach((e, indice) => {
+    if (e.tipo === 'principal') return
+    const endereco = enderecoDoCadastro(e)
+    if (!enderecoTemConteudo(endereco)) return
+    opcoes.push({ chave: `entrega-${indice}`, nome: e.apelido?.trim() || 'Entrega', linha: enderecoEmUmaLinha(endereco), principal: false, temPonto: temPonto(endereco), endereco })
+  })
+  return opcoes
+}
+
+/** Endereço que entra sozinho no orçamento ao escolher o cliente: o principal do cadastro. */
 export function enderecoEntregaDoCliente(
   cliente: ClienteCadastroOrcamento
 ): EnderecoEntregaOrcamento {
-  return {
-    cep: cliente.cep ? mascaraCep(String(cliente.cep)) : '',
-    logradouro: cliente.logradouro?.trim() ?? '',
-    numero: cliente.numero?.trim() ?? '',
-    bairro: cliente.bairro?.trim() ?? '',
-    cidade: cliente.cidade?.trim() ?? '',
-    uf: cliente.estado?.trim() ?? '',
-  }
+  return enderecosDoCliente(cliente).find((o) => o.principal)?.endereco ?? enderecoDoCadastro(cliente)
 }
 
 function documentoFormatado(cliente: ClienteCadastroOrcamento): string {

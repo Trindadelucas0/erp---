@@ -24,6 +24,8 @@ export type EnderecoForm = {
   cidade: string
   estado: string
   codigoIbge: string
+  /** Ponto do mapa guardado neste endereço por um pedido pago (lib/ponto-entrega); a tela só o preserva. */
+  ponto?: unknown
 }
 
 const ESTADOS_BR = [

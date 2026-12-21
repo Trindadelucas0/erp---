@@ -59,8 +59,11 @@ export function EntregaMapaOrcamento({
   valorFreteAtual,
   aoUsarValorFrete,
   clienteDocumento,
+  aoPrecisarDeAtencao,
   bloqueado,
 }: {
+  /** Endereço não localizado ou rota com erro: a tela abre este bloco, que pode estar recolhido. */
+  aoPrecisarDeAtencao?: () => void
   /** CPF/CNPJ do cliente do orçamento: acha o ponto já guardado no cadastro para o endereço. */
   clienteDocumento?: string
   itens: ItemPeso[]
@@ -95,6 +98,10 @@ export function EntregaMapaOrcamento({
   const itensDaAbertura = useRef<string | null>(null)
   /** Número do pedido de rota em andamento: resposta de um ponto antigo é descartada. */
   const pedidoRota = useRef(0)
+  /** O mesmo para a localização do endereço: resposta de um endereço antigo não marca o atual. */
+  const pedidoLocal = useRef(0)
+  /** Endereço para o qual o ponto atual foi localizado sozinho (null: ponto marcado à mão ou já salvo). */
+  const pontoAutomaticoDe = useRef<string | null>(null)
 
   useEffect(() => {
     Promise.all([
@@ -185,6 +192,9 @@ export function EntregaMapaOrcamento({
 
   function marcar(p: (PontoMapa & { descricao?: string }) | null) {
     seguirCalculo.current = true
+    pontoAutomaticoDe.current = null
+    pedidoLocal.current += 1
+    setLocalizando(false)
     pedidoRota.current += 1
     setCalculando(false)
     setErro('')
@@ -198,6 +208,27 @@ export function EntregaMapaOrcamento({
   const chaveEndereco = [endereco.cep, endereco.logradouro, endereco.numero, endereco.bairro, endereco.cidade, endereco.uf]
     .map((x) => x.trim().toLowerCase())
     .join('|')
+  // Endereço trocado depois de abrir (outro endereço do cliente ou digitado): o frete acompanha.
+  // A rota e o cálculo do endereço anterior saem; o ponto também, quando foi localizado sozinho
+  // para o endereço anterior (ponto marcado à mão no mapa fica).
+  const enderecoDaAbertura = useRef(chaveEndereco)
+  useEffect(() => {
+    if (enderecoDaAbertura.current === chaveEndereco) return
+    enderecoDaAbertura.current = chaveEndereco
+    seguirCalculo.current = true
+    pedidoLocal.current += 1
+    setLocalizando(false)
+    setAvisoLocal(null)
+    if (destino && pontoAutomaticoDe.current === null) return
+    pontoAutomaticoDe.current = null
+    pedidoRota.current += 1
+    setCalculando(false)
+    setErro('')
+    if (destino) aoMudarEndereco((atual) => ({ ...atual, latitude: null, longitude: null }))
+    setRota(null)
+    if (calculo) aoMudarCalculo(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chaveEndereco])
 
   /** Marca no mapa o endereço digitado nos campos de cima (sem precisar digitar de novo). */
   async function localizarEnderecoDigitado(pedidoDoVendedor = false) {
@@ -207,6 +238,7 @@ export function EntregaMapaOrcamento({
       return
     }
     ultimaTentativa.current = chaveEndereco
+    const pedido = ++pedidoLocal.current
     setLocalizando(true)
     setAvisoLocal(null)
     try {
@@ -216,11 +248,14 @@ export function EntregaMapaOrcamento({
         endereco: { cep: endereco.cep, logradouro: endereco.logradouro, numero: endereco.numero, bairro: endereco.bairro, cidade: endereco.cidade, uf: endereco.uf },
         clienteDocumento,
       })
+      if (pedido !== pedidoLocal.current) return
       const r = data.resultado
       if (!r) {
         setAvisoLocal({ tipo: 'alerta', texto: 'Não encontrei este endereço no mapa. Clique no mapa no local da entrega.' })
+        aoPrecisarDeAtencao?.()
         return
       }
+      pontoAutomaticoDe.current = chaveEndereco
       pedidoRota.current += 1
       setCalculando(false)
       setErro('')
@@ -242,9 +277,11 @@ export function EntregaMapaOrcamento({
       }
       setAvisoLocal(textos[r.precisao])
     } catch (e) {
+      if (pedido !== pedidoLocal.current) return
       setAvisoLocal({ tipo: 'erro', texto: extrairMensagemApi(e, 'Não foi possível localizar o endereço.') })
+      aoPrecisarDeAtencao?.()
     } finally {
-      setLocalizando(false)
+      if (pedido === pedidoLocal.current) setLocalizando(false)
     }
   }
 
@@ -267,7 +304,10 @@ export function EntregaMapaOrcamento({
       const { data } = await clienteHttp.post<Rota>('/frete/rota', { destino })
       if (pedido === pedidoRota.current) setRota(data)
     } catch (e) {
-      if (pedido === pedidoRota.current) setErro(extrairMensagemApi(e, 'Não foi possível calcular a rota.'))
+      if (pedido === pedidoRota.current) {
+        setErro(extrairMensagemApi(e, 'Não foi possível calcular a rota.'))
+        aoPrecisarDeAtencao?.()
+      }
     } finally {
       if (pedido === pedidoRota.current) setCalculando(false)
     }
@@ -333,7 +373,7 @@ export function EntregaMapaOrcamento({
             {destino ? 'Voltar o marcador para o endereço digitado' : 'Localizar o endereço digitado'}
           </Button>
         ) : (
-          <span className="text-xs text-muted-foreground">Preencha logradouro e cidade acima (ou use “Usar endereço do cadastro”), ou clique no mapa.</span>
+          <span className="text-xs text-muted-foreground">Preencha logradouro e cidade acima, ou clique no mapa.</span>
         )}
       </div>
       {avisoLocal && <Aviso tipo={avisoLocal.tipo}>{avisoLocal.texto}</Aviso>}

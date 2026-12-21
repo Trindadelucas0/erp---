@@ -218,7 +218,7 @@ import { montarDashboard } from '@/lib/servidor/dashboard'
 import { ErroIa, interpretarPedido, type AnexoPedido } from '@/lib/servidor/ia-orcamento'
 import { CONFIG_FRETE_PADRAO, validarConfigFrete, type ConfigFrete, type PontoMapa } from '@/lib/frete'
 import { normalizarParametrizacao, validarParametrizacao } from '@/lib/parametrizacao-custos'
-import { guardarPontoNoCliente, pontoSalvoDoCliente } from '@/lib/ponto-entrega'
+import { espelharEnderecoPrincipal, guardarEnderecoDeEntregaNoCliente, pontoSalvoDoCliente } from '@/lib/ponto-entrega'
 import { ErroMapa, buscarEndereco, calcularRota, localizarEndereco, type PartesEndereco } from '@/lib/servidor/mapas'
 
 export const dynamic = 'force-dynamic'
@@ -321,15 +321,20 @@ function clienteDoCadastro(banco: Banco, registro: Registro): Registro | undefin
 }
 
 /**
- * Pedido pago: o ponto marcado no mapa fica guardado no cadastro do cliente para aquele
- * endereço. No próximo orçamento do mesmo cliente e endereço, o marcador já vem no lugar.
- * Cliente sem cadastro ou entrega sem ponto marcado: não há o que guardar.
+ * Pedido pago: o endereço de entrega vai para o cadastro do cliente (lib/ponto-entrega).
+ * Endereço que já está no cadastro recebe o ponto marcado no mapa, dentro do próprio endereço;
+ * endereço novo, digitado no orçamento, entra como endereço de entrega do cliente (só em
+ * pedido que usa endereço: Entregar ou Por encomenda). Cliente sem cadastro: nada a guardar.
  */
 function guardarPontoDeEntregaNoCliente(banco: Banco, pedido: Registro): void {
   const endereco = pedido.endereco as Record<string, unknown> | null | undefined
-  if (!endereco || endereco.latitude == null || endereco.longitude == null) return
+  if (!endereco) return
   const cliente = clienteDoCadastro(banco, pedido)
-  if (cliente) guardarPontoNoCliente(cliente, endereco, new Date().toISOString())
+  if (!cliente) return
+  const usaEndereco = !tiposDoOrcamento(pedido).every(entregaSemFrete)
+  if (guardarEnderecoDeEntregaNoCliente(cliente, endereco, new Date().toISOString(), { criarNovo: usaEndereco })) {
+    cliente.updatedAt = new Date().toISOString()
+  }
 }
 
 /** Frete (FOB/CIF) do orçamento fora dos tipos permitidos em Parâmetros de vendas, ou FOB sem valor quando não é permitido. */
@@ -2745,6 +2750,8 @@ async function tratarRequisicao(req: NextRequest, contexto: { params: Promise<{ 
     delete corpo.statusAprovacao
     delete corpo.motivoReprovacao
     delete corpo.aprovacaoAutomatica
+    // Cadastro com vários endereços: os campos simples (nota, boleto, orçamento) seguem o principal.
+    espelharEnderecoPrincipal(corpo)
     if (segmentos[1] && req.method !== 'POST' && !perfil.ehAdmin) {
       const gravado = colecao(banco, 'clientes').find((c) => c.id === segmentos[1])
       const podeEditarAprovado =

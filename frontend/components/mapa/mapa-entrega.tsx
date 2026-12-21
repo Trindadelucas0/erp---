@@ -45,10 +45,13 @@ export function MapaEntrega({
   const linha = useRef<Polyline | null>(null)
   const aoMarcarRef = useRef(aoMarcar)
   aoMarcarRef.current = aoMarcar
+  /** Sempre a versão atual de `desenhar` (com os pontos de agora), para quem chama de fora do React. */
+  const desenharRef = useRef<() => void>(() => undefined)
 
   // Cria o mapa uma vez (Leaflet só roda no navegador).
   useEffect(() => {
     let cancelado = false
+    let observador: ResizeObserver | null = null
     void import('leaflet').then((L) => {
       if (cancelado || !elemento.current || mapa.current) return
       leaflet.current = L
@@ -63,9 +66,19 @@ export function MapaEntrega({
       })
       mapa.current = m
       desenhar()
+      // Mapa que estava recolhido (sem tamanho) e foi aberto: o Leaflet mede de novo e enquadra os pontos.
+      if (typeof ResizeObserver !== 'undefined') {
+        observador = new ResizeObserver(() => {
+          if (!elemento.current?.offsetWidth) return
+          m.invalidateSize()
+          desenharRef.current()
+        })
+        observador.observe(elemento.current)
+      }
     })
     return () => {
       cancelado = true
+      observador?.disconnect()
       mapa.current?.remove()
       mapa.current = null
       marcadorOrigem.current = null
@@ -124,6 +137,8 @@ export function MapaEntrega({
     if (pontos.length > 1) m.fitBounds(L.latLngBounds(pontos), { padding: [30, 30], maxZoom: 16 })
     else if (pontos.length === 1) m.setView(pontos[0], Math.max(m.getZoom(), 15))
   }
+
+  desenharRef.current = desenhar
 
   useEffect(() => {
     desenhar()

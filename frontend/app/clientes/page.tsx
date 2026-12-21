@@ -288,6 +288,8 @@ function clienteParaForm(c: Cliente): FormCliente {
           cidade: e.cidade || '',
           estado: e.estado || '',
           codigoIbge: e.codigoIbge || '',
+          // Ponto do mapa guardado neste endereço (vem do pedido pago): só acompanha o endereço ao salvar.
+          ...(e.ponto ? { ponto: e.ponto } : {}),
         }))
       : [],
   }

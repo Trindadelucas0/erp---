@@ -9,6 +9,7 @@ import {
   aplicarClienteNoOrcamento,
   avisoQuantidadeForaDoMultiplo,
   enderecoEntregaDoCliente,
+  enderecosDoCliente,
   entregaNoAto,
   entregaSemFrete,
   entregaSemEndereco,
@@ -148,6 +149,43 @@ describe('enderecoEntregaDoCliente', () => {
       cidade: 'São Paulo',
       uf: 'SP',
     })
+  })
+})
+
+describe('enderecosDoCliente', () => {
+  it('cadastro com um endereço só: ele é o principal', () => {
+    expect(enderecosDoCliente({ nome: 'C', cep: '01310100', logradouro: 'Av. Paulista', numero: '1000', bairro: 'Bela Vista', cidade: 'São Paulo', estado: 'SP' })).toEqual([
+      {
+        chave: 'principal',
+        nome: 'Principal',
+        linha: 'Av. Paulista, 1000 · Bela Vista · São Paulo/SP',
+        principal: true,
+        temPonto: false,
+        endereco: { cep: '01310-100', logradouro: 'Av. Paulista', numero: '1000', bairro: 'Bela Vista', cidade: 'São Paulo', uf: 'SP' },
+      },
+    ])
+    expect(enderecosDoCliente({ nome: 'Sem endereço' })).toEqual([])
+  })
+
+  it('lista de endereços: o principal primeiro, depois os de entrega com o apelido e o ponto de cada um', () => {
+    const opcoes = enderecosDoCliente({
+      nome: 'C',
+      logradouro: 'CAMPO ANTIGO',
+      enderecos: [
+        { tipo: 'entrega', apelido: 'OBRA', cep: '72005100', logradouro: 'RUA 12', numero: '4', cidade: 'BRASÍLIA', estado: 'DF', ponto: { chave: '72005100|rua 12|4', latitude: -15.8, longitude: -48 } },
+        { tipo: 'principal', cep: '70040010', logradouro: 'SBN QUADRA 1', numero: '10', cidade: 'BRASÍLIA', estado: 'DF' },
+        { tipo: 'entrega', apelido: '', cep: '', logradouro: '', cidade: '' },
+        { tipo: 'entrega', apelido: '', cep: '71900100', logradouro: 'RUA 600', numero: '22', cidade: 'BRASÍLIA', estado: 'DF' },
+      ],
+    })
+    expect(opcoes.map((o) => [o.chave, o.nome, o.temPonto])).toEqual([
+      ['principal', 'Principal', false],
+      ['entrega-0', 'OBRA', true],
+      ['entrega-3', 'Entrega', false],
+    ])
+    expect(opcoes[0].endereco.logradouro).toBe('SBN QUADRA 1')
+    // O endereço que entra sozinho no orçamento é o principal da lista, não o campo simples antigo.
+    expect(enderecoEntregaDoCliente({ nome: 'C', logradouro: 'CAMPO ANTIGO', enderecos: [{ tipo: 'principal', logradouro: 'SBN QUADRA 1', cidade: 'BRASÍLIA' }] }).logradouro).toBe('SBN QUADRA 1')
   })
 })
 

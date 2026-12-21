@@ -88,6 +88,9 @@ import {
   linhaDoProduto,
   separarImportados,
   enderecoEntregaDoCliente,
+  enderecosDoCliente,
+  type EnderecoCadastroCliente,
+  type OpcaoEnderecoCliente,
   entregaSemFrete,
   entregaSemEndereco,
   exigeObservacaoInterna,
@@ -121,6 +124,7 @@ import {
 import { notificarAberturaDropdownCatalogo, useInstanciaDropdownCatalogo } from '@/lib/dropdown-catalogo'
 import { clienteHttp } from '@/services/api'
 import { cn } from '@/lib/utils'
+import { chaveDoEndereco } from '@/lib/ponto-entrega'
 import { useLiberacao, usePermissao } from '@/hooks/use-permissao'
 import { CHAVE_ACAO_APOS_SALVAR, type AcaoAoAbrir, type AcaoAposSalvar } from '@/lib/orcamento-acao-ao-abrir'
 import { useVendedores } from '@/hooks/use-vendedores'
@@ -147,6 +151,7 @@ type ClienteLista = {
   cidade?: string | null
   estado?: string | null
   statusAprovacao?: string | null
+  enderecos?: EnderecoCadastroCliente[] | null
 }
 
 type Props = {
@@ -242,6 +247,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   )
   // Endereço e cálculo do frete no mapa ficam recolhidos; Anexos e Histórico abrem em janela.
   const [enderecoAberto, setEnderecoAberto] = useState(false)
+  const [listaEnderecosAberta, setListaEnderecosAberta] = useState(false)
   const [janela, setJanela] = useState<'anexos' | 'historico' | null>(null)
   const [confirmarSaida, setConfirmarSaida] = useState(false)
   /** Padrão de entrega escolhido à mão que espera confirmação (os itens têm tipos diferentes). */
@@ -1277,6 +1283,44 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     .filter(Boolean)
     .join(' · ')
 
+  // Endereços do cadastro do cliente do orçamento: o principal (o da nota) e os de entrega.
+  const opcoesEndereco = clienteDoCadastro ? enderecosDoCliente(clienteDoCadastro) : []
+  const chaveEnderecoAtual = chaveDoEndereco(endereco)
+  const opcaoEnderecoAtual = chaveEnderecoAtual ? opcoesEndereco.find((o) => chaveDoEndereco(o.endereco) === chaveEnderecoAtual) : undefined
+  const seloEndereco = opcaoEnderecoAtual
+    ? opcaoEnderecoAtual.principal
+      ? 'Principal · vai na nota'
+      : `Entrega · ${opcaoEnderecoAtual.nome}`
+    : chaveEnderecoAtual && clienteDoCadastro
+      ? 'Endereço novo · entra no cadastro do cliente quando o pedido for pago'
+      : ''
+  const calculoFrete = orcamento.calculoFrete
+  const situacaoFrete = !enderecoResumido
+    ? ''
+    : calculoFrete && Math.abs(orcamento.valorFrete - calculoFrete.valorCalculado) < 0.005
+      ? `Rota de ${calculoFrete.distanciaKm.toLocaleString('pt-BR')} km · frete de ${orcamento.valorFrete.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} já no orçamento`
+      : endereco.latitude != null && endereco.longitude != null
+        ? 'Ponto marcado no mapa · frete pela rota ainda não aplicado (confira em “Ver no mapa”)'
+        : 'Aguardando localizar o endereço no mapa (confira em “Ver no mapa” se demorar)'
+
+  function escolherEnderecoDoCliente(opcao: OpcaoEnderecoCliente) {
+    const digitos = opcao.endereco.cep.replace(/\D/g, '')
+    cepConsultado.current = digitos.length === 8 ? digitos : null
+    // Endereço novo no orçamento: sem o ponto do anterior (o mapa localiza ou usa o ponto guardado).
+    setEndereco({ ...opcao.endereco })
+    setMensagemCep('')
+    setListaEnderecosAberta(false)
+  }
+
+  function digitarOutroEndereco() {
+    cepConsultado.current = null
+    setEndereco({ ...ENDERECO_ORCAMENTO_VAZIO })
+    setMensagemCep('')
+    setListaEnderecosAberta(false)
+    setEnderecoAberto(true)
+    window.setTimeout(() => document.getElementById('entrega-cep')?.focus(), 50)
+  }
+
   /** Leva a tela até o campo (ou bloco) de uma pendência e põe o foco nele. */
   function irPara(alvo: string) {
     requestAnimationFrame(() => {
@@ -1894,20 +1938,87 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
               <div className="mt-3 space-y-3">
                 <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-2">
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs text-muted-foreground">Endereço de entrega</p>
+                    <p className="text-xs text-muted-foreground">
+                      Endereço de entrega
+                      {seloEndereco ? (
+                        <span id="orcamento-endereco-selo" className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-foreground">
+                          {seloEndereco}
+                        </span>
+                      ) : null}
+                    </p>
                     <p id="orcamento-endereco-resumo" className="break-words text-sm font-medium">
                       {enderecoResumido || 'Não informado'}
                     </p>
+                    {situacaoFrete ? (
+                      <p id="orcamento-endereco-frete" className="text-xs text-muted-foreground">
+                        {situacaoFrete}
+                      </p>
+                    ) : null}
                   </div>
+                  {opcoesEndereco.length > 0 && !bloqueado ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      name="trocar-endereco-entrega"
+                      aria-expanded={listaEnderecosAberta}
+                      aria-controls="lista-enderecos-cliente"
+                      onClick={() => setListaEnderecosAberta((aberta) => !aberta)}
+                    >
+                      {listaEnderecosAberta ? 'Fechar lista' : 'Trocar endereço'}
+                    </Button>
+                  ) : null}
                   <Button type="button" variant="outline" size="sm" name="alterar-endereco-entrega" aria-expanded={enderecoAberto} onClick={() => setEnderecoAberto((aberto) => !aberto)}>
-                    {enderecoAberto ? 'Recolher endereço' : enderecoResumido ? 'Alterar endereço e frete no mapa' : 'Informar endereço'}
+                    {enderecoAberto ? 'Recolher mapa' : enderecoResumido ? 'Ver no mapa' : 'Informar endereço'}
                   </Button>
                 </div>
-                {enderecoAberto ? (
+                {listaEnderecosAberta && opcoesEndereco.length > 0 && !bloqueado ? (
+                  <div id="lista-enderecos-cliente" role="radiogroup" aria-label="Endereços do cliente" className="space-y-1 rounded-md border border-border p-1">
+                    {opcoesEndereco.map((opcao) => {
+                      const escolhido = opcao === opcaoEnderecoAtual
+                      return (
+                        <button
+                          key={opcao.chave}
+                          type="button"
+                          role="radio"
+                          aria-checked={escolhido}
+                          name={`endereco-cliente-${opcao.chave}`}
+                          onClick={() => escolherEnderecoDoCliente(opcao)}
+                          className={cn(
+                            'flex min-h-10 w-full flex-wrap items-center gap-x-3 gap-y-1 rounded px-2 py-2 text-left text-sm hover:bg-accent',
+                            escolhido && 'bg-accent font-medium'
+                          )}
+                        >
+                          <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-medium">{opcao.principal ? 'Principal · vai na nota' : opcao.nome}</span>
+                          <span className="min-w-0 flex-1 break-words">{opcao.linha}</span>
+                          <span className={cn('text-xs', opcao.temPonto ? 'text-emerald-700' : 'text-muted-foreground')}>
+                            {opcao.temPonto ? 'Ponto guardado no mapa' : 'Sem ponto no mapa'}
+                          </span>
+                          {escolhido ? <span className="text-xs">Escolhido</span> : null}
+                        </button>
+                      )
+                    })}
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={!opcaoEnderecoAtual && !!enderecoResumido}
+                      name="endereco-cliente-outro"
+                      onClick={digitarOutroEndereco}
+                      className="flex min-h-10 w-full items-center gap-3 rounded px-2 py-2 text-left text-sm hover:bg-accent"
+                    >
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-medium">Outro endereço</span>
+                      <span className="min-w-0 flex-1">Digitar um endereço novo (entra no cadastro do cliente quando o pedido for pago)</span>
+                    </button>
+                  </div>
+                ) : null}
+                {/* O mapa fica montado mesmo recolhido: é ele que localiza o endereço e calcula o frete sozinho. */}
+                <div className={cn('space-y-3', !enderecoAberto && 'hidden')}>
                   <div className="space-y-3">
-                    <Button type="button" variant="outline" size="sm" name="usar-endereco-do-cadastro" disabled={bloqueado} onClick={usarEnderecoDoCadastro}>
-                      Usar endereço do cadastro
-                    </Button>
+                    {opcoesEndereco.length === 0 ? (
+                      <Button type="button" variant="outline" size="sm" name="usar-endereco-do-cadastro" disabled={bloqueado} onClick={usarEnderecoDoCadastro}>
+                        Usar endereço do cadastro
+                      </Button>
+                    ) : null}
                     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                       <InputPadrao
                         rotulo="CEP"
@@ -1955,7 +2066,15 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       endereco={endereco}
                       aoMudarEndereco={setEndereco}
                       calculo={orcamento.calculoFrete}
-                      aoMudarCalculo={(c) => atualizar('calculoFrete', c)}
+                      aoMudarCalculo={(c) =>
+                        setOrcamento((atual) =>
+                          // Cálculo desfeito (endereço ou ponto mudou): o frete que veio dele sai junto, até a rota nova.
+                          !c && atual.calculoFrete && Math.abs(atual.valorFrete - atual.calculoFrete.valorCalculado) < 0.005
+                            ? { ...atual, calculoFrete: c, valorFrete: 0 }
+                            : { ...atual, calculoFrete: c }
+                        )
+                      }
+                      aoPrecisarDeAtencao={() => setEnderecoAberto(true)}
                       valorFreteAtual={orcamento.valorFrete}
                       clienteDocumento={orcamento.clienteCodigo || orcamento.cnpj}
                       aoUsarValorFrete={(valor) => {
@@ -1965,7 +2084,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       bloqueado={bloqueado}
                     />
                   </div>
-                ) : null}
+                </div>
               </div>
             )}
           </section>
