@@ -1,9 +1,10 @@
 'use client'
 
-import { FormEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { FormEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
-import { Copy, Loader2, Plus } from 'lucide-react'
+import { ChevronDown, ChevronUp, Copy, Loader2, Plus } from 'lucide-react'
+import { cn } from '@/lib/utils'
 import {
   ComboboxProduto,
   type ProdutoOpcao,
@@ -13,7 +14,6 @@ import { resolverUrlUpload } from '@/lib/resolver-url-upload'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { RodapeModalVisualizacao } from '@/components/compartilhado/rodape-modal-visualizacao'
 import { RodapeModalFormulario } from '@/components/compartilhado/rodape-modal-formulario'
-import { IndicadorEtapasModal } from '@/components/compartilhado/indicador-etapas-modal'
 import {
   tituloComAtalho,
   useTeclaDaAcao,
@@ -23,7 +23,6 @@ import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario
 import { useValidacaoDeAbas, type ConfigDeAba } from '@/hooks/use-validacao-de-abas'
 import { CardPadrao } from '@/components/ui/card-padrao'
 import { TituloPagina } from '@/components/ui/titulo-pagina'
-import { Abas } from '@/components/ui/abas'
 import { BadgeStatus } from '@/components/ui/badge-status'
 import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { Button } from '@/components/ui/button'
@@ -38,7 +37,6 @@ import { InputPadrao } from '@/components/ui/input-padrao'
 import { classesCampo } from '@/components/ui/classes-campo'
 import { formatarNcm } from '@/lib/ncm'
 import { TextareaPadrao } from '@/components/ui/textarea-padrao'
-import { SelectPadrao } from '@/components/ui/select-padrao'
 import { CampoFotoProduto } from '@/components/produtos/campo-foto-produto'
 import { CabecalhoColunaOrdenavel } from '@/components/ui/cabecalho-coluna-ordenavel'
 import { LinhasSkeletonTabela } from '@/components/ui/linhas-skeleton-tabela'
@@ -98,6 +96,85 @@ const ORIGENS_FISCAIS = [
 ] as const
 
 const MENSAGEM_NCM_INVALIDO = 'NCM deve ter 8 dígitos.'
+
+/** Seções da tela que abrem e fecham (as duas primeiras ficam sempre abertas). */
+const SECOES_RECOLHIVEIS = ['venda', 'estoque', 'compras'] as const
+type SecaoRecolhivel = (typeof SECOES_RECOLHIVEIS)[number]
+/** Seção para onde cada aba antiga (usada em links) leva. */
+const SECAO_DA_ABA: Record<string, string> = { logistica: 'secao-estoque', compras: 'secao-compras', fiscal: 'secao-preco' }
+
+type PendenciaProduto = { id: string; texto: string; alvo: string; obrigatoria: boolean; secao?: SecaoRecolhivel }
+
+function formatarReais(valor: number): string {
+  return valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+}
+
+/** Bloco numerado da tela de produto; com `aoAlternar`, o título vira o botão que abre e fecha. */
+function SecaoProduto({
+  id,
+  titulo,
+  resumo,
+  selo,
+  seloOk,
+  aberta = true,
+  aoAlternar,
+  somenteLeitura,
+  children,
+}: {
+  id: string
+  titulo: string
+  resumo?: string
+  selo?: string
+  seloOk?: boolean
+  aberta?: boolean
+  aoAlternar?: () => void
+  somenteLeitura: boolean
+  children: ReactNode
+}) {
+  return (
+    <section id={id} className="rounded-lg border border-border bg-card" aria-label={titulo}>
+      {aoAlternar ? (
+        <button
+          type="button"
+          name={`alternar-${id}`}
+          aria-expanded={aberta}
+          aria-controls={`${id}-conteudo`}
+          onClick={aoAlternar}
+          className="flex w-full flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg px-4 py-3 text-left hover:bg-muted/30"
+        >
+          <span className="text-sm font-semibold">{titulo}</span>
+          <span className="flex items-center gap-2 text-xs text-muted-foreground">
+            {resumo}
+            <span className="rounded border border-border px-2 py-0.5 text-foreground">{aberta ? 'Recolher' : 'Abrir'}</span>
+            {aberta ? <ChevronUp className="size-4" aria-hidden /> : <ChevronDown className="size-4" aria-hidden />}
+          </span>
+        </button>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+          <h3 className="text-sm font-semibold">{titulo}</h3>
+          {selo && (
+            <span
+              className={cn(
+                'rounded px-2 py-0.5 text-xs',
+                seloOk ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400' : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+              )}
+            >
+              {selo}
+            </span>
+          )}
+        </div>
+      )}
+      <fieldset
+        id={`${id}-conteudo`}
+        hidden={!aberta}
+        disabled={somenteLeitura}
+        className="m-0 min-w-0 space-y-4 border-0 border-t border-border p-4"
+      >
+        {children}
+      </fieldset>
+    </section>
+  )
+}
 const MENSAGEM_ERRO_ABA_LOGISTICA = 'Revise os campos de logística (código de barras e múltiplo de venda).'
 const MENSAGEM_MULTIPLICADOR_UNIDADES_IGUAIS =
   'Quando a unidade na entrada é igual à unidade de venda, a quantidade por embalagem deve ser 1.'
@@ -342,7 +419,9 @@ function ConteudoDaPagina() {
   const [modoVisualizacao, setModoVisualizacao] = useState(false)
   const [idEmEdicao, setIdEmEdicao] = useState('')
   const [form, setForm] = useState<FormProduto>(formVazio)
+  // Vem do link (?aba=logistica): a tela rola até a seção correspondente ao abrir.
   const [abaAtiva, setAbaAtiva] = useState('principal')
+  const [secoesFechadas, setSecoesFechadas] = useState<SecaoRecolhivel[]>([])
   const [salvando, setSalvando] = useState(false)
   const [salvandoEnderecosProduto, setSalvandoEnderecosProduto] = useState(false)
   const [mensagemEnderecosProduto, setMensagemEnderecosProduto] = useState('')
@@ -444,14 +523,7 @@ function ConteudoDaPagina() {
     [form]
   )
 
-  const {
-    statusDasAbas,
-    validarTodasAsAbas,
-    validarAba,
-    marcarAbaVisitada,
-    resetarStatus,
-    abaLiberada,
-  } = useValidacaoDeAbas(configAbas)
+  const { validarTodasAsAbas, resetarStatus } = useValidacaoDeAbas(configAbas)
 
   const teclaSalvar = useTeclaDaAcao('salvar')
 
@@ -463,6 +535,16 @@ function ConteudoDaPagina() {
   useEffect(() => {
     if (modalAberto && !modoVisualizacao) validarTodasAsAbas()
   }, [form, modalAberto, modoVisualizacao, validarTodasAsAbas])
+
+  // Ao abrir: todas as seções abertas; link com ?aba= rola até a seção que tomou o lugar da aba.
+  useEffect(() => {
+    if (!modalAberto) return
+    setSecoesFechadas([])
+    const alvo = SECAO_DA_ABA[abaAtiva]
+    if (!alvo) return
+    const espera = setTimeout(() => document.getElementById(alvo)?.scrollIntoView({ block: 'start' }), 150)
+    return () => clearTimeout(espera)
+  }, [modalAberto, abaAtiva])
 
   useEffect(() => {
     const timer = setTimeout(() => setBuscaDebounced(busca), 300)
@@ -931,10 +1013,9 @@ function ConteudoDaPagina() {
 
     const { todasValidas, primeiraAbaComErro } = validarTodasAsAbas()
     if (!todasValidas) {
-      if (primeiraAbaComErro) {
-        setAbaAtiva(primeiraAbaComErro)
-        setErro(mensagemErroDaAba(primeiraAbaComErro))
-      }
+      // As seções recolhidas abrem para o campo com problema ficar à vista.
+      setSecoesFechadas([])
+      setErro(pendenciasObrigatorias[0]?.texto ?? (primeiraAbaComErro ? mensagemErroDaAba(primeiraAbaComErro) : 'Revise os campos obrigatórios.'))
       return
     }
 
@@ -1029,39 +1110,25 @@ function ConteudoDaPagina() {
   const podeSalvar = !somenteLeitura && (modoEdicao ? podeEditar : podeCriar)
   const camposDesabilitados = somenteLeitura || !podeSalvar
 
-  const indiceAba = ORDEM_ABAS.indexOf(abaAtiva as (typeof ORDEM_ABAS)[number])
-  const ehPrimeiraAba = indiceAba <= 0
-  const ehUltimaAba = indiceAba >= ORDEM_ABAS.length - 1
-  const etapaAtualLiberada = abaLiberada(abaAtiva)
-
-  function irParaAbaAnterior() {
-    setErro('')
-    if (!ehPrimeiraAba) {
-      setAbaAtiva(ORDEM_ABAS[indiceAba - 1])
-    }
+  function alternarSecao(secao: SecaoRecolhivel) {
+    setSecoesFechadas((atual) => (atual.includes(secao) ? atual.filter((s) => s !== secao) : [...atual, secao]))
   }
 
-  function irParaProximaAba() {
-    if (!ehUltimaAba) {
-      setAbaAtiva(ORDEM_ABAS[indiceAba + 1])
-    }
+  function alternarTodasAsSecoes() {
+    setSecoesFechadas((atual) => (atual.length === SECOES_RECOLHIVEIS.length ? [] : [...SECOES_RECOLHIVEIS]))
   }
 
-  function aoAvancar() {
-    if (modoVisualizacao) {
-      setErro('')
-      irParaProximaAba()
-      return
-    }
-
-    marcarAbaVisitada(abaAtiva)
-    if (!validarAba(abaAtiva)) {
-      setErro(mensagemErroDaAba(abaAtiva))
-      return
-    }
-
-    setErro('')
-    irParaProximaAba()
+  /** Abre a seção (se estiver recolhida), rola até o campo e põe o foco nele. */
+  function irParaCampo(destino: { alvo: string; secao?: SecaoRecolhivel }) {
+    if (destino.secao) setSecoesFechadas((atual) => atual.filter((s) => s !== destino.secao))
+    setTimeout(() => {
+      const elemento = document.getElementById(destino.alvo)
+      if (!elemento) return
+      elemento.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      const seletor = 'input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)'
+      const foco = elemento.matches(seletor) ? elemento : elemento.querySelector<HTMLElement>(seletor)
+      foco?.focus({ preventScroll: true })
+    }, 60)
   }
 
   const tituloModal = modoVisualizacao
@@ -1072,15 +1139,6 @@ function ConteudoDaPagina() {
         ? 'Duplicar produto'
         : 'Novo produto'
 
-  const abas = [
-    { id: 'principal', rotulo: 'Principal', status: statusDasAbas.principal },
-    { id: 'logistica', rotulo: 'Logística', status: statusDasAbas.logistica },
-    { id: 'compras', rotulo: 'Compras', status: statusDasAbas.compras },
-    { id: 'fiscal', rotulo: 'Fiscal', status: statusDasAbas.fiscal },
-  ]
-
-  const etapasModalProduto = abas.map(({ id, rotulo }) => ({ id, rotulo }))
-
   const flagsEntregaPermitida: { campo: keyof FormProduto; rotulo: string }[] = [
     { campo: 'entregaNoAto', rotulo: 'No ato' },
     { campo: 'entregaARetirar', rotulo: 'A retirar' },
@@ -1088,12 +1146,12 @@ function ConteudoDaPagina() {
     { campo: 'entregaPorEncomenda', rotulo: 'Por encomenda' },
   ]
 
-  const flagsBooleanos: { campo: keyof FormProduto; rotulo: string }[] = [
+  // "Bloqueado para compra" fica na seção de compras.
+  const flagsVenda: { campo: keyof FormProduto; rotulo: string }[] = [
     { campo: 'flagDevolucao', rotulo: 'Aceita devolução' },
     { campo: 'flagComissao', rotulo: 'Sujeito à comissão' },
-    { campo: 'bloqueadoCompra', rotulo: 'Bloqueado para compra' },
-    { campo: 'desativarAoZerarEstoque', rotulo: 'Desativar ao zerar o estoque' },
     { campo: 'bloqueadoVenda', rotulo: 'Bloqueado para venda' },
+    { campo: 'desativarAoZerarEstoque', rotulo: 'Desativar ao zerar o estoque' },
   ]
 
   const skuSomenteLeitura = !modoEdicao || camposDesabilitados
@@ -1131,6 +1189,76 @@ function ConteudoDaPagina() {
       : ncmForaDoCadastro
         ? 'Este NCM não está cadastrado (ou está inativo). Escolha um da lista ou cadastre em Configurações › Fiscal › NCM.'
         : undefined
+
+  // O que falta para cadastrar: as obrigatórias são as mesmas regras de sempre (antes, uma por aba).
+  const temFoto = !!fotoComprimida || (!removerFoto && !!urlFotoAtual)
+  const precoCustoNum = num(form.precoCusto)
+  const precoVendaNum = num(form.precoVenda)
+  const pesoNum = num(form.pesoKg)
+  const pendencias: PendenciaProduto[] = []
+  const falta = (id: string, texto: string, alvo: string, obrigatoria: boolean, secao?: SecaoRecolhivel) =>
+    pendencias.push({ id, texto, alvo, obrigatoria, secao })
+  if (form.nomeVenda.trim().length < 2) falta('nome', 'Informe o nome de venda.', 'produto-nome-venda', true)
+  if (!form.marca.trim()) falta('marca', 'Escolha a marca.', 'campo-marca-produto', true)
+  if (!form.unidade.trim()) falta('unidade', 'Escolha a unidade de medida.', 'campo-unidade-produto', true)
+  if (erroMultiploVenda) falta('multiplo', erroMultiploVenda, 'produto-multiplo-venda', true, 'venda')
+  if (erroCodigoBarras) falta('codigo-barras', erroCodigoBarras, 'produto-codigo-barras', true, 'estoque')
+  if (
+    Object.keys(errosEmbalagensMaster).length > 0 ||
+    form.embalagensMaster.some((e) => {
+      const qtd = num(e.quantidade)
+      return (e.codigoBarras.trim() && !codigoBarrasGtinValido(e.codigoBarras)) || (e.quantidade.trim() && !(qtd !== undefined && qtd > 0))
+    })
+  ) {
+    falta('embalagens', 'Revise as embalagens master (quantidade ou código de barras).', 'bloco-embalagens-master', true, 'estoque')
+  }
+  if (haEnderecoEstoqueDuplicado(form.enderecosEstoque)) {
+    falta('enderecos', 'Há endereço de estoque repetido em mais de uma linha.', 'bloco-enderecos-estoque', true, 'estoque')
+  }
+  if (form.fornecedores.some((f) => !f.fornecedorPessoaId.trim())) {
+    falta('fornecedor-vazio', 'Escolha o fornecedor em cada linha (ou remova a linha vazia).', 'bloco-fornecedores', true, 'compras')
+  } else if (Object.keys(errosFornecedores).length > 0) {
+    falta('fornecedores', 'Revise a unidade e a quantidade por embalagem dos fornecedores.', 'bloco-fornecedores', true, 'compras')
+  }
+  if (erroReposicao) falta('reposicao', erroReposicao, 'produto-estoque-maximo', true, 'compras')
+  if (form.ncm.trim() && !/^\d{8}$/.test(form.ncm.replace(/\D/g, ''))) falta('ncm', MENSAGEM_NCM_INVALIDO, 'produto-ncm', true)
+  else if (erroNcm) falta('ncm', erroNcm, 'produto-ncm', false)
+  if (!formularioValido && !pendencias.some((p) => p.obrigatoria)) {
+    falta('revisar', 'Revise os campos marcados em vermelho.', 'secao-produto', true)
+  }
+  if (!temFoto) falta('foto', 'Adicione a foto do produto.', 'produto-foto-botao', false)
+  if (podeCampoPrecoVenda && !(precoVendaNum !== undefined && precoVendaNum > 0)) {
+    falta('preco-venda', 'Informe o preço de venda (ou deixe para a Precificação).', 'produto-preco-venda', false)
+  }
+  if (podeCampoFiscal && !form.ncm.trim()) falta('sem-ncm', 'Escolha o NCM (necessário para a nota fiscal).', 'produto-ncm', false)
+  if (podeCampoLogistica && !(pesoNum !== undefined && pesoNum > 0)) {
+    falta('peso', 'Informe o peso (usado no frete pela rota).', 'produto-peso-kg', false, 'estoque')
+  }
+  if (form.tipoEntrega === 'sob_encomenda' && !form.diasParaEntrega.trim()) {
+    falta('dias-entrega', 'Informe os dias para entrega (sob encomenda).', 'produto-dias-para-entrega', false, 'venda')
+  }
+  const pendenciasObrigatorias = pendencias.filter((p) => p.obrigatoria)
+
+  const secaoProdutoCompleta = form.nomeVenda.trim().length >= 2 && !!form.marca.trim() && !!form.unidade.trim()
+  const secaoPrecoCompleta = precoVendaNum !== undefined && precoVendaNum > 0 && !!form.ncm.trim() && !erroNcm
+  const textoMargem =
+    precoCustoNum !== undefined && precoCustoNum > 0 && precoVendaNum !== undefined && precoVendaNum > 0
+      ? `Margem de ${(((precoVendaNum - precoCustoNum) / precoVendaNum) * 100).toFixed(1).replace('.', ',')}% · lucro de ${formatarReais(precoVendaNum - precoCustoNum)} por ${form.unidade.trim() || 'unidade'}.`
+      : 'Informe o custo e a venda para ver a margem.'
+  const resumoVenda = `${form.tipoEntrega === 'sob_encomenda' ? 'Sob encomenda' : 'Pronta entrega'} · múltiplo ${form.multiploVenda.trim() || '1'}`
+  const qtdEmbalagens = form.embalagensMaster.filter((e) => e.quantidade.trim()).length
+  const qtdEnderecos = form.enderecosEstoque.filter((e) => e.endereco.trim()).length
+  const resumoEstoque = `${pesoNum !== undefined && pesoNum > 0 ? `${form.pesoKg.trim()} kg` : 'Sem peso'} · ${qtdEmbalagens} ${qtdEmbalagens === 1 ? 'embalagem master' : 'embalagens master'} · ${qtdEnderecos} ${qtdEnderecos === 1 ? 'endereço' : 'endereços'}`
+  const qtdFornecedores = form.fornecedores.filter((f) => f.fornecedorPessoaId.trim()).length
+  const resumoCompras = `${qtdFornecedores} ${qtdFornecedores === 1 ? 'fornecedor' : 'fornecedores'} · ${form.similares.length} ${form.similares.length === 1 ? 'similar' : 'similares'}`
+  const fotoDaPrevia = fotoComprimida?.miniatura.dataUrl ?? (removerFoto ? null : resolverUrlUpload(urlFotoAtual))
+  const detalheDaPrevia = [
+    form.sku.trim(),
+    form.marca.trim(),
+    precoVendaNum !== undefined && precoVendaNum > 0 ? `${formatarReais(precoVendaNum)}${form.unidade.trim() ? ` / ${form.unidade.trim()}` : ''}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
   const listaExibida = lista
   const paginaAtual = pagina
@@ -1336,18 +1464,13 @@ function ConteudoDaPagina() {
         descricao={
           modoVisualizacao ? 'Consulta dos dados cadastrados (somente leitura)' : undefined
         }
-        largura="4xl"
+        largura="6xl"
         manterPosicao={!modoVisualizacao}
         alturaMinimaConteudo={!modoVisualizacao ? 'min-h-[420px]' : undefined}
         rodape={
           modoVisualizacao ? (
             <RodapeModalVisualizacao
               aoFechar={fecharModal}
-              aoAnterior={irParaAbaAnterior}
-              aoProximo={aoAvancar}
-              mostrarAnterior={!ehPrimeiraAba}
-              mostrarProximo={!ehUltimaAba}
-              rotuloProximo="Próximo →"
               aoEditar={alternarParaEdicao}
               podeEditar={podeEditar}
               aoAlternarStatus={alternarAtivoVisualizacao}
@@ -1355,99 +1478,94 @@ function ConteudoDaPagina() {
               registroAtivo={form.ativo}
             />
           ) : (
-            <RodapeModalFormulario
-              formId="form-produto"
-              rotuloSalvar={modoEdicao ? 'Salvar' : 'Cadastrar produto'}
-              salvando={salvando}
-              podeSalvar={formularioValido && podeSalvar}
-              titleSalvar={tituloComAtalho(
-                modoEdicao ? 'Salvar' : 'Cadastrar produto',
-                teclaSalvar
+            <div className="space-y-2">
+              {!formularioValido && pendenciasObrigatorias.length > 0 && (
+                <p id="produto-motivo-nao-salva" className="text-sm text-destructive" role="status">
+                  Ainda não dá para salvar: {pendenciasObrigatorias[0].texto}
+                  {pendenciasObrigatorias.length > 1 ? ` (e mais ${pendenciasObrigatorias.length - 1})` : ''}
+                </p>
               )}
-              aoAnterior={irParaAbaAnterior}
-              mostrarAnterior={!ehPrimeiraAba}
-              aoProximo={aoAvancar}
-              mostrarProximo={!ehUltimaAba}
-              podeProximo={etapaAtualLiberada}
-              desabilitado={salvando}
-            />
+              <RodapeModalFormulario
+                formId="form-produto"
+                rotuloSalvar={modoEdicao ? 'Salvar' : 'Cadastrar produto'}
+                salvando={salvando}
+                podeSalvar={formularioValido && podeSalvar}
+                titleSalvar={tituloComAtalho(
+                  modoEdicao ? 'Salvar' : 'Cadastrar produto',
+                  teclaSalvar
+                )}
+                desabilitado={salvando}
+              />
+            </div>
           )
         }
       >
-        {!modoVisualizacao && (
-          <IndicadorEtapasModal
-            etapas={etapasModalProduto}
-            etapaAtiva={abaAtiva}
-            className="mb-4"
-          />
-        )}
-
         {!modoVisualizacao && erro && (
-          <div className="mb-4 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          <div className="mb-4 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">
             <p>{erro}</p>
           </div>
         )}
 
-        {!modoVisualizacao &&
-          !etapaAtualLiberada &&
-          !ehUltimaAba &&
-          !erro && (
-            <p className="mb-4 text-xs text-muted-foreground">
-              Preencha os campos obrigatórios desta etapa para continuar
-            </p>
-          )}
-
-        <Abas
-          abas={abas}
-          abaAtiva={abaAtiva}
-          aoMudar={(id) => {
-            if (!modoVisualizacao) marcarAbaVisitada(abaAtiva)
-            setErro('')
-            setAbaAtiva(id)
-          }}
-          className="mb-5"
-        />
-
-        <form id="form-produto" onSubmit={aoSalvar}>
-          <fieldset disabled={somenteLeitura} className="m-0 min-w-0 space-y-4 border-0 p-0">
-          {abaAtiva === 'principal' && (
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="sm:col-span-2">
-                <InputPadrao
-                  rotulo="Nome de venda *"
-                  value={form.nomeVenda}
-                  maxLength={60}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, nomeVenda: e.target.value.toUpperCase() }))
-                  }
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_17rem]">
+          <form id="form-produto" onSubmit={aoSalvar} className="min-w-0 space-y-4">
+            <SecaoProduto id="secao-produto" titulo="1. O produto" selo={secaoProdutoCompleta ? 'Completo' : 'Incompleto'} seloOk={secaoProdutoCompleta} somenteLeitura={somenteLeitura}>
+              <div className="grid gap-4 sm:grid-cols-[9rem_minmax(0,1fr)]">
+                <CampoFotoProduto
+                  urlAtual={removerFoto ? null : urlFotoAtual}
                   disabled={camposDesabilitados}
+                  classeMiniatura="sm:col-start-1 sm:row-start-1"
+                  classeRecorte="sm:col-span-2 sm:row-start-2"
+                  aoComprimir={(r) => {
+                    setFotoComprimida(r)
+                    setRemoverFoto(false)
+                  }}
+                  aoRemover={() => {
+                    setFotoComprimida(null)
+                    setRemoverFoto(true)
+                    setUrlFotoAtual(null)
+                  }}
                 />
-              </div>
-              <CampoFotoProduto
-                urlAtual={removerFoto ? null : urlFotoAtual}
-                disabled={camposDesabilitados}
-                aoComprimir={(r) => {
-                  setFotoComprimida(r)
-                  setRemoverFoto(false)
-                }}
-                aoRemover={() => {
-                  setFotoComprimida(null)
-                  setRemoverFoto(true)
-                  setUrlFotoAtual(null)
-                }}
-              />
-              <div className="flex flex-col gap-4">
-                <div className="flex flex-wrap items-end gap-4">
+                <div className="min-w-0 space-y-4 sm:col-start-2 sm:row-start-1">
                   <InputPadrao
-                    rotulo="Código"
-                    value={form.sku}
-                    onChange={(e) => setForm((f) => ({ ...f, sku: e.target.value }))}
-                    disabled={skuSomenteLeitura}
-                    className="min-w-[8rem] flex-1"
+                    rotulo="Nome de venda *"
+                    id="produto-nome-venda"
+                    name="nome-venda"
+                    value={form.nomeVenda}
+                    maxLength={60}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, nomeVenda: e.target.value.toUpperCase() }))
+                    }
+                    disabled={camposDesabilitados}
                   />
+                  <div id="campo-marca-produto" className="min-w-0">
+                    <ComboboxMarca
+                      rotulo="Marca *"
+                      valor={form.marca}
+                      aoMudar={(marca) => setForm((f) => ({ ...f, marca: marca.toUpperCase() }))}
+                      disabled={camposDesabilitados}
+                    />
+                  </div>
+                  <div className="grid items-end gap-4 sm:grid-cols-[10rem_12rem_auto]">
+                    <InputPadrao
+                      rotulo="Código"
+                      id="produto-sku"
+                      name="sku"
+                      value={form.sku}
+                      onChange={(e) => setForm((f) => ({ ...f, sku: e.target.value }))}
+                      disabled={skuSomenteLeitura}
+                      placeholder={modoEdicao || modoVisualizacao ? undefined : 'Gerado ao cadastrar'}
+                    />
+                    <div id="campo-unidade-produto" className="min-w-0">
+                      <SelecaoUnidadeMedida
+                        valor={form.unidade}
+                        aoMudar={(sigla) => setForm((f) => ({ ...f, unidade: sigla }))}
+                        disabled={camposDesabilitados}
+                      />
+                    </div>
                   <div className="flex items-center gap-2 pb-2">
                     <Checkbox
                       id="produto-ativo"
+                      name="ativo"
                       checked={form.ativo}
                       onCheckedChange={(v) => setForm((f) => ({ ...f, ativo: v === true }))}
                       disabled={camposDesabilitados}
@@ -1456,35 +1574,140 @@ function ConteudoDaPagina() {
                       Ativo
                     </Label>
                   </div>
+                  </div>
                 </div>
-                <ComboboxMarca
-                  valor={form.marca}
-                  aoMudar={(marca) => setForm((f) => ({ ...f, marca: marca.toUpperCase() }))}
-                  disabled={camposDesabilitados}
+                <div className="sm:col-span-2">
+                  <TextareaPadrao
+                    rotulo="Características"
+                    id="produto-caracteristicas"
+                    name="caracteristicas"
+                    value={form.caracteristicas}
+                    maxLength={2000}
+                    onChange={(e) => setForm((f) => ({ ...f, caracteristicas: e.target.value }))}
+                    disabled={camposDesabilitados}
+                    rows={4}
+                  />
+                </div>
+              </div>
+            </SecaoProduto>
+
+            <SecaoProduto id="secao-preco" titulo="2. Preço e fiscal" selo={secaoPrecoCompleta ? 'Completo' : erroNcm ? 'Revise o NCM' : 'Incompleto'} seloOk={secaoPrecoCompleta} somenteLeitura={somenteLeitura}>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <InputPadrao
+                  rotulo="Preço de custo"
+                  id="produto-preco-custo"
+                  name="preco-custo"
+                  value={form.precoCusto}
+                  onChange={(e) =>
+                    setForm((f) => ({
+                      ...f,
+                      precoCusto: e.target.value.replace(/[^\d,.]/g, ''),
+                    }))
+                  }
+                  disabled={camposDesabilitados || !podeCampoPrecoCusto}
+                  placeholder={podeCampoPrecoCusto ? 'Opcional. Sugere preço no pedido de compra' : 'Seu acesso não permite alterar'}
+                  inputMode="decimal"
                 />
-                <SelecaoUnidadeMedida
-                  valor={form.unidade}
-                  aoMudar={(sigla) => setForm((f) => ({ ...f, unidade: sigla }))}
-                  disabled={camposDesabilitados}
+                <InputPadrao
+                  rotulo="Preço de venda"
+                  id="produto-preco-venda"
+                  name="preco-venda"
+                  value={form.precoVenda}
+                  onChange={(e) =>
+                    setForm((f) => ({
+                      ...f,
+                      precoVenda: e.target.value.replace(/[^\d,.]/g, ''),
+                    }))
+                  }
+                  disabled={camposDesabilitados || !podeCampoPrecoVenda}
+                  placeholder={podeCampoPrecoVenda ? 'Opcional. Gravado pela Precificação' : 'Seu acesso não permite alterar'}
+                  inputMode="decimal"
                 />
               </div>
-              <div className="sm:col-span-2">
-                <TextareaPadrao
-                  rotulo="Características"
-                  value={form.caracteristicas}
-                  maxLength={2000}
-                  onChange={(e) => setForm((f) => ({ ...f, caracteristicas: e.target.value }))}
-                  disabled={camposDesabilitados}
-                  rows={6}
-                />
-              </div>
-              <div className="sm:col-span-2 space-y-3 rounded-lg border border-border p-4">
-                <p className="text-sm font-medium">Tipo de entrega</p>
+              <p id="produto-margem" className="text-xs text-muted-foreground">
+                {textoMargem}
+              </p>
+              <fieldset disabled={!podeCampoFiscal} className="m-0 min-w-0 space-y-4 border-0 p-0">
+                {!podeCampoFiscal && (
+                  <p className="rounded-md border border-border bg-muted/40 p-2 text-sm text-muted-foreground" role="status">
+                    Seu acesso não permite alterar os campos fiscais. Os valores aparecem só para consulta.
+                  </p>
+                )}
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label htmlFor="produto-ncm" className="text-sm font-medium">
+                      NCM
+                    </label>
+                    <select
+                      id="produto-ncm"
+                      name="ncm"
+                      value={form.ncm.replace(/\D/g, '')}
+                      onChange={(e) => setForm((f) => ({ ...f, ncm: e.target.value }))}
+                      disabled={camposDesabilitados}
+                      aria-invalid={!!erroNcm}
+                      className={classesCampo}
+                    >
+                      <option value="">Sem NCM</option>
+                      {ncmForaDoCadastro && (
+                        <option value={form.ncm.replace(/\D/g, '')}>{formatarNcm(form.ncm)} — não cadastrado</option>
+                      )}
+                      {ncmsCadastrados.map((n) => (
+                        <option key={n.codigo} value={n.codigo}>
+                          {formatarNcm(n.codigo)} — {n.descricao}
+                        </option>
+                      ))}
+                    </select>
+                    {erroNcm ? (
+                      <p className="text-sm text-destructive" role="alert">
+                        {erroNcm}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">
+                        Só aparecem os NCMs cadastrados em Configurações › Fiscal › NCM.
+                      </p>
+                    )}
+                  </div>
+                  <div className="space-y-1.5">
+                    <label htmlFor="produto-codigo-origem" className="text-sm font-medium">
+                      Código de origem
+                    </label>
+                    <select
+                      id="produto-codigo-origem"
+                      name="codigo-origem"
+                      value={form.codigoOrigem}
+                      onChange={(e) => setForm((f) => ({ ...f, codigoOrigem: e.target.value }))}
+                      disabled={camposDesabilitados}
+                      className={classesCampo}
+                    >
+                      <option value="">Selecione</option>
+                      {ORIGENS_FISCAIS.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </fieldset>
+            </SecaoProduto>
+
+            <SecaoProduto
+              id="secao-venda"
+              titulo="3. Venda e entrega"
+              resumo={resumoVenda}
+              aberta={!secoesFechadas.includes('venda')}
+              aoAlternar={() => alternarSecao('venda')}
+              somenteLeitura={somenteLeitura}
+            >
+              <fieldset className="m-0 min-w-0 space-y-3 border-0 p-0">
+                <legend className="text-sm font-medium">Tipo de entrega</legend>
                 <div className="flex flex-wrap gap-6">
                   <label className="flex items-center gap-2 text-sm">
                     <input
                       type="radio"
+                      id="produto-tipo-entrega-pronta"
                       name="tipoEntrega"
+                      value="pronta_entrega"
                       checked={form.tipoEntrega === 'pronta_entrega'}
                       onChange={() =>
                         setForm((f) => ({
@@ -1502,7 +1725,9 @@ function ConteudoDaPagina() {
                   <label className="flex items-center gap-2 text-sm">
                     <input
                       type="radio"
+                      id="produto-tipo-entrega-encomenda"
                       name="tipoEntrega"
+                      value="sob_encomenda"
                       checked={form.tipoEntrega === 'sob_encomenda'}
                       onChange={() => setForm((f) => ({ ...f, tipoEntrega: 'sob_encomenda' }))}
                       disabled={camposDesabilitados}
@@ -1515,15 +1740,20 @@ function ConteudoDaPagina() {
                   <div className="grid gap-4 sm:grid-cols-2">
                     <InputPadrao
                       rotulo="Dias p/ entrega"
+                      id="produto-dias-para-entrega"
+                      name="dias-para-entrega"
                       value={form.diasParaEntrega}
                       onChange={(e) =>
                         setForm((f) => ({ ...f, diasParaEntrega: e.target.value.replace(/\D/g, '') }))
                       }
                       disabled={camposDesabilitados}
                       placeholder="Ex.: 7"
+                      inputMode="numeric"
                     />
                     <InputPadrao
                       rotulo="Dt. validade do preço"
+                      id="produto-data-validade-preco"
+                      name="data-validade-preco"
                       type="date"
                       value={form.dataValidadePreco}
                       onChange={(e) => setForm((f) => ({ ...f, dataValidadePreco: e.target.value }))}
@@ -1531,19 +1761,19 @@ function ConteudoDaPagina() {
                     />
                   </div>
                 )}
-              </div>
+              </fieldset>
 
-              <div className="sm:col-span-2 space-y-2">
-                <p className="text-sm font-medium">
+              <fieldset className="m-0 min-w-0 space-y-2 border-0 p-0">
+                <legend className="text-sm font-medium">
                   Tipo de entrega permitido
-                  <span className="ml-1 font-normal text-muted-foreground">
-                    (no ato; a retirar; entregar; por encomenda)
-                  </span>
-                </p>
+                  <span className="ml-1 font-normal text-muted-foreground">(o que o vendedor pode escolher no orçamento)</span>
+                </legend>
                 <div className="flex flex-wrap gap-4">
                   {flagsEntregaPermitida.map(({ campo, rotulo }) => (
-                    <label key={campo} className="flex items-center gap-2 text-sm">
+                    <label key={campo} htmlFor={`produto-${campo}`} className="flex items-center gap-2 text-sm">
                       <Checkbox
+                        id={`produto-${campo}`}
+                        name={campo}
                         checked={form[campo] as boolean}
                         onCheckedChange={(v) => setForm((f) => ({ ...f, [campo]: v === true }))}
                         disabled={camposDesabilitados}
@@ -1552,116 +1782,18 @@ function ConteudoDaPagina() {
                     </label>
                   ))}
                 </div>
-              </div>
+              </fieldset>
 
-              <div className="sm:col-span-2 space-y-3">
-                <p className="text-sm font-medium">Outros parâmetros</p>
-
-                <div className="flex flex-wrap gap-4">
-                  {flagsBooleanos.map(({ campo, rotulo }) => (
-                    <label key={campo} className="flex items-center gap-2 text-sm">
-                      <Checkbox
-                        checked={form[campo] as boolean}
-                        onCheckedChange={(v) => setForm((f) => ({ ...f, [campo]: v === true }))}
-                        disabled={camposDesabilitados}
-                      />
-                      {rotulo}
-                    </label>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {abaAtiva === 'logistica' && (
-            <fieldset disabled={!podeCampoLogistica} className="m-0 min-w-0 space-y-4 border-0 p-0">
-              {!podeCampoLogistica && (
-                <p className="rounded-md border border-border bg-muted/40 p-2 text-sm text-muted-foreground" role="status">
-                  Seu acesso não permite alterar a aba Logística. Os valores aparecem só para consulta.
-                </p>
-              )}
-              <div className="space-y-1">
-                <label htmlFor="produto-permitir-estoque-negativo" className="flex items-center gap-2 text-sm font-medium">
-                  <Checkbox
-                    id="produto-permitir-estoque-negativo"
-                    name="permitir-estoque-negativo"
-                    checked={form.permiteEstoqueNegativo}
-                    onCheckedChange={(v) => setForm((f) => ({ ...f, permiteEstoqueNegativo: v === true }))}
-                    disabled={camposDesabilitados}
-                  />
-                  Permitir estoque negativo
-                </label>
-                <p className="text-xs text-muted-foreground">
-                  Desmarcado: o orçamento só vira pedido se houver estoque disponível deste produto.
-                </p>
-              </div>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <InputPadrao
-                  rotulo="Código de barras unidade"
-                  value={form.codigoBarras}
-                  onChange={(e) =>
-                    setForm((f) => ({
-                      ...f,
-                      codigoBarras: filtrarEntradaCodigoBarras(e.target.value),
-                    }))
-                  }
-                  disabled={camposDesabilitados}
-                  mensagemDeErro={erroCodigoBarras}
-                  placeholder="EAN-13 ou DUN-14"
-                />
-                <InputPadrao
-                  rotulo="Peso unitário"
-                  value={form.pesoKg}
-                  onChange={(e) => setForm((f) => ({ ...f, pesoKg: e.target.value }))}
-                  disabled={camposDesabilitados}
-                  placeholder="Peso unitário com embalagem"
-                />
-                <InputPadrao
-                  rotulo="Altura unitária (cm)"
-                  value={form.alturaCm}
-                  onChange={(e) => setForm((f) => ({ ...f, alturaCm: e.target.value }))}
-                  disabled={camposDesabilitados}
-                />
-                <InputPadrao
-                  rotulo="Largura unitária (cm)"
-                  value={form.larguraCm}
-                  onChange={(e) => setForm((f) => ({ ...f, larguraCm: e.target.value }))}
-                  disabled={camposDesabilitados}
-                />
-                <InputPadrao
-                  rotulo="Comprimento unitário (cm)"
-                  value={form.comprimentoCm}
-                  onChange={(e) => setForm((f) => ({ ...f, comprimentoCm: e.target.value }))}
-                  disabled={camposDesabilitados}
-                />
-                <InputPadrao
-                  rotulo="Capacidade de empilhamento em pallet"
-                  value={form.capacidadeEmpilhamento}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, capacidadeEmpilhamento: e.target.value }))
-                  }
-                  disabled={camposDesabilitados}
-                />
-                <InputPadrao
-                  rotulo="Norma de palete"
-                  value={form.normaPalete}
-                  onChange={(e) => setForm((f) => ({ ...f, normaPalete: e.target.value }))}
-                  disabled={camposDesabilitados}
-                  className="sm:col-span-2"
-                />
-              </div>
-
-              <div className="space-y-3 rounded-lg border border-border p-4">
-                <div>
-                  <p className="text-sm font-medium">Venda / embalagem</p>
-                  <p className="text-xs text-muted-foreground">
-                    Múltiplo, fracionado e unidade logística usados na conversão de embalagem.
-                  </p>
-                </div>
-                <div className="grid gap-4 sm:grid-cols-2">
+              <fieldset disabled={!podeCampoLogistica} className="m-0 min-w-0 space-y-2 border-0 p-0">
+                <legend className="text-sm font-medium">
+                  Múltiplo e venda fracionada{!podeCampoLogistica ? ' — seu acesso não permite alterar' : ''}
+                </legend>
+                <div className="grid gap-4 sm:grid-cols-3">
                   <div className="min-w-0">
                     <InputPadrao
                       rotulo="Múltiplo de venda"
+                      id="produto-multiplo-venda"
+                      name="multiplo-venda"
                       value={form.multiploVenda}
                       onChange={(e) =>
                         setForm((f) => ({
@@ -1678,24 +1810,26 @@ function ConteudoDaPagina() {
                       Ex.: 6 se só vende de 6 em 6; 1,93 para piso.
                     </p>
                   </div>
-                  <div className="min-w-0">
-                    <SelectPadrao
-                      rotulo="Permite venda fracionada?"
-                      valor={form.permiteVendaFracionada ? 'sim' : 'nao'}
-                      aoMudar={(v) =>
-                        setForm((f) => ({ ...f, permiteVendaFracionada: v === 'sim' }))
-                      }
-                      opcoes={[
-                        { value: 'nao', label: 'Não' },
-                        { value: 'sim', label: 'Sim' },
-                      ]}
+                  <div className="min-w-0 space-y-1.5">
+                    <label htmlFor="produto-permite-venda-fracionada" className="text-sm font-medium">
+                      Permite venda fracionada?
+                    </label>
+                    <select
+                      id="produto-permite-venda-fracionada"
+                      name="permite-venda-fracionada"
+                      value={form.permiteVendaFracionada ? 'sim' : 'nao'}
+                      onChange={(e) => setForm((f) => ({ ...f, permiteVendaFracionada: e.target.value === 'sim' }))}
                       disabled={camposDesabilitados}
-                    />
-                    <p className="mt-1 text-xs text-muted-foreground">
+                      className={classesCampo}
+                    >
+                      <option value="nao">Não</option>
+                      <option value="sim">Sim</option>
+                    </select>
+                    <p className="text-xs text-muted-foreground">
                       Não = só inteiros; Sim = aceita decimal (ex. m²).
                     </p>
                   </div>
-                  <div className="min-w-0 sm:col-span-2">
+                  <div id="campo-unidade-entrega-multiplo" className="min-w-0">
                     <SelecaoUnidadeMedida
                       rotulo="Unidade de entrega do múltiplo de venda"
                       valor={form.unidadeEntregaMultiploVenda}
@@ -1705,76 +1839,196 @@ function ConteudoDaPagina() {
                       disabled={camposDesabilitados}
                     />
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Unidade logística da conversão (ex.: CX). Usada com a embalagem/múltiplo
-                      cadastrados para converter caixa → unidade.
+                      Unidade logística da conversão (ex.: CX), usada com as embalagens master.
                     </p>
                   </div>
                 </div>
-                <ListaEmbalagensMaster
-                  itens={form.embalagensMaster}
-                  aoMudar={(itens) => setForm((f) => ({ ...f, embalagensMaster: itens }))}
-                  disabled={camposDesabilitados}
-                  errosPorIndice={errosEmbalagensMaster}
-                />
-              </div>
+              </fieldset>
 
-              <ListaEnderecosEstoque
-                itens={form.enderecosEstoque}
-                aoMudar={(itens) => {
-                  setForm((f) => ({ ...f, enderecosEstoque: itens }))
-                  setMensagemEnderecosProduto('')
-                }}
-                disabled={camposDesabilitados}
-                podeSalvarNesteProduto={modoEdicao && podeEditar && !modoVisualizacao}
-                salvandoNesteProduto={salvandoEnderecosProduto}
-                mensagemNesteProduto={mensagemEnderecosProduto}
-                aoSalvarNesteProduto={aoSalvarEnderecosNesteProduto}
-              />
-            </fieldset>
-          )}
+              <fieldset className="m-0 min-w-0 space-y-2 border-0 p-0">
+                <legend className="text-sm font-medium">Outros parâmetros</legend>
+                <div className="flex flex-wrap gap-4">
+                  {flagsVenda.map(({ campo, rotulo }) => (
+                    <label key={campo} htmlFor={`produto-${campo}`} className="flex items-center gap-2 text-sm">
+                      <Checkbox
+                        id={`produto-${campo}`}
+                        name={campo}
+                        checked={form[campo] as boolean}
+                        onCheckedChange={(v) => setForm((f) => ({ ...f, [campo]: v === true }))}
+                        disabled={camposDesabilitados}
+                      />
+                      {rotulo}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            </SecaoProduto>
 
-          {abaAtiva === 'compras' && (
-            <div className="space-y-4 pb-2">
+            <SecaoProduto
+              id="secao-estoque"
+              titulo="4. Estoque e logística"
+              resumo={resumoEstoque}
+              aberta={!secoesFechadas.includes('estoque')}
+              aoAlternar={() => alternarSecao('estoque')}
+              somenteLeitura={somenteLeitura}
+            >
+              <fieldset disabled={!podeCampoLogistica} className="m-0 min-w-0 space-y-4 border-0 p-0">
+                {!podeCampoLogistica && (
+                  <p className="rounded-md border border-border bg-muted/40 p-2 text-sm text-muted-foreground" role="status">
+                    Seu acesso não permite alterar os campos de logística. Os valores aparecem só para consulta.
+                  </p>
+                )}
+                <div className="space-y-1">
+                  <label htmlFor="produto-permitir-estoque-negativo" className="flex items-center gap-2 text-sm font-medium">
+                    <Checkbox
+                      id="produto-permitir-estoque-negativo"
+                      name="permitir-estoque-negativo"
+                      checked={form.permiteEstoqueNegativo}
+                      onCheckedChange={(v) => setForm((f) => ({ ...f, permiteEstoqueNegativo: v === true }))}
+                      disabled={camposDesabilitados}
+                    />
+                    Permitir estoque negativo
+                  </label>
+                  <p className="text-xs text-muted-foreground">
+                    Desmarcado: o orçamento só vira pedido se houver estoque disponível deste produto.
+                  </p>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <InputPadrao
+                    rotulo="Código de barras unidade"
+                    id="produto-codigo-barras"
+                    name="codigo-barras"
+                    value={form.codigoBarras}
+                    onChange={(e) =>
+                      setForm((f) => ({
+                        ...f,
+                        codigoBarras: filtrarEntradaCodigoBarras(e.target.value),
+                      }))
+                    }
+                    disabled={camposDesabilitados}
+                    mensagemDeErro={erroCodigoBarras}
+                    placeholder="EAN-13 ou DUN-14"
+                  />
+                  <InputPadrao
+                    rotulo="Peso unitário (kg)"
+                    id="produto-peso-kg"
+                    name="peso-kg"
+                    value={form.pesoKg}
+                    onChange={(e) => setForm((f) => ({ ...f, pesoKg: e.target.value }))}
+                    disabled={camposDesabilitados}
+                    placeholder="Peso unitário com embalagem"
+                    inputMode="decimal"
+                  />
+                </div>
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <InputPadrao
+                    rotulo="Altura unitária (cm)"
+                    id="produto-altura-cm"
+                    name="altura-cm"
+                    value={form.alturaCm}
+                    onChange={(e) => setForm((f) => ({ ...f, alturaCm: e.target.value }))}
+                    disabled={camposDesabilitados}
+                    inputMode="decimal"
+                  />
+                  <InputPadrao
+                    rotulo="Largura unitária (cm)"
+                    id="produto-largura-cm"
+                    name="largura-cm"
+                    value={form.larguraCm}
+                    onChange={(e) => setForm((f) => ({ ...f, larguraCm: e.target.value }))}
+                    disabled={camposDesabilitados}
+                    inputMode="decimal"
+                  />
+                  <InputPadrao
+                    rotulo="Comprimento unitário (cm)"
+                    id="produto-comprimento-cm"
+                    name="comprimento-cm"
+                    value={form.comprimentoCm}
+                    onChange={(e) => setForm((f) => ({ ...f, comprimentoCm: e.target.value }))}
+                    disabled={camposDesabilitados}
+                    inputMode="decimal"
+                  />
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <InputPadrao
+                    rotulo="Capacidade de empilhamento em pallet"
+                    id="produto-capacidade-empilhamento"
+                    name="capacidade-empilhamento"
+                    value={form.capacidadeEmpilhamento}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, capacidadeEmpilhamento: e.target.value }))
+                    }
+                    disabled={camposDesabilitados}
+                  />
+                  <InputPadrao
+                    rotulo="Norma de palete"
+                    id="produto-norma-palete"
+                    name="norma-palete"
+                    value={form.normaPalete}
+                    onChange={(e) => setForm((f) => ({ ...f, normaPalete: e.target.value }))}
+                    disabled={camposDesabilitados}
+                  />
+                </div>
+
+                <div id="bloco-embalagens-master" className="space-y-3 rounded-lg border border-border p-4">
+                  <ListaEmbalagensMaster
+                    itens={form.embalagensMaster}
+                    aoMudar={(itens) => setForm((f) => ({ ...f, embalagensMaster: itens }))}
+                    disabled={camposDesabilitados}
+                    errosPorIndice={errosEmbalagensMaster}
+                  />
+                </div>
+
+                <div id="bloco-enderecos-estoque">
+                  <ListaEnderecosEstoque
+                    itens={form.enderecosEstoque}
+                    aoMudar={(itens) => {
+                      setForm((f) => ({ ...f, enderecosEstoque: itens }))
+                      setMensagemEnderecosProduto('')
+                    }}
+                    disabled={camposDesabilitados}
+                    podeSalvarNesteProduto={modoEdicao && podeEditar && !modoVisualizacao}
+                    salvandoNesteProduto={salvandoEnderecosProduto}
+                    mensagemNesteProduto={mensagemEnderecosProduto}
+                    aoSalvarNesteProduto={aoSalvarEnderecosNesteProduto}
+                  />
+                </div>
+              </fieldset>
+            </SecaoProduto>
+
+            <SecaoProduto
+              id="secao-compras"
+              titulo="5. Compras e reposição"
+              resumo={resumoCompras}
+              aberta={!secoesFechadas.includes('compras')}
+              aoAlternar={() => alternarSecao('compras')}
+              somenteLeitura={somenteLeitura}
+            >
               <InputPadrao
                 rotulo="Nome de compra"
+                id="produto-nome-compra"
+                name="nome-compra"
                 value={form.nomeCompra}
                 onChange={(e) => setForm((f) => ({ ...f, nomeCompra: e.target.value }))}
                 disabled={camposDesabilitados}
                 placeholder="Opcional. Em branco, utiliza o nome de venda"
               />
-              <div className="grid gap-4 sm:grid-cols-2">
-                <InputPadrao
-                  rotulo="Preço de custo"
-                  value={form.precoCusto}
-                  onChange={(e) =>
-                    setForm((f) => ({
-                      ...f,
-                      precoCusto: e.target.value.replace(/[^\d,.]/g, ''),
-                    }))
-                  }
-                  disabled={camposDesabilitados || !podeCampoPrecoCusto}
-                  placeholder={podeCampoPrecoCusto ? 'Opcional. Sugere preço no pedido de compra' : 'Seu acesso não permite alterar'}
-                  inputMode="decimal"
+              <label htmlFor="produto-bloqueadoCompra" className="flex items-center gap-2 text-sm">
+                <Checkbox
+                  id="produto-bloqueadoCompra"
+                  name="bloqueadoCompra"
+                  checked={form.bloqueadoCompra}
+                  onCheckedChange={(v) => setForm((f) => ({ ...f, bloqueadoCompra: v === true }))}
+                  disabled={camposDesabilitados}
                 />
-                <InputPadrao
-                  rotulo="Preço de venda"
-                  value={form.precoVenda}
-                  onChange={(e) =>
-                    setForm((f) => ({
-                      ...f,
-                      precoVenda: e.target.value.replace(/[^\d,.]/g, ''),
-                    }))
-                  }
-                  disabled={camposDesabilitados || !podeCampoPrecoVenda}
-                  placeholder={podeCampoPrecoVenda ? 'Opcional. Gravado pela Precificação' : 'Seu acesso não permite alterar'}
-                  inputMode="decimal"
-                />
-              </div>
+                Bloqueado para compra
+              </label>
               <fieldset disabled={!podeCampoReposicao} className="space-y-2 rounded-lg border border-border p-4">
                 <legend className="px-1 text-sm font-medium">Reposição (usado na Sugestão de compras){!podeCampoReposicao ? ' — seu acesso não permite alterar' : ''}</legend>
                 <div className="grid gap-4 sm:grid-cols-3">
                   <InputPadrao
                     rotulo="Estoque mínimo"
+                    id="produto-estoque-minimo"
                     name="estoque-minimo"
                     value={form.estoqueMinimo}
                     onChange={(e) => setForm((f) => ({ ...f, estoqueMinimo: e.target.value.replace(/[^\d,.]/g, '') }))}
@@ -1785,6 +2039,7 @@ function ConteudoDaPagina() {
                   />
                   <InputPadrao
                     rotulo="Estoque máximo"
+                    id="produto-estoque-maximo"
                     name="estoque-maximo"
                     value={form.estoqueMaximo}
                     onChange={(e) => setForm((f) => ({ ...f, estoqueMaximo: e.target.value.replace(/[^\d,.]/g, '') }))}
@@ -1794,6 +2049,7 @@ function ConteudoDaPagina() {
                   />
                   <InputPadrao
                     rotulo="Prazo de reposição (dias)"
+                    id="produto-prazo-reposicao-dias"
                     name="prazo-reposicao-dias"
                     value={form.prazoReposicaoDias}
                     onChange={(e) => setForm((f) => ({ ...f, prazoReposicaoDias: e.target.value.replace(/\D/g, '').slice(0, 3) }))}
@@ -1806,29 +2062,31 @@ function ConteudoDaPagina() {
                   Prazo de reposição = dias que o fornecedor leva para entregar este produto. Tem prioridade sobre o do fornecedor e o da tela.
                 </p>
               </fieldset>
-              <ListaFornecedoresProduto
-                itens={form.fornecedores}
-                opcoesFornecedores={fornecedores}
-                aoMudar={(fornecedoresItens) =>
-                  setForm((f) => {
-                    let unidadeLogistica = f.unidadeEntregaMultiploVenda
-                    for (const fr of fornecedoresItens) {
-                      unidadeLogistica = sugerirUnidadeLogisticaDeEntrada({
-                        unidadeVenda: f.unidade,
-                        unidadeLogisticaAtual: unidadeLogistica,
-                        unidadeEntrada: fr.unidadeEntrada,
-                      })
-                    }
-                    return {
-                      ...f,
-                      fornecedores: fornecedoresItens,
-                      unidadeEntregaMultiploVenda: unidadeLogistica,
-                    }
-                  })
-                }
-                disabled={camposDesabilitados}
-                errosPorIndice={errosFornecedores}
-              />
+              <div id="bloco-fornecedores">
+                <ListaFornecedoresProduto
+                  itens={form.fornecedores}
+                  opcoesFornecedores={fornecedores}
+                  aoMudar={(fornecedoresItens) =>
+                    setForm((f) => {
+                      let unidadeLogistica = f.unidadeEntregaMultiploVenda
+                      for (const fr of fornecedoresItens) {
+                        unidadeLogistica = sugerirUnidadeLogisticaDeEntrada({
+                          unidadeVenda: f.unidade,
+                          unidadeLogisticaAtual: unidadeLogistica,
+                          unidadeEntrada: fr.unidadeEntrada,
+                        })
+                      }
+                      return {
+                        ...f,
+                        fornecedores: fornecedoresItens,
+                        unidadeEntregaMultiploVenda: unidadeLogistica,
+                      }
+                    })
+                  }
+                  disabled={camposDesabilitados}
+                  errosPorIndice={errosFornecedores}
+                />
+              </div>
               <SelecaoProdutosSimilares
                 selecionados={form.similares}
                 aoMudar={(similares) => setForm((f) => ({ ...f, similares }))}
@@ -1837,8 +2095,10 @@ function ConteudoDaPagina() {
               />
               <div className="space-y-2 rounded-lg border border-border p-4">
                 <p className="text-sm font-medium">Análise de rupturas</p>
-                <label className="flex items-center gap-2 text-sm">
+                <label htmlFor="produto-agrupar-similares-ruptura" className="flex items-center gap-2 text-sm">
                   <Checkbox
+                    id="produto-agrupar-similares-ruptura"
+                    name="agrupar-similares-ruptura"
                     checked={form.agruparSimilaresRuptura}
                     onCheckedChange={(v) =>
                       setForm((f) => ({ ...f, agruparSimilaresRuptura: v === true }))
@@ -1848,65 +2108,66 @@ function ConteudoDaPagina() {
                   Permitir agrupar similares nas verificações de ruptura de estoque
                 </label>
               </div>
-            </div>
-          )}
+            </SecaoProduto>
+          </form>
 
-          {abaAtiva === 'fiscal' && (
-            <fieldset disabled={!podeCampoFiscal} className="m-0 min-w-0 space-y-4 border-0 p-0">
-              {!podeCampoFiscal && (
-                <p className="rounded-md border border-border bg-muted/40 p-2 text-sm text-muted-foreground" role="status">
-                  Seu acesso não permite alterar a aba Fiscal. Os valores aparecem só para consulta.
+          <aside className="min-w-0 space-y-4 lg:sticky lg:top-0 lg:self-start" aria-label="Resumo do produto">
+            <div className="rounded-lg border border-border p-4">
+              <p className="text-sm font-medium">Como aparece na venda</p>
+              <div className="mt-3 flex items-center gap-3">
+                {fotoDaPrevia ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={fotoDaPrevia} alt="" className="size-12 shrink-0 rounded object-cover" />
+                ) : (
+                  <div className="size-12 shrink-0 rounded bg-muted" aria-hidden />
+                )}
+                <div className="min-w-0">
+                  <p id="produto-previa-nome" className="break-words text-sm font-medium">
+                    {form.nomeVenda.trim() || 'Nome do produto'}
+                  </p>
+                  <p id="produto-previa-detalhe" className="text-xs text-muted-foreground">
+                    {detalheDaPrevia || 'Sem código, marca ou preço ainda'}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {!modoVisualizacao && (
+              <div className="rounded-lg border border-border p-4" id="produto-o-que-falta">
+                <p className="text-sm font-medium">
+                  O que falta{pendencias.length ? ` (${pendencias.length})` : ''}
                 </p>
-              )}
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <label htmlFor="produto-ncm" className="text-sm font-medium">
-                  NCM
-                </label>
-                <select
-                  id="produto-ncm"
-                  name="ncm"
-                  value={form.ncm.replace(/\D/g, '')}
-                  onChange={(e) => setForm((f) => ({ ...f, ncm: e.target.value }))}
-                  disabled={camposDesabilitados}
-                  aria-invalid={!!erroNcm}
-                  className={classesCampo}
-                >
-                  <option value="">Sem NCM</option>
-                  {ncmForaDoCadastro && (
-                    <option value={form.ncm.replace(/\D/g, '')}>{formatarNcm(form.ncm)} — não cadastrado</option>
-                  )}
-                  {ncmsCadastrados.map((n) => (
-                    <option key={n.codigo} value={n.codigo}>
-                      {formatarNcm(n.codigo)} — {n.descricao}
-                    </option>
-                  ))}
-                </select>
-                {erroNcm ? (
-                  <p className="text-sm text-destructive" role="alert">
-                    {erroNcm}
+                {pendencias.length === 0 ? (
+                  <p className="mt-2 text-sm text-primary" role="status">
+                    Nada falta. Pode {modoEdicao ? 'salvar' : 'cadastrar'}.
                   </p>
                 ) : (
-                  <p className="text-xs text-muted-foreground">
-                    Só aparecem os NCMs cadastrados em Configurações › Fiscal › NCM.
-                  </p>
+                  <ul className="mt-2 space-y-2">
+                    {pendencias.map((p) => (
+                      <li key={p.id}>
+                        <button
+                          type="button"
+                          name={`pendencia-${p.id}`}
+                          onClick={() => irParaCampo(p)}
+                          className="w-full rounded-md border border-border px-3 py-2 text-left text-sm hover:bg-muted/40"
+                        >
+                          {p.texto}
+                          <span className={cn('block text-xs', p.obrigatoria ? 'text-destructive' : 'text-muted-foreground')}>
+                            {p.obrigatoria ? 'Obrigatório · ir para o campo' : 'Recomendado · ir para o campo'}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </div>
-              <SelectPadrao
-                rotulo="Código de origem"
-                valor={form.codigoOrigem}
-                aoMudar={(v) => setForm((f) => ({ ...f, codigoOrigem: v }))}
-                opcoes={[
-                  { value: '', label: 'Selecione' },
-                  ...ORIGENS_FISCAIS.map((o) => ({ value: o.value, label: o.label })),
-                ]}
-                disabled={camposDesabilitados}
-              />
-            </div>
-            </fieldset>
-          )}
-          </fieldset>
-        </form>
+            )}
+
+            <Button type="button" name="alternar-secoes-produto" variant="outline" className="w-full" onClick={alternarTodasAsSecoes}>
+              {secoesFechadas.length === SECOES_RECOLHIVEIS.length ? 'Abrir todas as seções' : 'Recolher as seções 3 a 5'}
+            </Button>
+          </aside>
+        </div>
       </Modal>
     </div>
   )
