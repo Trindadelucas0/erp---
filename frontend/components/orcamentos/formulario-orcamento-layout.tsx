@@ -208,6 +208,9 @@ function varianteStatusOrcamento(status: string) {
   return 'pendente' as const
 }
 
+const MENSAGEM_CLIENTE_ANTES_DOS_ITENS =
+  'Escolha o cliente antes de incluir produtos: preço e tributos podem mudar conforme o cliente.'
+
 function classePontoEstoque(situacao: ReturnType<typeof situacaoEstoque>) {
   if (situacao === 'ok') return 'bg-emerald-500'
   if (situacao === 'baixo') return 'bg-amber-500'
@@ -532,7 +535,11 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   useEffect(() => {
     const aoApertar = (evento: KeyboardEvent) => {
       if (evento.key !== 'F2') return
-      const busca = document.getElementById('busca-produto-orcamento')
+      let busca = document.getElementById('busca-produto-orcamento')
+      // Sem cliente a busca de produto fica travada: o F2 leva para a escolha do cliente.
+      if (busca instanceof HTMLInputElement && busca.disabled) {
+        busca = document.getElementById('busca-cliente-orcamento') ?? document.getElementById('cliente-nome')
+      }
       if (!(busca instanceof HTMLInputElement) || busca.disabled) return
       evento.preventDefault()
       busca.scrollIntoView({ block: 'center' })
@@ -836,6 +843,10 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   /** Itens confirmados na importação por IA entram no fim do orçamento, na ordem do pedido. */
   async function adicionarItensImportados(itens: { produtoId: string; quantidade: number }[]) {
     // Produto que já está no orçamento não entra de novo; repetido na própria importação vira uma linha só.
+    if (faltaCliente) {
+      mostrarAviso(MENSAGEM_CLIENTE_ANTES_DOS_ITENS, true)
+      return
+    }
     const { novos, jaExistentes } = separarImportados(itens, orcamento.itens)
     const linhas = await Promise.all(novos.map((i) => montarLinhaProduto(i.produtoId, i.quantidade)))
     setOrcamento((atual) => {
@@ -859,6 +870,11 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   async function adicionarProduto(produtoId: string) {
     // A busca não desliga enquanto a tela está ocupada (salvando, por exemplo): quem segura é esta trava.
     if (ocupado || bloqueado) return
+    // Produto só entra depois do cliente: preço e tributo podem depender de quem compra.
+    if (faltaCliente) {
+      mostrarAviso(MENSAGEM_CLIENTE_ANTES_DOS_ITENS, true)
+      return
+    }
     // O mesmo produto não entra duas vezes: avisa e aponta a linha que já existe.
     const linhaExistente = linhaDoProduto(orcamento.itens, produtoId)
     if (linhaExistente) {
@@ -1196,7 +1212,10 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   function irPara(alvo: string) {
     requestAnimationFrame(() => {
       // No bloco do cliente, o foco vai direto para a busca (quando ela está na tela).
-      const elemento = (alvo === 'bloco-cliente' ? document.getElementById('busca-cliente-orcamento') : null) ?? document.getElementById(alvo)
+      const campoCliente = () => document.getElementById('busca-cliente-orcamento') ?? document.getElementById('cliente-nome')
+      let elemento = (alvo === 'bloco-cliente' ? campoCliente() : null) ?? document.getElementById(alvo)
+      // Campo travado (busca de produto sem cliente): leva para o cliente, que é o que falta.
+      if (elemento instanceof HTMLInputElement && elemento.disabled) elemento = campoCliente() ?? elemento
       if (!elemento) return
       elemento.scrollIntoView({ block: 'center', behavior: 'smooth' })
       elemento.focus({ preventScroll: true })
@@ -1236,6 +1255,8 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     </p>
   ) : null
 
+  // Regra: os produtos só entram depois de o cliente ser escolhido (ou digitado, no cliente sem cadastro).
+  const faltaCliente = !bloqueado && !orcamento.clienteNome.trim()
   const fecharDesabilitado = ocupado || bloqueado || !podeGravar || !podeAprovar || !podeFecharPedido
   const classeBloco = 'scroll-mt-4 rounded-lg border border-border bg-card p-4 outline-none'
   const tituloBloco = 'text-base font-semibold'
@@ -1451,11 +1472,11 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
               </p>
               {pendenciaDe('bloco-itens', 'busca-produto-orcamento') ? <BadgeStatus variante="pendente">Tem pendência</BadgeStatus> : null}
               <div className="ml-auto flex flex-wrap items-center gap-2 print:hidden">
-                <Button type="button" name="importar-pedido-ia" variant="outline" size="sm" title="Importar pedido com IA" onClick={() => setModalIaAberto(true)} disabled={ocupado || bloqueado}>
+                <Button type="button" name="importar-pedido-ia" variant="outline" size="sm" title="Importar pedido com IA" onClick={() => setModalIaAberto(true)} disabled={ocupado || bloqueado || faltaCliente}>
                   <Sparkles className="mr-1 size-4" />
                   Importar com IA
                 </Button>
-                <Button type="button" name="copiar-pedido-anterior" variant="outline" size="sm" title="Trazer os itens de um pedido de venda já feito" onClick={() => setModalCopiarAberto(true)} disabled={ocupado || bloqueado || !podeEditar}>
+                <Button type="button" name="copiar-pedido-anterior" variant="outline" size="sm" title="Trazer os itens de um pedido de venda já feito" onClick={() => setModalCopiarAberto(true)} disabled={ocupado || bloqueado || !podeEditar || faltaCliente}>
                   <Copy className="mr-1 size-4" />
                   Copiar um pedido
                 </Button>
@@ -1474,13 +1495,21 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
               </div>
             </div>
 
+            {faltaCliente ? (
+              <div id="itens-aguardando-cliente" role="status" className="mb-3 flex flex-wrap items-center gap-3 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm print:hidden">
+                <p className="min-w-0 flex-1 basis-64">{MENSAGEM_CLIENTE_ANTES_DOS_ITENS}</p>
+                <Button type="button" variant="outline" size="sm" name="ir-para-cliente" onClick={() => irPara('bloco-cliente')}>
+                  Escolher o cliente
+                </Button>
+              </div>
+            ) : null}
             <div className="print:hidden">
               {/* A busca ocupa a linha toda: o produto entra com Enter ou com um clique na lista. */}
               {/* Não desliga enquanto um item entra (ocupado): o foco fica no campo para o próximo produto. */}
               <BuscaProdutoOrcamento
                 ref={buscaProdutoRef}
                 id="busca-produto-orcamento"
-                desabilitado={bloqueado}
+                desabilitado={bloqueado || faltaCliente}
                 idsNoOrcamento={idsProdutosNoOrcamento}
                 aoAdicionar={(produto) => adicionarProduto(produto.id)}
               />
@@ -1492,7 +1521,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
 
             {orcamento.itens.length === 0 ? (
               <p id="orcamento-sem-itens" className="mt-3 rounded-md border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
-                Nenhum item ainda. Busque um produto acima e aperte Enter para incluir.
+                {faltaCliente ? 'Nenhum item ainda. Escolha o cliente para liberar a busca de produto.' : 'Nenhum item ainda. Busque um produto acima e aperte Enter para incluir.'}
               </p>
             ) : (
               <div className="mt-2 min-w-0 overflow-x-auto">
