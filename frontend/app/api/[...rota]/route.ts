@@ -28,7 +28,7 @@ import {
   type Sessao,
 } from '@/lib/servidor/banco-json'
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
-import { entregaSemFrete, exigeObservacaoInterna, faltaObservacaoInterna, tipoEntregaDoItem } from '@/lib/orcamento-layout'
+import { avisoQuantidadeForaDoMultiplo, entregaSemFrete, exigeObservacaoInterna, faltaObservacaoInterna, tipoEntregaDoItem } from '@/lib/orcamento-layout'
 import { ehPedidoDividido } from '@/lib/pedido-dividido'
 import { formaDoTitulo } from '@/lib/contas-a-receber'
 import { acharPedidoDaLogistica, dividirPedido, espelharNasPartes, nomeDoPedido, partesDoPedido, pedidoPaiDe, pedidosDaLogistica, tiposDoOrcamento } from '@/lib/servidor/partes-pedido'
@@ -513,6 +513,50 @@ function vendaAbaixoDoCusto(banco: Banco, orcamento: Registro, usuario: Registro
     }
   }
   return abaixo.length ? `Venda abaixo do custo — só o Administrador pode fechar: ${abaixo.join('; ')}.` : ''
+}
+
+/** Quantidade fora do múltiplo de venda do produto (regra do cadastro do produto, a mesma da tela). */
+function erroQuantidadeForaDoMultiplo(banco: Banco, orcamento: Registro): string | null {
+  for (const item of (orcamento.itens as Record<string, unknown>[] | undefined) ?? []) {
+    const produto = colecao(banco, 'produtos').find((p) => p.id === item.produtoId)
+    if (!produto) continue
+    const aviso = avisoQuantidadeForaDoMultiplo({
+      permiteVendaFracionada: Boolean(produto.permiteVendaFracionada),
+      multiploVenda: Number(produto.multiploVenda ?? 1),
+      quantidade: Number(item.quantidade) || 0,
+    })
+    if (aviso) return `${item.descricao ?? produto.nomeVenda}: ${aviso.charAt(0).toLowerCase()}${aviso.slice(1)}.`
+  }
+  return null
+}
+
+/**
+ * O que impede vender um orçamento em aberto (fora validade e estoque, conferidos à parte).
+ * Roda no recebimento e também ANTES de gerar Pix ou link de cartão: o cliente não pode pagar
+ * uma venda que seria recusada depois. `jaPago`: o cliente já pagou — o frete não barra mais.
+ */
+function recusaDaVendaEmAberto(banco: Banco, o: Registro, usuario: Registro, jaPago: boolean): { erro: string; status: number } | null {
+  const parametros = normalizarParametrosVendas(banco.parametrosVendas)
+  const doOrcamento =
+    semObservacaoInterna(o) ??
+    (jaPago ? null : erroQuantidadeForaDoMultiplo(banco, o)) ??
+    erroAgendamentoDoOrcamento(banco, o) ??
+    (jaPago ? null : erroFreteDoOrcamento(banco, o)) ??
+    erroClienteSemCadastro(parametros, o, true) ??
+    erroClienteNaoAprovado(banco, o) ??
+    erroVendaPessoaFisica(parametros, o, true)
+  if (doOrcamento) return { erro: `Orçamento nº ${o.numero}: ${doOrcamento}`, status: 400 }
+  // Desconto: o caixa não decide desconto — vale o limite do vendedor do orçamento
+  // (ou de quem recebe, se não houver vendedor), salvo liberação já registrada.
+  if (!montarPerfilPessoa(banco, usuario).ehAdmin) {
+    const vendedor = colecao(banco, 'funcionarios').find((f) => f.id === o.vendedorId) ?? usuario
+    const conferido = conferirDesconto(banco, o, limiteDaPessoa(banco, vendedor), null)
+    if ('erro' in conferido) {
+      return { erro: `${conferido.erro.replace(/ Peça a liberação.*$/, '')} Libere o desconto no orçamento nº ${o.numero} antes de receber.`, status: 409 }
+    }
+  }
+  const problemaPreco = vendaAbaixoDoCusto(banco, o, usuario)
+  return problemaPreco ? { erro: problemaPreco, status: 409 } : null
 }
 
 /** Pedido do orçamento que o vendedor já fechou e o cliente ainda não pagou (ou undefined). */
@@ -1533,6 +1577,9 @@ async function rotaEspecial(
           if (semValor) return erro(semValor, 409)
           const vencido = orcamentoVencido(o)
           if (vencido) return erro(vencido, 409)
+          // As regras da venda valem antes de o cliente pagar (depois de pago, a recusa deixaria o dinheiro sem venda).
+          const recusaDaVenda = recusaDaVendaEmAberto(banco, o, usuario, false)
+          if (recusaDaVenda) return erro(recusaDaVenda.erro, recusaDaVenda.status)
         }
         if (travaDoLinkNoOrcamento(banco, o)) return erro('Este orçamento já tem um link de cartão enviado ao cliente. Cancele o link antes de gerar o Pix.', 409)
         const totalDoPix = Number((fechado ?? o).total) || 0
@@ -1623,6 +1670,13 @@ async function rotaEspecial(
         const fechado = pedidoAguardandoPagamento(colecao(banco, 'pedidosVenda'), o)
         if ((o.status ?? 'em_aberto') !== 'em_aberto' && !fechado) return erro(`O orçamento nº ${o.numero} já foi recebido ou fechado.`, 409)
         if (!fechado && semValorParaReceber(o)) return erro(semValorParaReceber(o), 409)
+        if (!fechado) {
+          // Como no Pix: validade e regras da venda conferidas antes de o cliente pagar.
+          const vencido = orcamentoVencido(o)
+          if (vencido) return erro(vencido, 409)
+          const recusaDaVenda = recusaDaVendaEmAberto(banco, o, usuario, false)
+          if (recusaDaVenda) return erro(recusaDaVenda.erro, recusaDaVenda.status)
+        }
         if ((Number(o.creditoUsado) || 0) > 0) return erro('Este orçamento usa crédito do cliente: o recebimento é só no caixa.', 409)
         if (travaDoPixNoOrcamento(banco, o)) return erro('Este orçamento já tem um Pix enviado ao cliente. Cancele o Pix antes de gerar o link de cartão.', 409)
         const configDoLink = situacaoDoLinkCartao(banco)
@@ -2021,38 +2075,14 @@ async function rotaEspecial(
           // Vencido: os preços podem ter mudado. Quem já pagou (Pix ou link conferido) recebe assim mesmo.
           const vencido = cobrancaPix || linkPago ? '' : orcamentoVencido(o)
           if (vencido) return { erro: vencido, status: 409 }
-          const semObservacao = semObservacaoInterna(o)
-          if (semObservacao) return { erro: `Orçamento nº ${o.numero}: ${semObservacao}`, status: 400 }
-          const semAgendamento = erroAgendamentoDoOrcamento(banco, o)
-          if (semAgendamento) return { erro: `Orçamento nº ${o.numero}: ${semAgendamento}`, status: 400 }
-          // Frete fora do permitido: o vendedor corrige. Quem já pagou (Pix ou link) recebe assim mesmo.
-          const freteRecusado = cobrancaPix || linkPago ? null : erroFreteDoOrcamento(banco, o)
-          if (freteRecusado) return { erro: `Orçamento nº ${o.numero}: ${freteRecusado}`, status: 400 }
-          const semCadastro = erroClienteSemCadastro(normalizarParametrosVendas(banco.parametrosVendas), o, true)
-          if (semCadastro) return { erro: `Orçamento nº ${o.numero}: ${semCadastro}`, status: 400 }
-          const naoAprovado = erroClienteNaoAprovado(banco, o)
-          if (naoAprovado) return { erro: `Orçamento nº ${o.numero}: ${naoAprovado}`, status: 400 }
-          const pessoaFisica = erroVendaPessoaFisica(normalizarParametrosVendas(banco.parametrosVendas), o, true)
-          if (pessoaFisica) return { erro: `Orçamento nº ${o.numero}: ${pessoaFisica}`, status: 400 }
           // Vender reserva o disponível (físico − reservado por outros pedidos); encomenda não precisa de saldo.
           {
             const faltas = faltaDeEstoqueDoOrcamento(banco, o)
             if (faltas.length) return { erro: `Sem estoque disponível: ${faltas.join('; ')}.`, status: 409 }
           }
-          // Desconto: o caixa não decide desconto — vale o limite do vendedor do orçamento
-          // (ou de quem recebe, se não houver vendedor), salvo liberação já registrada.
-          if (!montarPerfilPessoa(banco, usuario).ehAdmin) {
-            const vendedor = colecao(banco, 'funcionarios').find((f) => f.id === o.vendedorId) ?? usuario
-            const conferido = conferirDesconto(banco, o, limiteDaPessoa(banco, vendedor), null)
-            if ('erro' in conferido) {
-              return {
-                erro: `${conferido.erro.replace(/ Peça a liberação.*$/, '')} Libere o desconto no orçamento nº ${o.numero} antes de receber.`,
-                status: 409,
-              }
-            }
-          }
-          const problemaPreco = vendaAbaixoDoCusto(banco, o, usuario)
-          if (problemaPreco) return { erro: problemaPreco, status: 409 }
+          // Frete fora do permitido: o vendedor corrige. Quem já pagou (Pix ou link) recebe assim mesmo.
+          const recusaDaVenda = recusaDaVendaEmAberto(banco, o, usuario, !!(cobrancaPix || linkPago))
+          if (recusaDaVenda) return recusaDaVenda
           o.status = 'convertido'
           o.pedidoVenda = gerarPedidoVenda(banco, o)
           const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === (o.pedidoVenda as { id: string }).id)!
@@ -2228,6 +2258,8 @@ async function rotaEspecial(
         if ('erro' in conferido) return { falhaDesconto: conferido }
         const semObservacao = semObservacaoInterna(orcamento)
         if (semObservacao) return { erro: semObservacao, status: 400 }
+        const foraDoMultiplo = erroQuantidadeForaDoMultiplo(banco, orcamento)
+        if (foraDoMultiplo) return { erro: foraDoMultiplo, status: 400 }
         const semAgendamento = erroAgendamentoDoOrcamento(banco, orcamento)
         if (semAgendamento) return { erro: semAgendamento, status: 400 }
         const freteRecusado = erroFreteDoOrcamento(banco, orcamento)

@@ -220,6 +220,9 @@ export function montarCorpoOrcamento(
       precoUnitario: item.precoUnitario,
       percentualDesconto: item.percentualDesconto,
       valorSt: item.valorSt,
+      // Regra de quantidade do produto: gravada para a conferência continuar valendo ao reabrir.
+      multiploVenda: item.multiploVenda,
+      permiteVendaFracionada: item.permiteVendaFracionada,
       // Só vai quando é diferente do padrão do orçamento.
       tipoEntrega: tipoEntregaParaGravar(item.tipoEntrega, orcamento.prazoEntrega),
     })),

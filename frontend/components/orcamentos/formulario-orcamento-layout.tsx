@@ -248,6 +248,8 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   // Endereço e cálculo do frete no mapa ficam recolhidos; Anexos e Histórico abrem em janela.
   const [enderecoAberto, setEnderecoAberto] = useState(false)
   const [listaEnderecosAberta, setListaEnderecosAberta] = useState(false)
+  /** O mapa avisa enquanto o frete automático está a caminho; salvar e fechar esperam. */
+  const freteACaminho = useRef(false)
   const [janela, setJanela] = useState<'anexos' | 'historico' | null>(null)
   const [confirmarSaida, setConfirmarSaida] = useState(false)
   /** Padrão de entrega escolhido à mão que espera confirmação (os itens têm tipos diferentes). */
@@ -1063,6 +1065,12 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
       mostrarAviso(erroAgendamento, true)
       document.getElementById('data-entrega')?.focus()
       throw new ErroValidacaoOrcamento(erroAgendamento)
+    }
+    // Frete pela rota ainda sendo calculado: gravar agora levaria frete zero (ou o do endereço anterior).
+    if (!semFrete && freteACaminho.current) {
+      const espera = 'O frete pela rota ainda está sendo calculado. Aguarde alguns segundos e tente de novo.'
+      mostrarAviso(espera, true)
+      throw new ErroValidacaoOrcamento(espera)
     }
     const itemForaDoMultiplo = orcamento.itens.find((item) => avisoQuantidadeForaDoMultiplo(item))
     if (itemForaDoMultiplo) {
@@ -2075,6 +2083,9 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                         )
                       }
                       aoPrecisarDeAtencao={() => setEnderecoAberto(true)}
+                      aoMudarFreteACaminho={(aCaminho) => {
+                        freteACaminho.current = aCaminho
+                      }}
                       valorFreteAtual={orcamento.valorFrete}
                       clienteDocumento={orcamento.clienteCodigo || orcamento.cnpj}
                       aoUsarValorFrete={(valor) => {

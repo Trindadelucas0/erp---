@@ -60,8 +60,11 @@ export function EntregaMapaOrcamento({
   aoUsarValorFrete,
   clienteDocumento,
   aoPrecisarDeAtencao,
+  aoMudarFreteACaminho,
   bloqueado,
 }: {
+  /** Avisa a tela enquanto o frete automático ainda está sendo calculado. */
+  aoMudarFreteACaminho?: (aCaminho: boolean) => void
   /** Endereço não localizado ou rota com erro: a tela abre este bloco, que pode estar recolhido. */
   aoPrecisarDeAtencao?: () => void
   /** CPF/CNPJ do cliente do orçamento: acha o ponto já guardado no cadastro para o endereço. */
@@ -80,6 +83,7 @@ export function EntregaMapaOrcamento({
   const [veiculoId, setVeiculoId] = useState(calculo?.tipoVeiculoId ?? '')
   const [quantidade, setQuantidade] = useState(Math.max(1, calculo?.quantidadeVeiculos ?? 1))
   const [peso, setPeso] = useState<PesoPedido | null>(null)
+  const [pesando, setPesando] = useState(false)
   // Com frete já salvo ou troca feita pelo vendedor, a sugestão por peso não mexe na escolha.
   const escolhaManual = useRef(!!calculo)
   const [rota, setRota] = useState<Rota | null>(
@@ -130,17 +134,24 @@ export function EntregaMapaOrcamento({
     else if (itensDaAbertura.current !== chaveItens) seguirCalculo.current = true
     if (!chaveItens) {
       setPeso({ pesoTotalKg: 0, itensSemPeso: [] })
+      setPesando(false)
       return
     }
+    let atual = true
+    setPesando(true)
     const timer = setTimeout(() => {
       clienteHttp
         .post<PesoPedido>('/frete/peso', {
           itens: itens.map((i) => ({ produtoId: i.produtoId, quantidade: i.quantidade, descricao: i.descricao })),
         })
-        .then((r) => setPeso(r.data))
-        .catch(() => setPeso(null))
+        .then((r) => atual && setPeso(r.data))
+        .catch(() => atual && setPeso(null))
+        .finally(() => atual && setPesando(false))
     }, 400)
-    return () => clearTimeout(timer)
+    return () => {
+      atual = false
+      clearTimeout(timer)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chaveItens])
 
@@ -349,6 +360,19 @@ export function EntregaMapaOrcamento({
     usarValor()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chaveResultado, bloqueado])
+
+  // Frete automático ainda a caminho (localizando o endereço, traçando a rota ou pesando os itens):
+  // a tela do orçamento espera antes de salvar ou fechar, para não gravar frete zero ou antigo.
+  const freteACaminho =
+    !bloqueado &&
+    ((!destino && enderecoPreenchido && (localizando || ultimaTentativa.current !== chaveEndereco)) ||
+      (!!chaveDestino && !rota && !faltaConfig && !erro) ||
+      (pesando && !!rota && seguirCalculo.current))
+  useEffect(() => {
+    aoMudarFreteACaminho?.(freteACaminho)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [freteACaminho])
+  useEffect(() => () => aoMudarFreteACaminho?.(false), [])  // eslint-disable-line react-hooks/exhaustive-deps
 
   const freteNoOrcamento = !!resultado && Math.abs(valorFreteAtual - resultado.preco) < 0.005
   const enderecoTexto = enderecoEmTexto(endereco)
