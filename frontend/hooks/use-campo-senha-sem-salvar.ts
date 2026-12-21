@@ -1,8 +1,12 @@
 'use client'
 
-import { useEffect, useState, type ClipboardEvent, type CSSProperties, type DragEvent } from 'react'
+import { useSyncExternalStore, type ClipboardEvent, type CSSProperties, type DragEvent } from 'react'
 
 const ESTILO_SENHA_ESCONDIDA = { WebkitTextSecurity: 'disc' } as CSSProperties
+
+const semAssinatura = () => () => {}
+const navegadorEscondeTexto = () => typeof CSS !== 'undefined' && CSS.supports('-webkit-text-security', 'disc')
+const noServidor = () => false
 
 function naoDeixar(evento: ClipboardEvent<HTMLInputElement> | DragEvent<HTMLInputElement>) {
   evento.preventDefault()
@@ -20,12 +24,10 @@ function naoDeixar(evento: ClipboardEvent<HTMLInputElement> | DragEvent<HTMLInpu
  * Não use em campo que cadastra senha nova (funcionário, contratação).
  */
 export function useCampoSenhaSemSalvar() {
-  // Começa como campo de senha comum (seguro); troca para o texto escondido depois de montar.
-  const [escondeTexto, setEscondeTexto] = useState(false)
-
-  useEffect(() => {
-    setEscondeTexto(typeof CSS !== 'undefined' && CSS.supports('-webkit-text-security', 'disc'))
-  }, [])
+  // Decide já na primeira vez que o campo aparece: se ele nascesse como type="password" e só
+  // depois virasse texto, o navegador preencheria a senha salva nesse primeiro instante. Só no
+  // HTML vindo do servidor (onde não dá para saber) ele começa como campo de senha comum.
+  const escondeTexto = useSyncExternalStore(semAssinatura, navegadorEscondeTexto, noServidor)
 
   return {
     type: escondeTexto ? 'text' : 'password',
