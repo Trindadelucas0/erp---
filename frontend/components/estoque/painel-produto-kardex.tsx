@@ -33,8 +33,8 @@ export function PainelProdutoKardex({ produto, fornecedores }: Props) {
   return (
     <div className="space-y-3 rounded-lg border bg-card p-4 shadow-xs">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-0 flex-1 max-sm:basis-full">
+          <div className="flex items-center gap-2 sm:flex-wrap">
             <Package className="size-4 shrink-0 text-primary" />
             <h2 className="text-base font-semibold tracking-tight text-foreground">
               {produto.nomeVenda}
@@ -70,7 +70,7 @@ export function PainelProdutoKardex({ produto, fornecedores }: Props) {
         </div>
         <Link
           href={hrefCadastroLogistica}
-          className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+          className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline max-sm:min-h-11 max-sm:text-sm"
         >
           Abrir cadastro
           <ExternalLink className="size-3" />

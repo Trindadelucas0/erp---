@@ -222,7 +222,7 @@ export function TelaKardexEstoque() {
         }
       >
         <div className="mb-4 flex items-center gap-2 text-sm text-muted-foreground">
-          <Package className="size-4 text-primary" />
+          <Package className="size-4 shrink-0 text-primary" />
           <span>
             Empresa: <span className="font-medium text-foreground">{nomeEmpresa}</span>
             <span className="ml-1 text-xs">(seletor do ERP)</span>

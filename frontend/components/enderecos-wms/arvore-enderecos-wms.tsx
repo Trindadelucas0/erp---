@@ -149,7 +149,7 @@ function LinhaNo({
           </button>
         )}
       </td>
-      <td className="max-w-0 px-4 py-2">
+      <td data-cartao="titulo" className="max-w-0 px-4 py-2">
         <div className="flex min-w-0 items-center gap-1.5" style={{ paddingLeft: `${profundidade * 16}px` }}>
           {temFilhos ? (
             <button type="button" className="shrink-0 rounded p-0.5 hover:bg-muted" onClick={aoExpandir}>
@@ -256,7 +256,7 @@ function LinhaAp({
           </button>
         )}
       </td>
-      <td className="max-w-0 px-4 py-2">
+      <td data-cartao="titulo" className="max-w-0 px-4 py-2">
         <div className="flex min-w-0 items-center gap-1.5" style={{ paddingLeft: `${profundidade * 16 + 20}px` }}>
           <span className="truncate font-mono" title={ap.codigoCompleto}>
             {ap.codigo}

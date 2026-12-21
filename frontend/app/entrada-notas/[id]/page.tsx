@@ -1871,7 +1871,7 @@ function ConteudoDetalheEntrada() {
             subtitulo={
               <div>
                 {serieNumero.serie ? <p>Série {serieNumero.serie}</p> : null}
-                <span className="font-mono text-xs">{nota.chaveNfe}</span>
+                <span className="font-mono text-xs break-all">{nota.chaveNfe}</span>
               </div>
             }
           >
@@ -2977,7 +2977,7 @@ function ConteudoDetalheEntrada() {
                     </p>
                   )}
                   <div className="flex flex-wrap items-end gap-2">
-                    <div className="min-w-[240px] flex-1">
+                    <div className="min-w-[min(240px,100%)] flex-1">
                       <Label htmlFor="chave-cte">Chave do CT-e</Label>
                       <input
                         id="chave-cte"
@@ -4127,7 +4127,7 @@ function ConteudoDetalheEntrada() {
                       </span>
                       <Link
                         href={`/estoque?produtoId=${encodeURIComponent(p.produtoId)}&tipoEstoque=fisico`}
-                        className="text-primary text-xs underline"
+                        className="text-primary text-xs underline max-sm:inline-flex max-sm:min-h-11 max-sm:items-center"
                       >
                         Ver no estoque
                       </Link>

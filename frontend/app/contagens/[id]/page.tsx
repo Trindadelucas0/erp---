@@ -535,7 +535,7 @@ function ConteudoSessaoContagem() {
 
         {editavel && (
           <div className="flex flex-wrap items-end gap-3">
-            <div className="min-w-[220px] flex-1">
+            <div className="min-w-[min(220px,100%)] flex-1">
               <Label htmlFor="campo-bip">Bipar código de barras</Label>
               <Input
                 id="campo-bip"

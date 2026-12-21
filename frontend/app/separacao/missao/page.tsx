@@ -937,7 +937,7 @@ function ConteudoMissao() {
                   <p className="text-sm font-semibold uppercase tracking-wide">
                     {itemAtual.endereco ? (itemAtual.enderecoConferido ? 'Endereço conferido ✓' : '1º · Bipe a etiqueta do endereço') : 'Endereço não exigido'}
                   </p>
-                  <p className="break-all font-mono text-4xl font-bold leading-tight">{itemAtual.endereco ?? 'sem endereço'}</p>
+                  <p className="break-all font-mono text-4xl font-bold leading-tight max-[374px]:text-[1.65rem]">{itemAtual.endereco ?? 'sem endereço'}</p>
                 </div>
                 <div className="flex items-center gap-3">
                   {itemAtual.fotoUrl ? (

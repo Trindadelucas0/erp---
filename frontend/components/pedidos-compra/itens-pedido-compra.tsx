@@ -214,7 +214,7 @@ export function ItensPedidoCompra({
     <div className="min-w-0 space-y-3">
       {motivoBloqueio && !somenteLeitura ? (
         <div id="itens-aguardando-fornecedor" role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm print:hidden">
-          <span className="min-w-0 flex-1">{motivoBloqueio}</span>
+          <span className="min-w-0 flex-1 max-sm:basis-full">{motivoBloqueio}</span>
           <Button type="button" size="sm" variant="outline" name="ir-para-fornecedor" onClick={aoIrParaFornecedor}>
             Escolher o fornecedor
           </Button>

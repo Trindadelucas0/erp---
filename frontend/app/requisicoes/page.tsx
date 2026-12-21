@@ -156,7 +156,7 @@ function ConteudoLista() {
             aoMudar={setPrioridade}
             opcoes={[{ value: '', label: 'Todas' }, ...OPCOES_PRIORIDADE]}
           />
-          <div className="flex gap-2">
+          <div className="flex gap-2 max-sm:flex-wrap">
             <Button
               type="button"
               size="sm"

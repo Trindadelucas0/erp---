@@ -98,7 +98,7 @@ export function PainelAjustesInventario({ aoMudar }: { aoMudar: () => void }) {
               </p>
               {dados.podeDecidir ? (
                 <div className="flex flex-wrap items-end gap-2">
-                  <div className="min-w-[16rem] flex-1 space-y-1">
+                  <div className="min-w-[min(16rem,100%)] flex-1 space-y-1">
                     <label htmlFor={`motivo-ajuste-${a.id}`} className="text-sm font-medium">
                       Motivo (obrigatório para não ajustar)
                     </label>

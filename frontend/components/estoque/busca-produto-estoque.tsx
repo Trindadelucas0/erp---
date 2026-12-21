@@ -109,7 +109,7 @@ export function BuscaProdutoEstoque({ valor, aoSelecionar, disabled }: Props) {
           onChange={(e) => aoDigitar(e.target.value)}
           onFocus={() => opcoes.length > 0 && setAberto(true)}
           placeholder="Digite o código ou nome do produto"
-          className={cn(classesCampo, 'pr-8 pl-8', disabled && 'opacity-50')}
+          className={cn(classesCampo, 'pr-8 pl-8 max-sm:pr-11', disabled && 'opacity-50')}
         />
         {carregando && (
           <Loader2 className="absolute top-1/2 right-2.5 size-4 -translate-y-1/2 animate-spin text-muted-foreground" />
@@ -118,7 +118,7 @@ export function BuscaProdutoEstoque({ valor, aoSelecionar, disabled }: Props) {
           <button
             type="button"
             aria-label="Limpar produto"
-            className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground hover:text-foreground max-sm:right-0 max-sm:flex max-sm:items-center max-sm:justify-center"
             onClick={limpar}
           >
             <X className="size-4" />

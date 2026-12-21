@@ -255,7 +255,7 @@ function ConteudoIndicadores() {
       </div>
 
       {abas.length ? (
-        <div role="tablist" aria-label="Partes dos indicadores da separação" className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-border">
+        <div role="tablist" aria-label="Partes dos indicadores da separação" className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-border max-sm:flex-wrap">
           {abas.map((a) => (
             <button
               key={a.chave}
