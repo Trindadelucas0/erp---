@@ -24,6 +24,8 @@ const CAMPOS_DO_ORIGINAL = [
   'crm',
   'tokenCliente',
   'descontoLiberado',
+  // Marca de "voltou do caixa": é do pedido do original; a cópia nunca foi ao caixa.
+  'voltouDoRecebimento',
   'dataEntrega',
   'periodoEntrega',
   'copiadoDe',

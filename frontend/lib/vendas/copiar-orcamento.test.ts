@@ -19,6 +19,7 @@ describe('Copiar orçamento de outro vendedor', () => {
     descontoLiberado: { por: 'admin' },
     tokenCliente: 'segredo',
     pedidoVenda: null,
+    voltouDoRecebimento: { em: '2026-11-21T10:00:00.000Z', pedidoNumero: '4', motivo: 'prazo' },
     crm: { etapa: 'negociacao', proximoContato: '2026-11-28', interacoes: [{ texto: 'x' }] },
     itens: [{ id: 'i1', produtoId: 'p1', quantidade: 2, preco: 10 }],
   }
@@ -46,6 +47,11 @@ describe('Copiar orçamento de outro vendedor', () => {
     const crm = copia.crm as { proximoContato: string | null; interacoes: { texto: string }[] }
     expect(crm.proximoContato).toBeNull()
     expect(crm.interacoes.map((i) => i.texto)).toEqual(['Copiado do orçamento nº 9 (vendedor: Ana Souza).'])
+  })
+
+  it('a cópia de um orçamento que voltou do caixa nasce sem essa marca', () => {
+    expect(copia).not.toHaveProperty('voltouDoRecebimento')
+    expect(origem.voltouDoRecebimento.pedidoNumero).toBe('4')
   })
 
   it('não altera o original', () => {
