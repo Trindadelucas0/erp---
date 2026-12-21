@@ -6,6 +6,7 @@
  *   e para pessoa física (se não, não se cadastra nem se vende para CPF).
  * - Orçamento: quantidade de dias para validade (gravada na parametrização de custos).
  * - Entrega: quantidade de dias máximo para agendar a entrega no orçamento (tipo "Entregar").
+ * - Frete: tipo padrão na entrega (FOB, CIF ou nenhum) e os tipos permitidos na venda.
  * - Retirada: quantidade de dias para o cliente retirar a mercadoria (pedido "A retirar").
  */
 import { useEffect, useState } from 'react'
@@ -16,11 +17,13 @@ import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import {
   HORAS_ESPERA_PAGAMENTO_MAXIMO,
   OPCOES_ACAO_RETIRADA_VENCIDA,
+  OPCOES_TIPO_FRETE,
   PARAMETROS_VENDAS_PADRAO,
   normalizarParametrosVendas,
   validarParametrosVendas,
   type AcaoRetiradaVencida,
   type ParametrosVendas,
+  type TipoFrete,
 } from '@/lib/entrega-agendada'
 import { REGRAS_PAGAMENTO_PADRAO } from '@/lib/financeiro/regras-pagamento'
 import { clienteHttp } from '@/services/api'
@@ -37,6 +40,8 @@ export function PainelParametrosVendas({ podeAlterar }: { podeAlterar: boolean }
   const [acaoVencida, setAcaoVencida] = useState<AcaoRetiradaVencida>(PARAMETROS_VENDAS_PADRAO.acaoRetiradaVencida)
   const [permitirSemCadastro, setPermitirSemCadastro] = useState(PARAMETROS_VENDAS_PADRAO.permitirClienteSemCadastro)
   const [permitirPf, setPermitirPf] = useState(PARAMETROS_VENDAS_PADRAO.permitirVendaPessoaFisica)
+  const [fretePadrao, setFretePadrao] = useState<TipoFrete | ''>(PARAMETROS_VENDAS_PADRAO.fretePadraoEntrega)
+  const [fretesPermitidos, setFretesPermitidos] = useState<TipoFrete[]>(PARAMETROS_VENDAS_PADRAO.fretesPermitidos)
   const [carregando, setCarregando] = useState(true)
   const [salvando, setSalvando] = useState(false)
   const [mensagem, setMensagem] = useState<{ texto: string; erro: boolean } | null>(null)
@@ -52,6 +57,12 @@ export function PainelParametrosVendas({ podeAlterar }: { podeAlterar: boolean }
     setPermitirPf(p.permitirVendaPessoaFisica)
     setTravarForma(p.regrasPagamento.travarFormaMaisCara)
     setTravarCredito(p.regrasPagamento.travarCreditoDeFormaMaisCara)
+    setFretePadrao(p.fretePadraoEntrega)
+    setFretesPermitidos(p.fretesPermitidos)
+  }
+
+  function alternarFretePermitido(tipo: TipoFrete, marcado: boolean) {
+    setFretesPermitidos((atual) => OPCOES_TIPO_FRETE.map((o) => o.value).filter((v) => (v === tipo ? marcado : atual.includes(v))))
   }
 
   useEffect(() => {
@@ -71,6 +82,8 @@ export function PainelParametrosVendas({ podeAlterar }: { podeAlterar: boolean }
     diasRetirada: diasRetirada.trim() === '' ? NaN : Number(diasRetirada),
     acaoRetiradaVencida: acaoVencida,
     horasEsperaPagamento: horasEspera.trim() === '' ? NaN : Number(horasEspera),
+    fretePadraoEntrega: fretePadrao,
+    fretesPermitidos,
   }
   const problema = validarParametrosVendas(proposta)
   // Erro de cada campo, para aparecer embaixo do campo certo.
@@ -78,6 +91,7 @@ export function PainelParametrosVendas({ podeAlterar }: { podeAlterar: boolean }
   const erroDias = validarParametrosVendas({ diasMaximoEntrega: proposta.diasMaximoEntrega })
   const erroRetirada = validarParametrosVendas({ diasMaximoEntrega: 0, diasRetirada: proposta.diasRetirada })
   const erroEspera = validarParametrosVendas({ diasMaximoEntrega: 0, horasEsperaPagamento: proposta.horasEsperaPagamento })
+  const erroFrete = validarParametrosVendas({ diasMaximoEntrega: 0, fretePadraoEntrega: fretePadrao, fretesPermitidos })
   const bloqueado = carregando || !podeAlterar
 
   async function salvar() {
@@ -223,6 +237,62 @@ export function PainelParametrosVendas({ podeAlterar }: { podeAlterar: boolean }
             mensagemDeErro={!carregando && dias !== '' && erroDias ? erroDias : undefined}
           />
         </div>
+
+        <section className={CLASSES_SECAO} aria-labelledby="titulo-secao-frete">
+          <div>
+            <h2 id="titulo-secao-frete" className="text-base font-semibold">Frete</h2>
+            <p className="text-sm text-muted-foreground">
+              Vale para o campo “Frete” do orçamento, que aparece nos tipos de entrega “Entregar” e “Por encomenda”.
+              FOB: frete pago pelo cliente. CIF: frete pago por nós.
+            </p>
+          </div>
+          <fieldset className="space-y-2" disabled={bloqueado}>
+            <legend className="text-sm font-medium">Tipo de frete padrão na entrega</legend>
+            <div className="flex flex-wrap gap-x-6 gap-y-2">
+              {[...OPCOES_TIPO_FRETE, { value: '' as const, label: 'Nenhum' }].map((opcao) => (
+                <label key={opcao.value || 'nenhum'} htmlFor={`frete-padrao-${opcao.value || 'nenhum'}`} className="flex cursor-pointer items-center gap-2 text-sm">
+                  <input
+                    type="radio"
+                    id={`frete-padrao-${opcao.value || 'nenhum'}`}
+                    name="frete-padrao-entrega"
+                    value={opcao.value || 'nenhum'}
+                    className="h-4 w-4"
+                    checked={fretePadrao === opcao.value}
+                    onChange={() => setFretePadrao(opcao.value)}
+                  />
+                  {opcao.label}
+                </label>
+              ))}
+            </div>
+            <p className="text-sm text-muted-foreground">
+              {fretePadrao
+                ? `${fretePadrao.toUpperCase()}: o orçamento com entrega já vem com o frete ${fretePadrao.toUpperCase()} escolhido; o vendedor pode trocar por outro tipo permitido.`
+                : 'Nenhum: o orçamento vem com o frete em branco e o vendedor escolhe.'}
+            </p>
+          </fieldset>
+          <fieldset className="space-y-2" disabled={bloqueado}>
+            <legend className="text-sm font-medium">Tipo de frete permitido na venda</legend>
+            <div className="flex flex-wrap gap-x-6 gap-y-2">
+              {OPCOES_TIPO_FRETE.map((opcao) => (
+                <label key={opcao.value} htmlFor={`frete-permitido-${opcao.value}`} className="flex cursor-pointer items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    id={`frete-permitido-${opcao.value}`}
+                    name={`frete-permitido-${opcao.value}`}
+                    className="h-4 w-4"
+                    checked={fretesPermitidos.includes(opcao.value)}
+                    onChange={(e) => alternarFretePermitido(opcao.value, e.target.checked)}
+                  />
+                  {opcao.label}
+                </label>
+              ))}
+            </div>
+            <p className="text-sm text-muted-foreground">
+              Pode marcar mais de um. O vendedor só escolhe os tipos marcados, e o pedido não fecha com um tipo desmarcado.
+            </p>
+            {!carregando && erroFrete ? <p role="alert" className="text-sm text-destructive">{erroFrete}</p> : null}
+          </fieldset>
+        </section>
         </div>
 
         <div className="space-y-6">

@@ -14,7 +14,9 @@ import {
   erroVendaPessoaFisica,
   dataMaximaEntrega,
   erroAgendamentoEntrega,
+  erroFreteNaoPermitido,
   exigeAgendamento,
+  freteParaPreencher,
   hojeDataCivil,
   normalizarParametrosVendas,
   rotuloAgendamento,
@@ -456,6 +458,24 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     }
   }, [idGravado, statusDoOrcamento, versaoGravada, receberAberto, linkCartaoAberto])
   const semFrete = tiposEntrega.every(entregaSemFrete)
+  // Frete (Parâmetros de vendas): só os tipos permitidos; o já gravado fora deles aparece marcado.
+  const erroFrete = erroFreteNaoPermitido(parametrosVendas, orcamento.frete, !semFrete)
+  const opcoesFrete = useMemo(
+    () =>
+      OPCOES_FRETE.filter((o) => parametrosVendas.fretesPermitidos.some((f) => f === o.value) || o.value === orcamento.frete).map((o) =>
+        parametrosVendas.fretesPermitidos.some((f) => f === o.value) ? o : { ...o, label: `${o.label} (não permitido)` }
+      ),
+    [parametrosVendas.fretesPermitidos, orcamento.frete]
+  )
+  // Frete padrão: entra sozinho quando o orçamento passa a ter frete (ou ao abrir) e o campo está em branco.
+  const fretePadraoEntrega = parametrosVendas.fretePadraoEntrega
+  useEffect(() => {
+    if (bloqueado) return
+    setOrcamento((atual) => {
+      const padrao = freteParaPreencher({ fretePadraoEntrega }, atual.frete, !semFrete)
+      return padrao ? { ...atual, frete: padrao } : atual
+    })
+  }, [bloqueado, semFrete, fretePadraoEntrega])
   // Condição cadastrada: vale a lista de formas aceitas; orçamento antigo: a forma única.
   const aceitaForma = (f: string) =>
     orcamento.formasPagamento?.length ? orcamento.formasPagamento.includes(f) : orcamento.condicaoPagamento === f
@@ -906,6 +926,11 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
       setMostrarErroObservacao(true)
       mostrarAviso(semObservacao, true)
       throw new ErroValidacaoOrcamento(semObservacao)
+    }
+    if (erroFrete) {
+      mostrarAviso(erroFrete, true)
+      document.getElementById('orcamento-frete')?.focus()
+      throw new ErroValidacaoOrcamento(erroFrete)
     }
     if (erroAgendamento) {
       setErroAgendamentoVisivel(true)
@@ -1414,8 +1439,10 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
               rotulo="Frete"
               valor={orcamento.frete}
               aoMudar={(valor) => atualizar('frete', valor)}
-              opcoes={OPCOES_FRETE}
+              id="orcamento-frete"
+              opcoes={opcoesFrete}
               disabled={bloqueado}
+              mensagemDeErro={!bloqueado && erroFrete ? erroFrete : undefined}
             />
           )}
         </div>

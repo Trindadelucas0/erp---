@@ -28,7 +28,7 @@ import {
   type Sessao,
 } from '@/lib/servidor/banco-json'
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
-import { exigeObservacaoInterna, faltaObservacaoInterna, tipoEntregaDoItem } from '@/lib/orcamento-layout'
+import { entregaSemFrete, exigeObservacaoInterna, faltaObservacaoInterna, tipoEntregaDoItem } from '@/lib/orcamento-layout'
 import { ehPedidoDividido } from '@/lib/pedido-dividido'
 import { formaDoTitulo } from '@/lib/contas-a-receber'
 import { acharPedidoDaLogistica, dividirPedido, espelharNasPartes, nomeDoPedido, partesDoPedido, pedidoPaiDe, pedidosDaLogistica, tiposDoOrcamento } from '@/lib/servidor/partes-pedido'
@@ -36,6 +36,7 @@ import { montarDocumentoOrcamento, telefonesParaEnvio } from '@/lib/servidor/orc
 import {
   erroAgendamentoEntrega,
   erroClienteSemCadastro,
+  erroFreteNaoPermitido,
   erroVendaPessoaFisica,
   ehPessoaFisica,
   exigeAgendamento,
@@ -307,6 +308,11 @@ function erroAgendamentoDoOrcamento(banco: Banco, orcamento: Registro): string |
     hojeLocalFinanceiro(),
     diasMaximoEntrega
   )
+}
+
+/** Frete (FOB/CIF) do orçamento fora dos tipos permitidos em Parâmetros de vendas. */
+function erroFreteDoOrcamento(banco: Banco, orcamento: Registro): string | null {
+  return erroFreteNaoPermitido(normalizarParametrosVendas(banco.parametrosVendas), orcamento.frete, !tiposDoOrcamento(orcamento).every(entregaSemFrete))
 }
 
 /** Observação interna obrigatória quando algum item é para entregar ou por encomenda. */
@@ -1948,6 +1954,9 @@ async function rotaEspecial(
           if (semObservacao) return { erro: `Orçamento nº ${o.numero}: ${semObservacao}`, status: 400 }
           const semAgendamento = erroAgendamentoDoOrcamento(banco, o)
           if (semAgendamento) return { erro: `Orçamento nº ${o.numero}: ${semAgendamento}`, status: 400 }
+          // Frete fora do permitido: o vendedor corrige. Quem já pagou (Pix ou link) recebe assim mesmo.
+          const freteRecusado = cobrancaPix || linkPago ? null : erroFreteDoOrcamento(banco, o)
+          if (freteRecusado) return { erro: `Orçamento nº ${o.numero}: ${freteRecusado}`, status: 400 }
           const semCadastro = erroClienteSemCadastro(normalizarParametrosVendas(banco.parametrosVendas), o, true)
           if (semCadastro) return { erro: `Orçamento nº ${o.numero}: ${semCadastro}`, status: 400 }
           const naoAprovado = erroClienteNaoAprovado(banco, o)
@@ -2150,6 +2159,8 @@ async function rotaEspecial(
         if (semObservacao) return { erro: semObservacao, status: 400 }
         const semAgendamento = erroAgendamentoDoOrcamento(banco, orcamento)
         if (semAgendamento) return { erro: semAgendamento, status: 400 }
+        const freteRecusado = erroFreteDoOrcamento(banco, orcamento)
+        if (freteRecusado) return { erro: freteRecusado, status: 400 }
         const semCadastro = erroClienteSemCadastro(normalizarParametrosVendas(banco.parametrosVendas), orcamento, true)
         if (semCadastro) return { erro: semCadastro, status: 400 }
         const naoAprovado = erroClienteNaoAprovado(banco, orcamento)

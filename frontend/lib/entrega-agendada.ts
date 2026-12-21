@@ -40,6 +40,51 @@ export type ParametrosVendas = {
    * antes de voltar sozinho a orçamento (a reserva do estoque é solta). 0 = não volta sozinho.
    */
   horasEsperaPagamento: number
+  /**
+   * Frete que o orçamento já traz escolhido quando o tipo de entrega tem frete (Entregar, Por
+   * encomenda). '' = nenhum: o vendedor escolhe.
+   */
+  fretePadraoEntrega: TipoFrete | ''
+  /** Tipos de frete que o vendedor pode escolher na venda (pelo menos um). */
+  fretesPermitidos: TipoFrete[]
+}
+
+export type TipoFrete = 'fob' | 'cif'
+
+export const OPCOES_TIPO_FRETE: ReadonlyArray<{ value: TipoFrete; label: string; explicacao: string }> = [
+  { value: 'fob', label: 'FOB', explicacao: 'Frete pago pelo cliente.' },
+  { value: 'cif', label: 'CIF', explicacao: 'Frete pago por nós.' },
+]
+
+function tipoFreteValido(valor: unknown): valor is TipoFrete {
+  return OPCOES_TIPO_FRETE.some((o) => o.value === valor)
+}
+
+/** Lista gravada de fretes permitidos, sem repetidos e na ordem das opções; null se não for uma lista válida. */
+function fretesPermitidosGravados(valor: unknown): TipoFrete[] | null {
+  if (!Array.isArray(valor) || !valor.every(tipoFreteValido)) return null
+  const lista = OPCOES_TIPO_FRETE.map((o) => o.value).filter((v) => valor.includes(v))
+  return lista.length ? lista : null
+}
+
+/**
+ * Frete do orçamento fora do que Parâmetros de vendas permite; null = pode. `temFrete`: o tipo
+ * de entrega usa frete (No ato e A retirar não usam). Frete em branco não é recusado aqui.
+ */
+export function erroFreteNaoPermitido(parametros: Pick<ParametrosVendas, 'fretesPermitidos'>, frete: unknown, temFrete: boolean): string | null {
+  const valor = String(frete ?? '').trim().toLowerCase()
+  if (!temFrete || !valor || parametros.fretesPermitidos.some((f) => f === valor)) return null
+  const permitidos = parametros.fretesPermitidos.map((f) => f.toUpperCase()).join(' ou ')
+  return `Frete ${valor.toUpperCase()} não é permitido na venda: escolha ${permitidos} no campo Frete (Configurações › Vendas › Parâmetros de vendas).`
+}
+
+/**
+ * Frete que o orçamento deve assumir sozinho, ou null para deixar como está: só quando o tipo de
+ * entrega tem frete, o campo está em branco e há um padrão cadastrado.
+ */
+export function freteParaPreencher(parametros: Pick<ParametrosVendas, 'fretePadraoEntrega'>, frete: unknown, temFrete: boolean): TipoFrete | null {
+  if (!temFrete || String(frete ?? '').trim() || !parametros.fretePadraoEntrega) return null
+  return parametros.fretePadraoEntrega
 }
 
 /** Limite do campo: um ano em horas. */
@@ -95,6 +140,8 @@ export const PARAMETROS_VENDAS_PADRAO: ParametrosVendas = {
   acaoRetiradaVencida: 'bloquear_supervisor',
   regrasPagamento: REGRAS_PAGAMENTO_PADRAO,
   horasEsperaPagamento: 0,
+  fretePadraoEntrega: '',
+  fretesPermitidos: ['fob', 'cif'],
 }
 
 /** O prazo gravado, em horas. Quem gravou em dias (campo antigo) continua com o mesmo prazo. */
@@ -111,6 +158,7 @@ function acaoValida(valor: unknown): valor is AcaoRetiradaVencida {
 export function normalizarParametrosVendas(bruto: unknown): ParametrosVendas {
   const obj = (bruto && typeof bruto === 'object' ? bruto : {}) as Record<string, unknown>
   const dias = Number(obj.diasMaximoEntrega)
+  const fretesPermitidos = fretesPermitidosGravados(obj.fretesPermitidos) ?? [...PARAMETROS_VENDAS_PADRAO.fretesPermitidos]
   return {
     diasMaximoEntrega: Number.isInteger(dias) && dias >= 0 ? dias : PARAMETROS_VENDAS_PADRAO.diasMaximoEntrega,
     permitirClienteSemCadastro:
@@ -128,6 +176,8 @@ export function normalizarParametrosVendas(bruto: unknown): ParametrosVendas {
     acaoRetiradaVencida: acaoValida(obj.acaoRetiradaVencida) ? obj.acaoRetiradaVencida : PARAMETROS_VENDAS_PADRAO.acaoRetiradaVencida,
     regrasPagamento: normalizarRegrasPagamento(obj.regrasPagamento),
     horasEsperaPagamento: horasEsperaGravada(obj),
+    fretePadraoEntrega: tipoFreteValido(obj.fretePadraoEntrega) && fretesPermitidos.includes(obj.fretePadraoEntrega) ? obj.fretePadraoEntrega : '',
+    fretesPermitidos,
   }
 }
 
@@ -194,6 +244,15 @@ export function validarParametrosVendas(bruto: unknown): string | null {
   }
   if (obj.permitirVendaPessoaFisica !== undefined && typeof obj.permitirVendaPessoaFisica !== 'boolean') {
     return 'Escolha se é permitido vender para pessoa física: sim ou não.'
+  }
+  if (obj.fretesPermitidos !== undefined && !fretesPermitidosGravados(obj.fretesPermitidos)) {
+    return 'Marque pelo menos um tipo de frete permitido na venda: FOB ou CIF.'
+  }
+  if (obj.fretePadraoEntrega !== undefined && obj.fretePadraoEntrega !== '' && !tipoFreteValido(obj.fretePadraoEntrega)) {
+    return 'Escolha o tipo de frete padrão na entrega: FOB, CIF ou Nenhum.'
+  }
+  if (tipoFreteValido(obj.fretePadraoEntrega) && obj.fretesPermitidos !== undefined && !(fretesPermitidosGravados(obj.fretesPermitidos) ?? []).includes(obj.fretePadraoEntrega)) {
+    return `O frete padrão na entrega (${obj.fretePadraoEntrega.toUpperCase()}) precisa estar entre os tipos de frete permitidos na venda.`
   }
   return validarRegrasPagamento(obj.regrasPagamento)
 }

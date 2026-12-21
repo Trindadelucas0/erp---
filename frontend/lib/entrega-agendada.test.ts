@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   erroAgendamentoEntrega,
   erroClienteSemCadastro,
+  erroFreteNaoPermitido,
   erroVendaPessoaFisica,
+  freteParaPreencher,
   ehPessoaFisica,
   hojeDataCivil,
   normalizarParametrosVendas,
@@ -49,6 +51,8 @@ describe('parâmetros de vendas', () => {
       horasEsperaPagamento: 0,
       acaoRetiradaVencida: 'bloquear_supervisor',
       regrasPagamento: REGRAS_PAGAMENTO_PADRAO,
+      fretePadraoEntrega: '',
+      fretesPermitidos: ['fob', 'cif'],
     })
     expect(
       normalizarParametrosVendas({ diasMaximoEntrega: 7, permitirClienteSemCadastro: false, validadeOrcamentoDias: 10, diasRetirada: 3 })
@@ -61,6 +65,8 @@ describe('parâmetros de vendas', () => {
       horasEsperaPagamento: 0,
       acaoRetiradaVencida: 'bloquear_supervisor',
       regrasPagamento: REGRAS_PAGAMENTO_PADRAO,
+      fretePadraoEntrega: '',
+      fretesPermitidos: ['fob', 'cif'],
     })
     expect(normalizarParametrosVendas({ acaoRetiradaVencida: 'devolver_credito' }).acaoRetiradaVencida).toBe('devolver_credito')
     expect(normalizarParametrosVendas({ acaoRetiradaVencida: 'outra' }).acaoRetiradaVencida).toBe('bloquear_supervisor')
@@ -77,6 +83,40 @@ describe('parâmetros de vendas', () => {
     expect(validarParametrosVendas({ diasMaximoEntrega: 1.5 })).not.toBeNull()
     expect(validarParametrosVendas({ diasMaximoEntrega: -1 })).not.toBeNull()
     expect(validarParametrosVendas({ diasMaximoEntrega: 400 })).not.toBeNull()
+  })
+})
+
+describe('Frete: tipo padrão na entrega e tipos permitidos na venda', () => {
+  it('normaliza: lista na ordem das opções, sem repetidos; padrão fora dos permitidos vira nenhum', () => {
+    expect(normalizarParametrosVendas({ fretesPermitidos: ['cif', 'fob', 'cif'], fretePadraoEntrega: 'cif' })).toMatchObject({ fretesPermitidos: ['fob', 'cif'], fretePadraoEntrega: 'cif' })
+    expect(normalizarParametrosVendas({ fretesPermitidos: ['fob'], fretePadraoEntrega: 'cif' })).toMatchObject({ fretesPermitidos: ['fob'], fretePadraoEntrega: '' })
+    expect(normalizarParametrosVendas({ fretesPermitidos: [], fretePadraoEntrega: 'outro' })).toMatchObject({ fretesPermitidos: ['fob', 'cif'], fretePadraoEntrega: '' })
+  })
+
+  it('valida: pelo menos um permitido, e o padrão tem de estar entre eles', () => {
+    const base = { diasMaximoEntrega: 5 }
+    expect(validarParametrosVendas({ ...base, fretesPermitidos: [] })).toMatch(/pelo menos um tipo de frete/)
+    expect(validarParametrosVendas({ ...base, fretesPermitidos: ['aereo'] })).toMatch(/pelo menos um tipo de frete/)
+    expect(validarParametrosVendas({ ...base, fretePadraoEntrega: 'aereo' })).toMatch(/FOB, CIF ou Nenhum/)
+    expect(validarParametrosVendas({ ...base, fretesPermitidos: ['fob'], fretePadraoEntrega: 'cif' })).toMatch(/padrão na entrega \(CIF\) precisa estar entre/)
+    expect(validarParametrosVendas({ ...base, fretesPermitidos: ['fob'], fretePadraoEntrega: 'fob' })).toBeNull()
+    expect(validarParametrosVendas({ ...base, fretesPermitidos: ['fob', 'cif'], fretePadraoEntrega: '' })).toBeNull()
+  })
+
+  it('frete fora dos permitidos é recusado só quando a entrega tem frete e o campo está preenchido', () => {
+    const soFob = { fretesPermitidos: ['fob' as const] }
+    expect(erroFreteNaoPermitido(soFob, 'cif', true)).toMatch(/Frete CIF não é permitido na venda: escolha FOB/)
+    expect(erroFreteNaoPermitido(soFob, 'fob', true)).toBeNull()
+    expect(erroFreteNaoPermitido(soFob, '', true)).toBeNull()
+    // No ato e A retirar não têm frete.
+    expect(erroFreteNaoPermitido(soFob, 'cif', false)).toBeNull()
+  })
+
+  it('o padrão só entra com o frete em branco, em entrega que tem frete', () => {
+    expect(freteParaPreencher({ fretePadraoEntrega: 'cif' }, '', true)).toBe('cif')
+    expect(freteParaPreencher({ fretePadraoEntrega: 'cif' }, 'fob', true)).toBeNull()
+    expect(freteParaPreencher({ fretePadraoEntrega: 'cif' }, '', false)).toBeNull()
+    expect(freteParaPreencher({ fretePadraoEntrega: '' }, '', true)).toBeNull()
   })
 })
 
