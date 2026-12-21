@@ -1606,7 +1606,8 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                 {resumo.qtdItens} {resumo.qtdItens === 1 ? 'item' : 'itens'} · quantidade total {formatarQuantidade(resumo.qtdTotal)}
               </p>
               {pendenciaDe('bloco-itens', 'busca-produto-orcamento') ? <BadgeStatus variante="pendente">Tem pendência</BadgeStatus> : null}
-              <div className="ml-auto flex flex-wrap items-center gap-2 print:hidden">
+              {/* No celular os botões formam uma grade de 2 colunas, todos da mesma largura. */}
+              <div className="ml-auto flex flex-wrap items-center gap-2 max-sm:ml-0 max-sm:grid max-sm:w-full max-sm:grid-cols-2 max-sm:[&_button]:min-h-10 max-sm:[&_button]:justify-start max-sm:[&_button]:px-2 print:hidden">
                 <Button type="button" name="importar-pedido-ia" variant="outline" size="sm" title="Importar pedido com IA" onClick={() => setModalIaAberto(true)} disabled={ocupado || bloqueado || faltaCliente}>
                   <Sparkles className="mr-1 size-4" />
                   Importar com IA
@@ -1650,7 +1651,8 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
               />
             </div>
 
-            <p id="dica-setas-quantidade" className="mt-2 text-xs text-muted-foreground print:hidden">
+            {/* Dica de teclado: não aparece no celular. */}
+            <p id="dica-setas-quantidade" className="mt-2 text-xs text-muted-foreground max-sm:hidden print:hidden">
               F2 volta para a busca de produto. Na quantidade, as setas ↑ e ↓ passam para o item de cima ou de baixo.
             </p>
 
@@ -1660,16 +1662,21 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
               </p>
             ) : (
               <div className="mt-2 min-w-0 overflow-x-auto">
-                <table className="w-full min-w-[720px] text-sm">
+                {/* No celular cada item vira um cartão (sem rolagem lateral); a partir de 640px é a tabela. */}
+                <table className="w-full text-sm max-sm:block sm:min-w-[720px]">
                   <caption className="sr-only">Itens do orçamento</caption>
-                  <thead>
-                    <tr className="border-b text-left text-xs text-muted-foreground">
-                      <th className="w-8 px-2 py-2 font-medium">
+                  <thead className="max-sm:block">
+                    {/* No celular o cabeçalho mostra só o "Selecionar todos". */}
+                    <tr className="border-b text-left text-xs text-muted-foreground max-sm:block max-sm:border-b-0 max-sm:[&>th:not(:first-child)]:hidden">
+                      <th className="w-8 px-2 py-2 font-medium max-sm:flex max-sm:w-full max-sm:items-center max-sm:gap-2">
                         <Checkbox
                           checked={todosItensSelecionados ? true : algunsItensSelecionados ? 'indeterminate' : false}
                           onCheckedChange={(marcado) => setItensSelecionados(marcado === true ? idsItens : [])}
                           aria-label="Selecionar todos os itens"
+                          id="selecionar-todos-itens"
+                          className="max-sm:size-5"
                         />
+                        <label htmlFor="selecionar-todos-itens" className="flex-1 py-1 text-sm sm:hidden">Selecionar todos</label>
                       </th>
                       <th className="px-2 py-2 font-medium">Produto</th>
                       <th className="px-2 py-2 font-medium">Estoque</th>
@@ -1681,7 +1688,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       </th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody className="max-sm:block max-sm:space-y-2">
                     {orcamento.itens.map((item, indice) => {
                       const naCondicao = itemNaCondicao(item, orcamento.ajusteCondicaoPercentual)
                       const tipoDoItem = tipoEntregaDoItem(item, orcamento.prazoEntrega)
@@ -1689,17 +1696,24 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       const unidade = item.unidade.toLowerCase()
                       const marcado = itensSelecionados.includes(item.id)
                       return (
-                        <tr key={item.id} className={cn('border-b border-border/70 align-middle', marcado && 'bg-primary/5')}>
-                          <td className="px-2 py-2">
+                        <tr
+                          key={item.id}
+                          className={cn(
+                            'border-b border-border/70 align-middle max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-x-2 max-sm:gap-y-2 max-sm:rounded-md max-sm:border max-sm:p-2 max-sm:[&>td]:p-0',
+                            marcado && 'bg-primary/5'
+                          )}
+                        >
+                          <td className="px-2 py-2 max-sm:order-1">
                             <Checkbox
                               checked={marcado}
                               onCheckedChange={(valor) =>
                                 setItensSelecionados((atual) => (valor === true ? [...new Set([...atual, item.id])] : atual.filter((id) => id !== item.id)))
                               }
                               aria-label={`Selecionar ${item.descricao}`}
+                              className="max-sm:size-5"
                             />
                           </td>
-                          <td className="px-2 py-2">
+                          <td className="px-2 py-2 max-sm:order-2 max-sm:min-w-0 max-sm:flex-1">
                             <div className="flex items-center gap-3">
                               {item.produtoId || item.miniatura ? (
                                 <button
@@ -1745,9 +1759,10 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                               </div>
                             </div>
                           </td>
-                          <td className="px-2 py-2">
+                          <td className="px-2 py-2 max-sm:order-4 max-sm:basis-full">
                             {/* Ponto colorido + estoque atual; a explicação da cor fica no title e para leitores de tela. */}
                             <span className="flex items-center gap-2 whitespace-nowrap" title={rotuloSituacaoEstoque(situacao, item.estoque, item.quantidade)}>
+                              <span className="text-xs text-muted-foreground sm:hidden" aria-hidden>Estoque:</span>
                               <span className={cn('size-3 shrink-0 rounded-full', classePontoEstoque(situacao))} aria-hidden />
                               <span className="tabular-nums" aria-hidden>
                                 {item.estoque != null ? `${formatarEstoque(item.estoque)} ${unidade}` : '—'}
@@ -1756,7 +1771,8 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                             </span>
                           </td>
                           {/* Largura fixa: o número digitado não empurra as outras colunas. */}
-                          <td className="w-32 px-2 py-2">
+                          <td className="w-32 px-2 py-2 max-sm:order-5 max-sm:w-auto">
+                            <p className="mb-0.5 text-xs text-muted-foreground sm:hidden" aria-hidden>Quantidade</p>
                             <div className="flex w-28 items-center gap-1">
                               <CampoDecimal
                                 id={`quantidade-linha-${indice + 1}`}
@@ -1781,7 +1797,8 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                             </div>
                             {avisoQuantidadeForaDoMultiplo(item) ? <p className="mt-1 w-28 text-xs text-destructive">{avisoQuantidadeForaDoMultiplo(item)}</p> : null}
                           </td>
-                          <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">
+                          <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums max-sm:order-6 max-sm:ml-auto">
+                            <p className="mb-0.5 text-xs text-muted-foreground sm:hidden" aria-hidden>Preço unit.</p>
                             {/* O preço que vale (com desconto); o cheio aparece riscado se houver desconto. */}
                             <p>{formatarMoeda(valorLiquidoUnitario(naCondicao))}</p>
                             {item.percentualDesconto ? (
@@ -1790,11 +1807,12 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                               </p>
                             ) : null}
                           </td>
-                          <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">
+                          <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums max-sm:order-7 max-sm:min-w-20">
+                            <p className="mb-0.5 text-xs text-muted-foreground sm:hidden" aria-hidden>Total</p>
                             <p className="font-semibold">{formatarMoeda(totalLinha(naCondicao))}</p>
                             {item.valorSt ? <p className="text-xs text-muted-foreground">+ ST {formatarMoeda(item.valorSt)}</p> : null}
                           </td>
-                          <td className="px-2 py-2 text-right print:hidden">
+                          <td className="px-2 py-2 text-right max-sm:order-3 print:hidden">
                             <Button
                               type="button"
                               variant="outline"
@@ -1861,7 +1879,8 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
             <div className="grid grid-cols-1 items-start gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-12">
               <div className="min-w-0 space-y-1.5 sm:col-span-2 lg:col-span-6">
                 <p id="rotulo-tipo-entrega" className="text-sm font-semibold leading-none text-foreground">Tipo de entrega</p>
-                <div className="flex flex-wrap overflow-hidden rounded-md border border-input" role="radiogroup" aria-labelledby="rotulo-tipo-entrega">
+                {/* No celular: grade 2 × 2, com a borda do grupo servindo de divisória. */}
+                <div className="flex flex-wrap overflow-hidden rounded-md border border-input max-sm:grid max-sm:grid-cols-2 max-sm:gap-px max-sm:bg-input max-sm:[&>button]:border-r-0" role="radiogroup" aria-labelledby="rotulo-tipo-entrega">
                   {opcoesTipoEntrega.map((opcao) => {
                     const escolhido = orcamento.prazoEntrega === opcao.value
                     return (
@@ -1959,7 +1978,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
             ) : (
               <div className="mt-3 space-y-3">
                 <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-2">
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 max-sm:basis-full">
                     <p className="text-xs text-muted-foreground">
                       Endereço de entrega
                       {seloEndereco ? (
@@ -1983,6 +2002,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       variant="outline"
                       size="sm"
                       name="trocar-endereco-entrega"
+                      className="max-sm:flex-1"
                       aria-expanded={listaEnderecosAberta}
                       aria-controls="lista-enderecos-cliente"
                       onClick={() => setListaEnderecosAberta((aberta) => !aberta)}
@@ -1990,7 +2010,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       {listaEnderecosAberta ? 'Fechar lista' : 'Trocar endereço'}
                     </Button>
                   ) : null}
-                  <Button type="button" variant="outline" size="sm" name="alterar-endereco-entrega" aria-expanded={enderecoAberto} onClick={() => setEnderecoAberto((aberto) => !aberto)}>
+                  <Button type="button" variant="outline" size="sm" name="alterar-endereco-entrega" className="max-sm:flex-1" aria-expanded={enderecoAberto} onClick={() => setEnderecoAberto((aberto) => !aberto)}>
                     {enderecoAberto ? 'Recolher mapa' : enderecoResumido ? 'Ver no mapa' : 'Informar endereço'}
                   </Button>
                 </div>
@@ -2012,7 +2032,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                           )}
                         >
                           <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-medium">{opcao.principal ? 'Principal · vai na nota' : opcao.nome}</span>
-                          <span className="min-w-0 flex-1 break-words">{opcao.linha}</span>
+                          <span className="min-w-0 flex-1 break-words max-sm:basis-full">{opcao.linha}</span>
                           <span className={cn('text-xs', opcao.temPonto ? 'text-emerald-700' : 'text-muted-foreground')}>
                             {opcao.temPonto ? 'Ponto guardado no mapa' : 'Sem ponto no mapa'}
                           </span>
@@ -2026,10 +2046,10 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       aria-checked={!opcaoEnderecoAtual && !!enderecoResumido}
                       name="endereco-cliente-outro"
                       onClick={digitarOutroEndereco}
-                      className="flex min-h-10 w-full items-center gap-3 rounded px-2 py-2 text-left text-sm hover:bg-accent"
+                      className="flex min-h-10 w-full items-center gap-x-3 gap-y-1 rounded px-2 py-2 text-left text-sm hover:bg-accent max-sm:flex-wrap"
                     >
                       <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-medium">Outro endereço</span>
-                      <span className="min-w-0 flex-1">Digitar um endereço novo (entra no cadastro do cliente quando o pedido for pago)</span>
+                      <span className="min-w-0 flex-1 max-sm:basis-full">Digitar um endereço novo (entra no cadastro do cliente quando o pedido for pago)</span>
                     </button>
                   </div>
                 ) : null}
@@ -2041,7 +2061,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                         Usar endereço do cadastro
                       </Button>
                     ) : null}
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid grid-cols-2 gap-3 max-sm:[&>*:first-child]:col-span-2 lg:grid-cols-3">
                       <InputPadrao
                         rotulo="CEP"
                         id="entrega-cep"
@@ -2051,7 +2071,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                         mensagemDeErro={mensagemCep || undefined}
                         onChange={(evento) => setEndereco((atual) => ({ ...atual, cep: mascaraCep(evento.target.value) }))}
                       />
-                      <div className="sm:col-span-2">
+                      <div className="col-span-2">
                         <InputPadrao
                           rotulo="Logradouro"
                           name="entrega-logradouro"
@@ -2432,7 +2452,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       <span className="min-w-0 flex-1">
                         <span className="sr-only">{p.bloqueia ? 'Obrigatório: ' : 'Atenção: '}</span>
                         {p.texto}{' '}
-                        <button type="button" name={`ir-para-${p.id}`} aria-label={`Ir para o campo: ${p.texto}`} className="font-medium text-primary underline-offset-2 hover:underline" onClick={() => irPara(p.alvo)}>
+                        <button type="button" name={`ir-para-${p.id}`} aria-label={`Ir para o campo: ${p.texto}`} className="font-medium text-primary underline-offset-2 hover:underline max-sm:block" onClick={() => irPara(p.alvo)}>
                           Ir para o campo
                         </button>
                       </span>
@@ -2511,19 +2531,20 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
 
       {/* Em tela estreita o resumo fica no fim da página: esta barra mantém total e ações à vista. */}
       {telaLarga ? null : (
-      <div id="barra-resumo-orcamento" className="sticky bottom-14 z-30 space-y-2 rounded-lg border border-border bg-card p-3 shadow-lg print:hidden">
+      <div id="barra-resumo-orcamento" className="sticky bottom-14 z-30 space-y-2 rounded-lg border border-border bg-card p-3 shadow-lg max-sm:p-2 print:hidden">
         {avisoNaTela}
+        {/* No celular: total e pendências numa linha, os dois botões lado a lado na de baixo. */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <div>
+          <div className="max-sm:flex max-sm:items-baseline max-sm:gap-2">
             <p className="text-xs text-muted-foreground">{creditoAplicado > 0 ? 'A pagar' : 'Total'}</p>
             <p className="text-lg font-bold tabular-nums">{formatarMoeda(creditoAplicado > 0 ? aPagar : resumo.total)}</p>
           </div>
           {pendencias.length ? (
-            <Button type="button" variant="outline" size="sm" name="ver-pendencias" onClick={() => irPara('bloco-pendencias')}>
+            <Button type="button" variant="outline" size="sm" name="ver-pendencias" className="max-sm:ml-auto" onClick={() => irPara('bloco-pendencias')}>
               {pendencias.length} {pendencias.length === 1 ? 'pendência' : 'pendências'} · Ver
             </Button>
           ) : null}
-          <div className="ml-auto flex flex-wrap gap-2 [&_button]:min-h-11">
+          <div className="ml-auto flex flex-wrap gap-2 max-sm:ml-0 max-sm:grid max-sm:w-full max-sm:grid-cols-2 [&_button]:min-h-11">
             <Button type="button" variant="outline" name="salvar-orcamento-barra" onClick={() => void salvar()} disabled={ocupado || bloqueado || !podeGravar}>
               Salvar orçamento
             </Button>

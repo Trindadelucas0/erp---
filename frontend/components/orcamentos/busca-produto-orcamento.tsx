@@ -49,7 +49,7 @@ type Props = {
 
 const ESPERA_BUSCA_MS = 250
 const LIMITE = 50
-const COLUNAS = 'grid-cols-[4.5rem_minmax(0,1fr)_7rem_8.5rem_6rem]'
+const COLUNAS = 'sm:grid-cols-[4.5rem_minmax(0,1fr)_7rem_8.5rem_6rem]'
 const VAZIO: Resultado = { produtos: [], total: 0, marcas: [] }
 
 const reais = (valor: number) => valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
@@ -286,7 +286,7 @@ export const BuscaProdutoOrcamento = forwardRef<BuscaProdutoOrcamentoRef, Props>
 
       {mostrarLista ? (
         <div
-          className="absolute z-30 w-full min-w-[min(46rem,92vw)] overflow-hidden rounded-md border bg-popover text-sm shadow-md"
+          className="absolute z-30 w-full overflow-hidden rounded-md border bg-popover text-sm shadow-md sm:min-w-[min(46rem,92vw)]"
           // O clique na lista não tira o foco do campo.
           onMouseDown={(evento) => evento.preventDefault()}
         >
@@ -333,7 +333,7 @@ export const BuscaProdutoOrcamento = forwardRef<BuscaProdutoOrcamentoRef, Props>
             </label>
           </div>
 
-          <div className={cn('grid gap-3 border-b bg-muted/50 px-3 py-1 text-xs text-muted-foreground', COLUNAS)} aria-hidden="true">
+          <div className={cn('hidden gap-3 border-b bg-muted/50 px-3 py-1 text-xs text-muted-foreground sm:grid', COLUNAS)} aria-hidden="true">
             <span>SKU</span>
             <span>Produto</span>
             <span>Marca</span>
@@ -368,7 +368,8 @@ export const BuscaProdutoOrcamento = forwardRef<BuscaProdutoOrcamentoRef, Props>
                       name={`adicionar-produto-${produto.sku || produto.id}`}
                       disabled={adicionando}
                       className={cn(
-                        'grid w-full items-center gap-3 border-b border-border/60 px-3 py-2 text-left disabled:opacity-60',
+                        // No celular: nome na linha de cima; SKU, marca, estoque e preço na de baixo.
+                        'flex w-full flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/60 px-3 py-2 text-left disabled:opacity-60 sm:grid sm:gap-3',
                         COLUNAS,
                         naMira ? 'bg-accent' : 'hover:bg-accent/60'
                       )}
@@ -378,8 +379,8 @@ export const BuscaProdutoOrcamento = forwardRef<BuscaProdutoOrcamentoRef, Props>
                       <span className="font-mono text-xs tabular-nums text-muted-foreground">
                         <Trechos partes={destacarTrechos(produto.sku || '—', busca)} />
                       </span>
-                      <span className="min-w-0">
-                        <span className="block truncate">
+                      <span className="min-w-0 max-sm:order-first max-sm:basis-full">
+                        <span className="block sm:truncate">
                           <Trechos partes={destacarTrechos(produto.nomeVenda, busca)} />
                         </span>
                         {produto.codigoExato || repetido ? (
@@ -389,11 +390,11 @@ export const BuscaProdutoOrcamento = forwardRef<BuscaProdutoOrcamentoRef, Props>
                           </span>
                         ) : null}
                       </span>
-                      <span className="truncate text-xs">{produto.marca ? <Trechos partes={destacarTrechos(produto.marca, busca)} /> : '—'}</span>
+                      <span className="truncate text-xs max-sm:max-w-28">{produto.marca ? <Trechos partes={destacarTrechos(produto.marca, busca)} /> : '—'}</span>
                       <span className="text-xs">
                         <Estoque produto={produto} />
                       </span>
-                      <span className="text-right text-xs tabular-nums">
+                      <span className="text-right text-xs tabular-nums max-sm:ml-auto max-sm:text-sm max-sm:font-semibold">
                         {produto.preco != null ? reais(produto.preco) : <span className="text-muted-foreground">Sem preço</span>}
                         {produto.promocao ? (
                           <span className="block font-medium text-emerald-700 dark:text-emerald-400" title={`Promoção: ${produto.promocao}`}>
@@ -409,7 +410,7 @@ export const BuscaProdutoOrcamento = forwardRef<BuscaProdutoOrcamentoRef, Props>
           </ul>
 
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">
-            <span>
+            <span className="max-sm:hidden">
               <Tecla>↑</Tecla> <Tecla>↓</Tecla> escolher · <Tecla>Enter</Tecla> adicionar e fechar · <Tecla>Insert</Tecla> adicionar e continuar · <Tecla>Esc</Tecla> fechar
             </span>
             {!buscando && resultado.total > produtos.length ? (
