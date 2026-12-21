@@ -55,6 +55,8 @@ export type OrcamentoRecebimento = {
     percentualDesconto: number
   }>
   jaRecebido?: boolean
+  /** Orçamento perdido, expirado ou cancelado: não dá para receber. */
+  foraDeVenda?: boolean
 }
 
 export type OrcamentoListaReceber = {

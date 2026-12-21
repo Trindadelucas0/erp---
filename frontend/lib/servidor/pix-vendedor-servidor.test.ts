@@ -318,7 +318,11 @@ describe('o servidor conclui o Pix sozinho', () => {
 
   it('recebido no caixa de outra forma: o Pix ainda em aberto é cancelado no banco', async () => {
     await chamar('POST', '/turnos-caixa', { valorAbertura: 0 }, 'tk-caixa')
-    const r = await chamar('POST', '/receber-pagamento/orcamentos/o6', { formaPagamento: 'pix', origem: 'caixa' }, 'tk-caixa')
+    let r = await chamar('POST', '/receber-pagamento/orcamentos/o6', { formaPagamento: 'pix', origem: 'caixa' }, 'tk-caixa')
+    // Pix sem o QR Code no caixa: o servidor exige o motivo, como a tela.
+    expect(r.status).toBe(400)
+    expect(r.mensagem).toContain('sem o QR Code')
+    r = await chamar('POST', '/receber-pagamento/orcamentos/o6', { formaPagamento: 'pix', origem: 'caixa', pixSemQrMotivo: 'Cliente pagou pela chave' }, 'tk-caixa')
     expect(r.mensagem).toBe('')
     expect(r.status).toBe(201)
     for (let i = 0; i < 50 && cobrancaNoBanco('px6').situacao === 'ativa'; i++) await new Promise((ok) => setTimeout(ok, 20))

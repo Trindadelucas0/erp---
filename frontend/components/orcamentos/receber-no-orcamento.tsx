@@ -459,7 +459,11 @@ export function ReceberNoOrcamento({ orcamentoId, aoReceber, aoFechar, aoMudarPi
               </a>
             ) : null}
           </div>
-        ) : !detalhe ? null : detalhe.jaRecebido ? (
+        ) : !detalhe ? null : detalhe.foraDeVenda ? (
+          <p role="status" className="text-sm">
+            Este orçamento não está mais em aberto (perdido, expirado ou cancelado): não dá para receber. Reabra o orçamento para vender.
+          </p>
+        ) : detalhe.jaRecebido ? (
           <p role="status" className="text-sm">
             Este orçamento já foi recebido.
           </p>

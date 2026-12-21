@@ -89,6 +89,7 @@ import {
   separarImportados,
   enderecoEntregaDoCliente,
   enderecosDoCliente,
+  faltaEnderecoDeEntrega,
   type EnderecoCadastroCliente,
   type OpcaoEnderecoCliente,
   entregaSemFrete,
@@ -762,7 +763,17 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     setClienteRecusado(null)
     setTrocandoCliente(false)
     clienteEnderecoRef.current = null
-    setOrcamento((atual) => ({ ...atual, ...CLIENTE_ORCAMENTO_VAZIO, creditoUsado: 0 }))
+    // O endereço e o frete calculado eram do cliente anterior: saem junto com ele.
+    cepConsultado.current = null
+    setEndereco({ ...ENDERECO_ORCAMENTO_VAZIO })
+    setMensagemCep('')
+    setOrcamento((atual) => ({
+      ...atual,
+      ...CLIENTE_ORCAMENTO_VAZIO,
+      creditoUsado: 0,
+      calculoFrete: null,
+      valorFrete: atual.calculoFrete ? 0 : atual.valorFrete,
+    }))
   }
 
   const aplicarEnderecoDoCliente = useCallback((cliente: ClienteLista) => {
@@ -1268,6 +1279,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
         erroFrete,
         erroFobSemFrete,
         faltaObservacao: faltaObservacaoInterna(tipoQueObserva, observacoes),
+        faltaEndereco: faltaEnderecoDeEntrega(tiposEntrega.includes('entregar'), endereco),
         erroProdutosRepetidos: erroProdutosRepetidos(orcamento.itens),
         quantidadesInvalidas: orcamento.itens.flatMap((item) => {
           const avisoQtd = avisoQuantidadeForaDoMultiplo(item)
@@ -2034,6 +2046,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                         rotulo="CEP"
                         id="entrega-cep"
                         name="entrega-cep"
+                        disabled={bloqueado}
                         value={endereco.cep}
                         mensagemDeErro={mensagemCep || undefined}
                         onChange={(evento) => setEndereco((atual) => ({ ...atual, cep: mascaraCep(evento.target.value) }))}
@@ -2042,6 +2055,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                         <InputPadrao
                           rotulo="Logradouro"
                           name="entrega-logradouro"
+                          disabled={bloqueado}
                           value={endereco.logradouro}
                           onChange={(evento) => setEndereco((atual) => ({ ...atual, logradouro: evento.target.value }))}
                         />
@@ -2049,24 +2063,28 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       <InputPadrao
                         rotulo="Número"
                         name="entrega-numero"
+                        disabled={bloqueado}
                         value={endereco.numero}
                         onChange={(evento) => setEndereco((atual) => ({ ...atual, numero: evento.target.value }))}
                       />
                       <InputPadrao
                         rotulo="Bairro"
                         name="entrega-bairro"
+                        disabled={bloqueado}
                         value={endereco.bairro}
                         onChange={(evento) => setEndereco((atual) => ({ ...atual, bairro: evento.target.value }))}
                       />
                       <InputPadrao
                         rotulo="Cidade"
                         name="entrega-cidade"
+                        disabled={bloqueado}
                         value={endereco.cidade}
                         onChange={(evento) => setEndereco((atual) => ({ ...atual, cidade: evento.target.value }))}
                       />
                       <InputPadrao
                         rotulo="UF"
                         name="entrega-uf"
+                        disabled={bloqueado}
                         value={endereco.uf}
                         onChange={(evento) => setEndereco((atual) => ({ ...atual, uf: evento.target.value }))}
                       />
@@ -2093,7 +2111,8 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       clienteDocumento={orcamento.clienteCodigo || orcamento.cnpj}
                       aoUsarValorFrete={(valor) => {
                         atualizar('valorFrete', valor)
-                        mostrarAviso(`Frete de ${valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} aplicado ao orçamento.`)
+                        // Erro na tela (ex.: falta a data da entrega) não é trocado pelo aviso do frete.
+                        if (!avisoErro) mostrarAviso(`Frete de ${valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} aplicado ao orçamento.`)
                       }}
                       bloqueado={bloqueado}
                     />
@@ -2114,6 +2133,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                 <TextareaPadrao
                   rotulo="Mensagem para o cliente"
                   name="mensagem-cliente"
+                  disabled={bloqueado}
                   maxLength={LIMITE_MENSAGEM}
                   value={orcamento.mensagem}
                   onChange={(evento) => atualizar('mensagem', evento.target.value)}

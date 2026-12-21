@@ -67,6 +67,15 @@ export function entregaSemEndereco(prazoEntrega: string): boolean {
   return prazoEntrega === 'no_ato' || prazoEntrega === 'a_retirar'
 }
 
+/** Pedido com item para entregar precisa de endereço (logradouro e cidade); null = ok. */
+export function faltaEnderecoDeEntrega(temItemParaEntregar: boolean, endereco: unknown): string | null {
+  if (!temItemParaEntregar) return null
+  const e = (endereco ?? {}) as { logradouro?: unknown; cidade?: unknown }
+  return String(e.logradouro ?? '').trim() && String(e.cidade ?? '').trim()
+    ? null
+    : 'Informe o endereço de entrega (logradouro e cidade): há item para entregar.'
+}
+
 /** Entregar e por encomenda exigem a observação interna (para a logística/compras). */
 export function exigeObservacaoInterna(prazoEntrega: unknown): boolean {
   return prazoEntrega === 'entregar' || prazoEntrega === 'por_encomenda' || prazoEntrega === 'encomenda'

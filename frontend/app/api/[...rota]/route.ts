@@ -28,7 +28,7 @@ import {
   type Sessao,
 } from '@/lib/servidor/banco-json'
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
-import { avisoQuantidadeForaDoMultiplo, entregaSemFrete, exigeObservacaoInterna, faltaObservacaoInterna, tipoEntregaDoItem } from '@/lib/orcamento-layout'
+import { avisoQuantidadeForaDoMultiplo, faltaEnderecoDeEntrega, entregaSemFrete, exigeObservacaoInterna, faltaObservacaoInterna, tipoEntregaDoItem } from '@/lib/orcamento-layout'
 import { ehPedidoDividido } from '@/lib/pedido-dividido'
 import { formaDoTitulo } from '@/lib/contas-a-receber'
 import { acharPedidoDaLogistica, dividirPedido, espelharNasPartes, nomeDoPedido, partesDoPedido, pedidoPaiDe, pedidosDaLogistica, tiposDoOrcamento } from '@/lib/servidor/partes-pedido'
@@ -541,6 +541,7 @@ function recusaDaVendaEmAberto(banco: Banco, o: Registro, usuario: Registro, jaP
   const doOrcamento =
     semObservacaoInterna(o) ??
     (jaPago ? null : erroQuantidadeForaDoMultiplo(banco, o)) ??
+    (jaPago ? null : faltaEnderecoDeEntrega(tiposDoOrcamento(o).includes('entregar'), o.endereco)) ??
     erroAgendamentoDoOrcamento(banco, o) ??
     (jaPago ? null : erroFreteDoOrcamento(banco, o)) ??
     erroClienteSemCadastro(parametros, o, true) ??
@@ -1791,7 +1792,9 @@ async function rotaEspecial(
             descontoTotal: Number(o.descontoTotal) || 0,
             valorFrete: Number(o.valorFrete) || 0,
             outrasDespesas: Number(o.outrasDespesas) || 0,
-            jaRecebido: o.status !== 'em_aberto' && !pedidoAguardandoPagamento(colecao(banco, 'pedidosVenda'), o),
+            // Recebido = virou pedido e não está mais aguardando pagamento. Perdido ou expirado não é "recebido".
+            jaRecebido: o.status === 'convertido' && !pedidoAguardandoPagamento(colecao(banco, 'pedidosVenda'), o),
+            foraDeVenda: !['em_aberto', 'convertido'].includes(String(o.status ?? 'em_aberto')),
             // Crédito do cliente (devoluções) que pode entrar como forma de pagamento.
             creditoDisponivel: creditoLiberado,
             // Crédito que veio de venda paga em forma mais cara que a negociada: não entra aqui.
@@ -1930,6 +1933,14 @@ async function rotaEspecial(
             ? Math.round(partesConferidas.reduce((s, p) => s + p.valorRecebido, 0) * 100) / 100
             : Number(corpo.valorRecebido) || totalPagamento
           if (forma === 'dinheiro' && valorRecebido + 0.0001 < totalPagamento) return { erro: 'Valor recebido menor que o total.', status: 400 }
+          // Pix sem o QR Code do banco (com o QR Code ligado): o caixa escreve o motivo, como a tela exige.
+          {
+            const temPix = forma === 'pix' || !!partesConferidas?.some((p) => p.forma === 'pix')
+            const temQrCode = !!corpo.pixCobrancaId || corpoPartes.some((p) => !!p.pixCobrancaId)
+            if (!peloVendedor && temPix && !temQrCode && situacaoDoPixNoCaixa(banco).ativo && String(corpo.pixSemQrMotivo ?? '').trim().length < 5) {
+              return { erro: 'Escreva por que o Pix foi recebido sem o QR Code (ex.: cliente pagou pela chave e o valor entrou no extrato).', status: 400 }
+            }
+          }
           // Dinheiro entra no turno do caixa de quem recebe: precisa ter turno aberto.
           const turno = forma === 'dinheiro' ? turnoAbertoDe(banco, String(usuario.id)) : turnoDasPartes
           if (forma === 'dinheiro' && !turno) {
@@ -2088,6 +2099,8 @@ async function rotaEspecial(
           // Frete fora do permitido: o vendedor corrige. Quem já pagou (Pix ou link) recebe assim mesmo.
           const recusaDaVenda = recusaDaVendaEmAberto(banco, o, usuario, !!(cobrancaPix || linkPago))
           if (recusaDaVenda) return recusaDaVenda
+          // Voltou do caixa por prazo e foi recebido direto no orçamento: o marcador antigo sai, como ao fechar.
+          delete o.voltouDoRecebimento
           o.status = 'convertido'
           o.pedidoVenda = gerarPedidoVenda(banco, o)
           const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === (o.pedidoVenda as { id: string }).id)!
@@ -2265,6 +2278,8 @@ async function rotaEspecial(
         if (semObservacao) return { erro: semObservacao, status: 400 }
         const foraDoMultiplo = erroQuantidadeForaDoMultiplo(banco, orcamento)
         if (foraDoMultiplo) return { erro: foraDoMultiplo, status: 400 }
+        const semEndereco = faltaEnderecoDeEntrega(tiposDoOrcamento(orcamento).includes('entregar'), orcamento.endereco)
+        if (semEndereco) return { erro: semEndereco, status: 400 }
         const semAgendamento = erroAgendamentoDoOrcamento(banco, orcamento)
         if (semAgendamento) return { erro: semAgendamento, status: 400 }
         const freteRecusado = erroFreteDoOrcamento(banco, orcamento)

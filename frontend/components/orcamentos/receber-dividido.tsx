@@ -286,6 +286,19 @@ export function ReceberDivididoDoVendedor({ detalhe, total, cartoes, clienteTef,
   async function comecar() {
     if (problemas.length || etapa !== 'montando') return
     setErro('')
+    // Antes de cobrar qualquer cartão: o orçamento salvo ainda tem o valor mostrado aqui?
+    if (partes.some((p) => p.forma !== 'pix')) {
+      try {
+        const atual = await clienteHttp.get<{ orcamento: OrcamentoRecebimento }>(`/receber-pagamento/orcamentos/${detalhe.id}`)
+        if (Math.round((atual.data.orcamento.total ?? 0) * 100) !== Math.round(total * 100)) {
+          setErro(`O orçamento foi alterado: o total agora é ${formatarMoeda(atual.data.orcamento.total ?? 0)}. Feche e abra o recebimento de novo. Nada foi cobrado.`)
+          return
+        }
+      } catch (falha: unknown) {
+        setErro(`${extrairMensagemApi(falha, 'Não foi possível conferir o orçamento antes de cobrar.')} Nada foi cobrado.`)
+        return
+      }
+    }
     setEtapa('cartoes')
     guardarAprovadas([])
     for (const [i, p] of partes.entries()) {

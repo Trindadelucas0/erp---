@@ -1418,7 +1418,7 @@ function ConteudoDaPagina() {
                         {erroReceber}
                       </p>
                     ) : null}
-                    {motivoBloqueio && !dividir ? (
+                    {motivoBloqueio && (!dividir || !problemasDividido.includes(motivoBloqueio)) ? (
                       <p className="text-sm text-destructive" role="alert">
                         Ainda não dá para receber: {motivoBloqueio}
                       </p>
