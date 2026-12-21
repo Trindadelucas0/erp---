@@ -19,7 +19,7 @@ import {
   type CurvaAbcd,
   type FiltrosSugestao,
 } from '@/lib/sugestao-compras'
-import { produtoDoItem, saldosDoProduto } from '@/lib/servidor/estoque'
+import { disponiveisDosProdutos, produtoDoItem } from '@/lib/servidor/estoque'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
 
 export class ErroSugestao extends Error {
@@ -62,9 +62,16 @@ export type LinhaSugestao = CalculoProduto & {
   diasEntrega: number
   origemDias: 'produto' | 'fornecedor' | 'tela'
   multiploCompra: number
+  permiteFracionado: boolean
+  /** Preço usado na conta: o último pago ao fornecedor principal; sem histórico, o custo médio. */
   custo: number
+  /** Custo médio do cadastro: preço de quem não tem compra anterior do produto. */
+  custoMedio: number
+  origemPreco: 'historico' | 'estoque'
   valorSugestao: number
   grupo: string
+  /** Fornecedores do cadastro do produto (o principal primeiro), com prazo e último preço pago. */
+  fornecedores: { id: string; nome: string; diasEntrega: number | null; ultimoPreco: number | null }[]
 }
 
 function normalizarFiltros(corpo: Record<string, unknown>): FiltrosSugestao {
@@ -76,6 +83,7 @@ function normalizarFiltros(corpo: Record<string, unknown>): FiltrosSugestao {
     diasCicloCompra: num(f.diasCicloCompra),
     percentualCrescimento: num(f.percentualCrescimento),
     quantidadeMeses: Math.round(num(f.quantidadeMeses)),
+    fornecedorIds: Array.isArray(f.fornecedorIds) ? f.fornecedorIds.map(String) : [],
     produtoIds: Array.isArray(f.produtoIds) ? f.produtoIds.map(String) : [],
     marcas: Array.isArray(f.marcas) ? f.marcas.map(String) : [],
     ordenacao: ORDENACOES_SUGESTAO.some((o) => o.valor === f.ordenacao) ? f.ordenacao : FILTROS_PADRAO.ordenacao,
@@ -145,7 +153,28 @@ function aReceberPorProduto(banco: Banco, status: Set<string> = STATUS_A_RECEBER
   return mapa
 }
 
-export function calcularSugestao(banco: Banco, filtros: FiltrosSugestao, hoje = new Date()) {
+/** Último preço pago por fornecedor e produto, numa passada só (chave "fornecedor|produto"). */
+function ultimosPrecos(banco: Banco): Map<string, number> {
+  const quando = (p: Registro) => String(p.aprovadoEm ?? p.createdAt ?? '')
+  const mapa = new Map<string, number>()
+  const pedidos = colecao(banco, 'pedidosCompra')
+    .filter((p) => STATUS_COM_PRECO.has(String(p.status)))
+    .sort((a, b) => quando(b).localeCompare(quando(a)))
+  for (const pc of pedidos) {
+    for (const item of (pc.itens as Record<string, unknown>[] | undefined) ?? []) {
+      const chave = `${pc.fornecedorPessoaId}|${item.produtoId}`
+      if (!mapa.has(chave) && num(item.precoUnitario) > 0) mapa.set(chave, num(item.precoUnitario))
+    }
+  }
+  return mapa
+}
+
+/**
+ * `paraSimular`: a tela recalcula ciclo e crescimento sem nova consulta, então precisa também
+ * dos produtos que hoje não têm sugestão ("somente com sugestão" vira filtro da tela). Só fica
+ * de fora o que não tem o que mostrar: sem venda no período, sem estoque e sem sugestão.
+ */
+export function calcularSugestao(banco: Banco, filtros: FiltrosSugestao, hoje = new Date(), paraSimular = false) {
   const problema = validarFiltros(filtros)
   if (problema) throw new ErroSugestao(problema)
   const diasUteis = diasUteisDoMes(hoje)
@@ -157,11 +186,13 @@ export function calcularSugestao(banco: Banco, filtros: FiltrosSugestao, hoje = 
   const vendas = vendasPorProduto(banco)
   const aReceber = aReceberPorProduto(banco)
   const emPedido = aReceberPorProduto(banco, STATUS_EM_PEDIDO)
-  const fornecedores = colecao(banco, 'fornecedores')
+  const fornecedorPorId = new Map(colecao(banco, 'fornecedores').map((f) => [String(f.id), f]))
   const nomeFornecedor = (id: unknown) => {
-    const f = fornecedores.find((x) => x.id === id)
+    const f = fornecedorPorId.get(String(id))
     return String(f?.nomeFantasia || f?.nome || '')
   }
+  const precos = ultimosPrecos(banco)
+  const disponiveis = disponiveisDosProdutos(banco, colecao(banco, 'produtos').map((p) => String(p.id)))
 
   // Curva ABC pelo faturamento do período, entre todos os produtos.
   const faturamento: Record<string, number> = {}
@@ -180,12 +211,13 @@ export function calcularSugestao(banco: Banco, filtros: FiltrosSugestao, hoje = 
     if (p.bloqueadoCompra === true) continue
     if (filtros.produtoIds.length && filtros.produtoIds.includes(id) === filtros.omitirProdutos) continue
     if (filtros.marcas.length && filtros.marcas.includes(marca) === filtros.omitirMarcas) continue
+    if (filtros.fornecedorIds.length && !filtros.fornecedorIds.includes(principal?.fornecedorPessoaId ? String(principal.fornecedorPessoaId) : 'sem')) continue
     const estoqueMinimo = numOuNull(p.estoqueMinimo)
     const estoqueMaximo = numOuNull(p.estoqueMaximo)
     if (filtros.somenteComMinimo && estoqueMinimo == null) continue
 
     // Dias de entrega: cadastro do produto → do fornecedor → da tela.
-    const fornecedor = fornecedores.find((f) => f.id === principal?.fornecedorPessoaId)
+    const fornecedor = fornecedorPorId.get(String(principal?.fornecedorPessoaId ?? ''))
     let diasEntrega = filtros.diasEntregaFornecedor
     let origemDias: LinhaSugestao['origemDias'] = 'tela'
     if (filtros.usarDiasDoCadastro) {
@@ -196,7 +228,8 @@ export function calcularSugestao(banco: Banco, filtros: FiltrosSugestao, hoje = 
     }
     const multiploCompra = Math.max(1, num(p.multiploCompra) || num(principal?.fatorConversao) || 1)
     const vendasPorMes = vendas.qtd.get(id) ?? {}
-    const disponivel = saldosDoProduto(banco, id).qtdDisponivel
+    const disponivel = disponiveis.get(id) ?? 0
+    const permiteFracionado = p.permiteVendaFracionada === true
     const calculo = calcularProduto(
       {
         vendasPorMes,
@@ -208,7 +241,7 @@ export function calcularSugestao(banco: Banco, filtros: FiltrosSugestao, hoje = 
         estoqueMaximo,
         diasEntrega,
         multiploCompra,
-        permiteFracionado: p.permiteVendaFracionada === true,
+        permiteFracionado,
       },
       filtros,
       meses,
@@ -216,10 +249,26 @@ export function calcularSugestao(banco: Banco, filtros: FiltrosSugestao, hoje = 
       mesCorrente
     )
     if (filtros.somenteComVendas && ![...periodo].some((m) => (vendasPorMes[m] ?? 0) > 0)) continue
-    if (filtros.somenteComSugestao && calculo.sugestao <= 0) continue
+    if (paraSimular) {
+      if (calculo.sugestao <= 0 && calculo.mediaMensal <= 0 && disponivel <= 0) continue
+    } else if (filtros.somenteComSugestao && calculo.sugestao <= 0) continue
 
-    const custo = num(p.precoCusto)
+    // Mesmo preço que o pedido vai usar: o último pago ao fornecedor principal; sem histórico, o custo médio.
+    const ultimoPago = principal ? precos.get(`${principal.fornecedorPessoaId}|${id}`) : undefined
+    const custo = ultimoPago ?? num(p.precoCusto)
     const fornecedorNome = principal ? String(principal.fornecedorNome ?? '') || nomeFornecedor(principal.fornecedorPessoaId) : ''
+    const fornecedoresDaLinha = fornecedoresDoProduto
+      .filter((f) => f.fornecedorPessoaId && fornecedorPorId.get(String(f.fornecedorPessoaId))?.ativo !== false)
+      .map((f) => {
+        const cadastro = fornecedorPorId.get(String(f.fornecedorPessoaId))
+        const prazo = numOuNull(cadastro?.prazoEntregaDias)
+        return {
+          id: String(f.fornecedorPessoaId),
+          nome: String(f.fornecedorNome ?? '') || nomeFornecedor(f.fornecedorPessoaId),
+          diasEntrega: prazo != null && prazo > 0 ? prazo : null,
+          ultimoPreco: precos.get(`${f.fornecedorPessoaId}|${id}`) ?? null,
+        }
+      })
     itens.push({
       ...calculo,
       produtoId: id,
@@ -241,7 +290,11 @@ export function calcularSugestao(banco: Banco, filtros: FiltrosSugestao, hoje = 
       diasEntrega,
       origemDias,
       multiploCompra,
+      permiteFracionado,
       custo,
+      custoMedio: num(p.precoCusto),
+      origemPreco: ultimoPago != null ? 'historico' : 'estoque',
+      fornecedores: fornecedoresDaLinha,
       valorSugestao: Math.round(calculo.sugestao * custo * 100) / 100,
       grupo: filtros.agrupador === 'marca' ? marca || 'Sem marca' : filtros.agrupador === 'fornecedor' ? fornecedorNome || 'Sem fornecedor' : '',
     })
@@ -268,15 +321,23 @@ export function calcularSugestao(banco: Banco, filtros: FiltrosSugestao, hoje = 
 function gerarPedido(banco: Banco, corpo: Record<string, unknown>, usuario: Registro) {
   const fornecedor = colecao(banco, 'fornecedores').find((f) => f.id === corpo.fornecedorId)
   if (!fornecedor) throw new ErroSugestao('Escolha o fornecedor para gerar o pedido de compra.')
-  const pedidos = Array.isArray(corpo.itens) ? (corpo.itens as { produtoId?: unknown; quantidade?: unknown }[]) : []
+  const nomeDoFornecedor = String(fornecedor.nomeFantasia || fornecedor.nome || '')
+  if (fornecedor.ativo === false) throw new ErroSugestao(`${nomeDoFornecedor} está inativo: escolha outro fornecedor.`, 409)
+  // O mesmo produto duas vezes vira uma linha só, com as quantidades somadas.
+  const porProduto = new Map<string, number>()
+  for (const pedido of Array.isArray(corpo.itens) ? (corpo.itens as { produtoId?: unknown; quantidade?: unknown }[]) : []) {
+    const quantidade = num(pedido.quantidade)
+    if (quantidade > 0) porProduto.set(String(pedido.produtoId), (porProduto.get(String(pedido.produtoId)) ?? 0) + quantidade)
+  }
   const itens: Record<string, unknown>[] = []
   let comUltimoPreco = 0
-  for (const pedido of pedidos) {
-    const quantidade = num(pedido.quantidade)
-    if (quantidade <= 0) continue
-    const p = colecao(banco, 'produtos').find((x) => x.id === pedido.produtoId)
+  for (const [produtoId, quantidade] of porProduto) {
+    const p = colecao(banco, 'produtos').find((x) => String(x.id) === produtoId)
     if (!p) throw new ErroSugestao('Algum produto da sugestão não existe mais. Calcule de novo.', 404)
     if (p.bloqueadoCompra === true) throw new ErroSugestao(`${p.nomeVenda} está bloqueado para compra.`, 409)
+    if (p.permiteVendaFracionada !== true && !Number.isInteger(quantidade)) {
+      throw new ErroSugestao(`${p.nomeVenda} não aceita quantidade quebrada (${String(quantidade).replace('.', ',')}). Informe um número inteiro.`)
+    }
     const doFornecedor = ((p.fornecedores as Record<string, unknown>[] | undefined) ?? []).find((f) => f.fornecedorPessoaId === fornecedor.id)
     // Preço: o último pago a este fornecedor; sem histórico com ele, o custo médio do produto.
     const ultimo = ultimoPrecoDoFornecedor(banco, fornecedor.id, p.id)
@@ -302,7 +363,7 @@ function gerarPedido(banco: Banco, corpo: Record<string, unknown>, usuario: Regi
       totalLiquido: total,
     })
   }
-  if (!itens.length) throw new ErroSugestao('Selecione pelo menos um item com quantidade para comprar.')
+  if (!itens.length) throw new ErroSugestao(`Selecione pelo menos um item com quantidade para comprar de ${nomeDoFornecedor}.`)
   const lista = colecao(banco, 'pedidosCompra')
   const numero = proximoNumero(banco, 'pedidosCompra', lista)
   const totalPedido = Math.round(itens.reduce((s, i) => s + Number(i.total), 0) * 100) / 100
@@ -345,9 +406,45 @@ function gerarPedido(banco: Banco, corpo: Record<string, unknown>, usuario: Regi
   }
 }
 
+/** Ações que só leem (a rota não precisa gravar o banco). */
+export const ACOES_DE_LEITURA_DA_SUGESTAO = new Set(['calcular', 'opcoes', 'buscar-produtos'])
+
+/** Listas pequenas para os filtros da tela: fornecedores ativos e marcas dos produtos. */
+function opcoesDosFiltros(banco: Banco) {
+  const texto = (a: string, b: string) => a.localeCompare(b, 'pt-BR', { numeric: true })
+  const produtos = colecao(banco, 'produtos')
+  return {
+    fornecedores: colecao(banco, 'fornecedores')
+      .filter((f) => f.ativo !== false)
+      .map((f) => ({ id: String(f.id), nome: String(f.nomeFantasia || f.nome || '') }))
+      .sort((a, b) => texto(a.nome, b.nome)),
+    marcas: [...new Set(produtos.map((p) => String(p.marca ?? '')).filter(Boolean))].sort(texto),
+  }
+}
+
+/** Busca de produto para o filtro (nome, código ou código de barras), no máximo 30. */
+function buscarProdutos(banco: Banco, corpo: Record<string, unknown>) {
+  const termo = String(corpo.busca ?? '').trim().toLowerCase()
+  if (termo.length < 2) return { produtos: [] }
+  const produtos = colecao(banco, 'produtos')
+    .filter((p) => p.bloqueadoCompra !== true && [p.sku, p.nomeVenda, p.nomeCompra, p.codigoBarras].some((v) => String(v ?? '').toLowerCase().includes(termo)))
+    .slice(0, 30)
+    .map((p) => ({ id: String(p.id), rotulo: `${p.sku ?? ''} · ${p.nomeVenda ?? ''}${p.ativo === false ? ' (inativo)' : ''}` }))
+  return { produtos }
+}
+
 export function tratarSugestaoCompras(banco: Banco, metodo: string, segmentos: string[], corpo: Record<string, unknown>, usuario: Registro): Resposta {
   const acao = segmentos[1]
-  if (metodo === 'POST' && acao === 'calcular') return { corpo: calcularSugestao(banco, normalizarFiltros(corpo)) }
-  if (metodo === 'POST' && acao === 'pedido') return { corpo: gerarPedido(banco, corpo, usuario), status: 201 }
+  if (metodo === 'POST' && acao === 'calcular') return { corpo: calcularSugestao(banco, normalizarFiltros(corpo), new Date(), corpo.paraSimular === true) }
+  if (metodo === 'POST' && acao === 'opcoes') return { corpo: opcoesDosFiltros(banco) }
+  if (metodo === 'POST' && acao === 'buscar-produtos') return { corpo: buscarProdutos(banco, corpo) }
+  if (metodo === 'POST' && acao === 'pedido') {
+    // Vários fornecedores de uma vez: ou todos os pedidos são criados, ou nenhum.
+    if (Array.isArray(corpo.pedidos)) {
+      if (!corpo.pedidos.length) throw new ErroSugestao('Selecione pelo menos um item com quantidade para comprar.')
+      return { corpo: { pedidos: (corpo.pedidos as Record<string, unknown>[]).map((p) => gerarPedido(banco, p, usuario).pedido) }, status: 201 }
+    }
+    return { corpo: gerarPedido(banco, corpo, usuario), status: 201 }
+  }
   throw new ErroSugestao('Rota da sugestão de compras não encontrada.', 404)
 }

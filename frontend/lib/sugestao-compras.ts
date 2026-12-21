@@ -5,7 +5,7 @@
  *  1. Média mensal de saídas = vendas (menos devoluções) nos meses escolhidos ÷ nº de meses
  *     (só meses fechados). Produto bloqueado para compra fica de fora.
  *  2. Ajuste de crescimento: média × (1 + % crescimento).
- *  3. Demanda diária = média ajustada ÷ dias úteis do mês atual.
+ *  3. Demanda diária = média ajustada ÷ 30 (dias corridos: os prazos da tela são corridos).
  *  4. Necessidade = demanda diária × (dias de entrega do fornecedor + dias de segurança + dias do ciclo).
  *  5. Estoque projetado = disponível (físico − reservado em pedidos de venda) + a receber
  *     (pedidos de compra enviados/aprovados/parciais ainda não recebidos).
@@ -79,6 +79,8 @@ export type FiltrosSugestao = {
   usarDiasDoCadastro: boolean
   tipoSugestao: TipoSugestao
   fornecedorPedidoId: string
+  /** Fornecedor principal do produto; 'sem' = produtos sem fornecedor. Vazio = todos. */
+  fornecedorIds: string[]
   produtoIds: string[]
   omitirProdutos: boolean
   marcas: string[]
@@ -104,6 +106,7 @@ export const FILTROS_PADRAO: FiltrosSugestao = {
   usarDiasDoCadastro: true,
   tipoSugestao: 'media',
   fornecedorPedidoId: '',
+  fornecedorIds: [],
   produtoIds: [],
   omitirProdutos: false,
   marcas: [],
@@ -192,6 +195,9 @@ export type CalculoProduto = {
   motivo: string
 }
 
+/** Dias corridos de um mês, para passar a média mensal para venda por dia. */
+export const DIAS_DO_MES = 30
+
 const arred = (v: number, casas = 3) => Math.round(v * 10 ** casas) / 10 ** casas
 
 /** Arredonda a sugestão para cima no múltiplo de compra (e para inteiro, se não fraciona). */
@@ -220,7 +226,8 @@ export function calcularProduto(
   }
   const mediaMensal = qtdMeses ? total / qtdMeses : 0
   const mediaAjustada = mediaMensal * (1 + f.percentualCrescimento / 100)
-  const demandaDiaria = diasUteis.doMes > 0 ? mediaAjustada / diasUteis.doMes : 0
+  // Entrega, segurança e ciclo são dias corridos: a venda por dia também (mês de 30 dias).
+  const demandaDiaria = mediaAjustada / DIAS_DO_MES
   const necessidade = demandaDiaria * (e.diasEntrega + f.diasSeguranca + f.diasCicloCompra)
   const projetado = e.disponivel + e.aReceber
   const min = e.estoqueMinimo
@@ -259,7 +266,7 @@ export function calcularProduto(
     projetado: arred(projetado),
     alvo: arred(alvo),
     sugestao,
-    coberturaDias: demandaDiaria > 0 ? Math.max(0, Math.floor(projetado / demandaDiaria)) : null,
+    coberturaDias: demandaDiaria > 0 ? Math.max(0, Math.floor(arred(projetado / demandaDiaria, 6))) : null,
     ruptura: e.disponivel <= 0 && mediaMensal > 0,
     motivo,
   }
@@ -288,12 +295,50 @@ export function curvaAbc(faturamentoPorId: Record<string, number>): Record<strin
 
 /** Confere os filtros numéricos. Devolve o erro em texto ou ''. */
 export function validarFiltros(f: FiltrosSugestao): string {
-  const inteiro = (v: number, min: number, max: number) => Number.isFinite(v) && v >= min && v <= max
-  if (!inteiro(f.diasEntregaFornecedor, 0, 365)) return 'Dias de entrega do fornecedor: de 0 a 365.'
-  if (!inteiro(f.diasSeguranca, 0, 365)) return 'Dias de segurança: de 0 a 365.'
-  if (!inteiro(f.diasCicloCompra, 1, 365)) return 'Dias do ciclo de compra: de 1 a 365.'
-  if (!inteiro(f.percentualCrescimento, -100, 500)) return '% de crescimento: de −100 a 500.'
-  if (f.selecaoMeses === 'sequenciais' && !inteiro(f.quantidadeMeses, 1, 24)) return 'Meses para a média: de 1 a 24.'
+  const inteiro = (v: number, min: number, max: number) => Number.isInteger(v) && v >= min && v <= max
+  const numero = (v: number, min: number, max: number) => Number.isFinite(v) && v >= min && v <= max
+  if (!inteiro(f.diasEntregaFornecedor, 0, 365)) return 'Dias de entrega do fornecedor: número inteiro de 0 a 365.'
+  if (!inteiro(f.diasSeguranca, 0, 365)) return 'Dias de segurança: número inteiro de 0 a 365.'
+  if (!inteiro(f.diasCicloCompra, 1, 365)) return 'Dias do ciclo de compra: número inteiro de 1 a 365.'
+  if (!numero(f.percentualCrescimento, -100, 500)) return '% de crescimento: de −100 a 500.'
+  if (f.selecaoMeses === 'sequenciais' && !inteiro(f.quantidadeMeses, 1, 24)) return 'Meses para a média: número inteiro de 1 a 24.'
   if (f.selecaoMeses === 'manuais' && !f.mesesManuais.length) return 'Escolha pelo menos um mês para a média.'
   return ''
+}
+
+// ─── Tela: situação do item e quantidade digitada ───────────────────────────
+
+export type SituacaoItem = 'comprar_agora' | 'neste_ciclo' | 'em_dia' | 'parado'
+
+export const SITUACOES: { valor: SituacaoItem; rotulo: string; ajuda: string }[] = [
+  { valor: 'comprar_agora', rotulo: 'Comprar agora', ajuda: 'Em ruptura ou acaba antes de a compra chegar' },
+  { valor: 'neste_ciclo', rotulo: 'Comprar neste ciclo', ajuda: 'Cobertura abaixo do alvo' },
+  { valor: 'em_dia', rotulo: 'Em dia', ajuda: 'O estoque cobre o período' },
+  { valor: 'parado', rotulo: 'Parado com estoque', ajuda: 'Não vendeu no período e tem saldo: não comprar' },
+]
+
+/** Em qual fila o produto cai, pela urgência da compra. */
+export function situacaoDoItem(i: { sugestao: number; ruptura: boolean; coberturaDias: number | null; diasEntrega: number; mediaMensal: number; disponivel: number }): SituacaoItem {
+  if (i.sugestao > 0) return i.ruptura || (i.coberturaDias != null && i.coberturaDias < i.diasEntrega) ? 'comprar_agora' : 'neste_ciclo'
+  return i.mediaMensal <= 0 && i.disponivel > 0 ? 'parado' : 'em_dia'
+}
+
+/**
+ * Quantidade digitada no padrão brasileiro: "1.200" = mil e duzentos, "1.200,5" = 1200,5,
+ * "2,5" = 2,5. Sem vírgula, o ponto só é milhar quando separa grupos de 3 dígitos
+ * ("2.5" continua 2,5). Inválido ou vazio = 0.
+ */
+export function lerQuantidade(texto: unknown): number {
+  const t = String(texto ?? '').trim()
+  if (!t) return 0
+  const limpo = t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : /^\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '') : t
+  const n = Number(limpo)
+  return Number.isFinite(n) && n > 0 ? n : 0
+}
+
+/** A quantidade fecha caixas inteiras do múltiplo de compra? */
+export function fechaNoMultiplo(quantidade: number, multiplo: number): boolean {
+  if (!(multiplo > 1) || quantidade <= 0) return true
+  const caixas = quantidade / multiplo
+  return Math.abs(caixas - Math.round(caixas)) < 1e-6
 }

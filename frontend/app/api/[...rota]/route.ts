@@ -196,7 +196,7 @@ import {
 } from '@/lib/servidor/protecao-login'
 import { limparRegraPremiacao, validarRegraPremiacao } from '@/lib/rh/premiacoes'
 import { ErroNcm, conferirNcmDoProduto, garantirNcmsDosProdutos, tratarNcms } from '@/lib/servidor/ncms'
-import { ErroSugestao, tratarSugestaoCompras } from '@/lib/servidor/sugestao-compras'
+import { ACOES_DE_LEITURA_DA_SUGESTAO, ErroSugestao, tratarSugestaoCompras } from '@/lib/servidor/sugestao-compras'
 import { ErroCompras, STATUS_COMPROMETIDO, completarPedidoCompra, conferirAprovacaoPedido, tratarConfigCompras } from '@/lib/servidor/compras-gestao'
 import { rotuloStatusUi } from '@/lib/status-pedido-compra'
 import { pedidosComEsperaVencida, semValorParaReceber, voltarPedidosComEsperaVencida, voltouDoCaixaPorPrazo } from '@/lib/servidor/espera-pagamento'
@@ -2946,7 +2946,7 @@ async function rotear(
   if (segmentos[0] === 'sugestao-compras') {
     try {
       const resposta =
-        segmentos[1] === 'calcular'
+        ACOES_DE_LEITURA_DA_SUGESTAO.has(segmentos[1] ?? '')
           ? tratarSugestaoCompras(await lerBanco(), req.method, segmentos, corpo, usuario)
           : await alterarBanco((b) => tratarSugestaoCompras(b, req.method, segmentos, corpo, usuario))
       return json(resposta.corpo, resposta.status ?? 200)

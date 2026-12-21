@@ -4,6 +4,9 @@ import {
   arredondarCompra,
   calcularProduto,
   curvaAbc,
+  fechaNoMultiplo,
+  lerQuantidade,
+  situacaoDoItem,
   diasUteisDoMes,
   ordenarItens,
   ultimosMesesFechados,
@@ -47,19 +50,19 @@ describe('calendário', () => {
 })
 
 describe('cálculo da sugestão', () => {
-  it('média de saídas: média 50/mês → 2,5/dia útil × 20 dias = 50; projetado 10 → compra 40', () => {
+  it('média de saídas em dias corridos: média 50/mês → 1,67/dia × 20 dias = 33,3; projetado 10 → compra 24', () => {
     const c = calcularProduto(base, filtros(), MESES, dias, null)
     expect(c.mediaMensal).toBe(50)
-    expect(c.demandaDiaria).toBe(2.5)
-    expect(c.necessidade).toBe(50)
-    expect(c.sugestao).toBe(40)
-    expect(c.coberturaDias).toBe(4)
+    expect(c.demandaDiaria).toBe(1.6667)
+    expect(c.necessidade).toBe(33.333)
+    expect(c.sugestao).toBe(24)
+    expect(c.coberturaDias).toBe(6)
   })
   it('crescimento de 20% aumenta a necessidade', () => {
-    expect(calcularProduto(base, filtros('media', { percentualCrescimento: 20 }), MESES, dias, null).sugestao).toBe(50)
+    expect(calcularProduto(base, filtros('media', { percentualCrescimento: 20 }), MESES, dias, null).sugestao).toBe(30)
   })
   it('a receber desconta da compra', () => {
-    expect(calcularProduto({ ...base, aReceber: 25 }, filtros(), MESES, dias, null).sugestao).toBe(15)
+    expect(calcularProduto({ ...base, aReceber: 10 }, filtros(), MESES, dias, null).sugestao).toBe(14)
   })
   it('mês atual entra projetado pelos dias úteis', () => {
     // 30 vendidos em 10 de 20 dias úteis → 60 projetados; média (50+60+40+... ) = (50+60+40+60)/4 = 52,5
@@ -68,7 +71,7 @@ describe('cálculo da sugestão', () => {
   it('tipos com mínimo e máximo', () => {
     expect(calcularProduto(base, filtros('minimo'), MESES, dias, null).sugestao).toBe(20)
     expect(calcularProduto(base, filtros('maximo'), MESES, dias, null).sugestao).toBe(70)
-    expect(calcularProduto(base, filtros('media_ou_maximo_menor'), MESES, dias, null).sugestao).toBe(40)
+    expect(calcularProduto(base, filtros('media_ou_maximo_menor'), MESES, dias, null).sugestao).toBe(24)
     expect(calcularProduto(base, filtros('media_ou_maximo_maior'), MESES, dias, null).sugestao).toBe(70)
     expect(calcularProduto({ ...base, estoqueMinimo: 70 }, filtros('media_ou_minimo_maior'), MESES, dias, null).sugestao).toBe(60)
   })
@@ -112,5 +115,42 @@ describe('arredondamento e curva', () => {
     expect(validarFiltros({ ...FILTROS_PADRAO, diasCicloCompra: 0 })).toMatch(/ciclo/)
     expect(validarFiltros({ ...FILTROS_PADRAO, selecaoMeses: 'manuais', mesesManuais: [] })).toMatch(/mês/)
     expect(validarFiltros(FILTROS_PADRAO)).toBe('')
+    expect(validarFiltros({ ...FILTROS_PADRAO, quantidadeMeses: 2.5 })).toMatch(/inteiro/)
+    expect(validarFiltros({ ...FILTROS_PADRAO, diasSeguranca: NaN })).toMatch(/segurança/)
+  })
+})
+
+describe('tela: situação, quantidade digitada e caixa', () => {
+  it('a venda por dia não depende dos dias úteis do mês (mês de 30 dias corridos)', () => {
+    const a = calcularProduto(base, filtros(), MESES, { doMes: 20, corridos: 10 }, null)
+    const b = calcularProduto(base, filtros(), MESES, { doMes: 23, corridos: 2 }, null)
+    expect(a.sugestao).toBe(b.sugestao)
+    // Ciclo de 30 dias sem entrega nem segurança = uma média mensal.
+    const mes = calcularProduto({ ...base, disponivel: 0, diasEntrega: 0 }, filtros('media', { diasSeguranca: 0, diasCicloCompra: 30 }), MESES, dias, null)
+    expect(mes.necessidade).toBe(50)
+  })
+  it('fila pela urgência', () => {
+    const item = { sugestao: 10, ruptura: false, coberturaDias: 20 as number | null, diasEntrega: 7, mediaMensal: 30, disponivel: 20 }
+    expect(situacaoDoItem(item)).toBe('neste_ciclo')
+    expect(situacaoDoItem({ ...item, coberturaDias: 5 })).toBe('comprar_agora')
+    expect(situacaoDoItem({ ...item, ruptura: true })).toBe('comprar_agora')
+    expect(situacaoDoItem({ ...item, sugestao: 0 })).toBe('em_dia')
+    expect(situacaoDoItem({ ...item, sugestao: 0, mediaMensal: 0, coberturaDias: null })).toBe('parado')
+    expect(situacaoDoItem({ ...item, sugestao: 0, mediaMensal: 0, disponivel: 0, coberturaDias: null })).toBe('em_dia')
+  })
+  it('quantidade digitada no padrão brasileiro', () => {
+    expect(lerQuantidade('1.200')).toBe(1200)
+    expect(lerQuantidade('1.200,5')).toBe(1200.5)
+    expect(lerQuantidade('2,5')).toBe(2.5)
+    expect(lerQuantidade('2.5')).toBe(2.5)
+    expect(lerQuantidade('12')).toBe(12)
+    expect(lerQuantidade('')).toBe(0)
+    expect(lerQuantidade('1,2,3')).toBe(0)
+  })
+  it('caixa fechada do múltiplo de compra', () => {
+    expect(fechaNoMultiplo(24, 12)).toBe(true)
+    expect(fechaNoMultiplo(30, 12)).toBe(false)
+    expect(fechaNoMultiplo(7, 1)).toBe(true)
+    expect(fechaNoMultiplo(1.5, 0.5)).toBe(true)
   })
 })
