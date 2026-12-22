@@ -32,7 +32,7 @@ import { ATIVIDADES_DO_DEPOSITO, rotuloAtividade, type AtividadeLogistica } from
 import { atividadesDaPessoa, atividadesDoCargo } from '@/lib/servidor/funcoes-logistica'
 import { faltaDeEstoque, itensQueSaem, saldosDoProduto } from '@/lib/servidor/estoque'
 import { itensPorSeparar, textoPorSeparar } from '@/lib/servidor/cobertura-separacao'
-import { aoGuardarDevolucao, reencaminharGuardaDaDevolucao } from '@/lib/servidor/devolucoes'
+import { aoGuardarDevolucao, pendenciaDaGuardaComProblema, reencaminharGuardaDaDevolucao } from '@/lib/servidor/devolucoes'
 import { validarQualidade } from '@/lib/devolucoes'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { acharPedidoDaLogistica, pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
@@ -45,6 +45,8 @@ import {
   enderecoControlado,
   idDoEndereco,
   moverSaldo,
+  saldoForaDeUso,
+  saldoNoEndereco,
   talvezRepor,
 } from '@/lib/servidor/estoque-enderecos'
 import { criarRestoDaGuarda, lerQuantidadeExecutada, MOVEM_SALDO, problemaDaQuantidadePedida } from '@/lib/servidor/quantidade-requisicao'
@@ -315,6 +317,7 @@ export function criarOrdensDoItem(
   const prioridade = prioridadeDaSeparacao(modalidade, horaParaPrioridade(pedido),regrasConvocacaoDe(banco).prioridadeSeparacao)
   const criadas: Registro[] = []
   for (const parte of alocarSeparacao(banco, produto, quantidade)) {
+    const parado = parte.semSaldo && produto?.id ? saldoForaDeUso(banco, String(produto.id)) : ''
     const req: Registro = {
       id: novoId(),
       numero: proximoNumero(banco, 'requisicoes', requisicoes),
@@ -338,6 +341,7 @@ export function criarOrdensDoItem(
       observacao:
         `Pedido nº ${pedido.numero} — ${pedido.clienteNome ?? ''} (${modalidade === 'entregar' ? 'entrega' : modalidade === 'no_ato' ? 'no ato' : 'retirada'}).` +
         (parte.semSaldo ? ' Sem saldo nos endereços: procure na área de recebimento.' : '') +
+        (parado ? ` Há saldo em endereço bloqueado ou inativo (${parado}): libere em Endereços WMS ou mova a mercadoria.` : '') +
         (observacaoExtra ? ` ${observacaoExtra}` : ''),
       eventos: [],
       createdAt: agora(),
@@ -836,6 +840,13 @@ export function tratarRequisicoes(
       if (r.devolucaoId && !r.qualidade) {
         throw new ErroLogistica('Mercadoria de devolução: registre a conferência de qualidade (condição e foto) antes de concluir.', 409)
       }
+      const comProblema = r.devolucaoId ? pendenciaDaGuardaComProblema(banco, r) : null
+      if (comProblema && !comProblema.trocou) throw new ErroLogistica(comProblema.aviso, 409)
+      if (comProblema) {
+        // Não conclui ainda, mas grava o destino novo: a tela pede o endereço dele.
+        r.updatedAt = agora()
+        return { corpo: { requisicao: paraTela(banco, r), aviso: comProblema.aviso } }
+      }
       if (!paraTela(banco, r).conferenciaOk) {
         throw new ErroLogistica(
           r.tipoOperacao !== 'separacao'
@@ -880,6 +891,10 @@ export function tratarRequisicoes(
         const lida = lerQuantidadeExecutada(banco, r, valor)
         if ('problema' in lida) throw new ErroLogistica(lida.problema, 409)
         r.qtdExecutada = lida.quantidade
+        // Saldo do sistema na hora da contagem: o que sair ou entrar até concluir não vira diferença.
+        if (r.tipoOperacao === 'inventario' && r.produtoId && r.origemCodigo) {
+          r.saldoNaContagem = saldoNoEndereco(banco, String(r.produtoId), String(r.origemCodigo))
+        }
         r.conferidoQuantidadeEm = agora()
       } else {
         throw new ErroLogistica('Etapa de conferência desconhecida.')

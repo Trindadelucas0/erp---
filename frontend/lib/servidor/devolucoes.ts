@@ -31,7 +31,7 @@ import { movimentar, produtoDoItem } from '@/lib/servidor/estoque'
 import { lancarDevolucaoNoFinanceiro } from '@/lib/servidor/financeiro-vendas'
 import { gerarNotaDeDevolucao } from '@/lib/servidor/notas-fiscais'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
-import { areaDoTipo, tipoDoEndereco } from '@/lib/servidor/caminho-wms'
+import { areaDoTipo, areaForaDaVenda, tipoDoEndereco } from '@/lib/servidor/caminho-wms'
 import { sugerirEnderecoGuarda } from '@/lib/servidor/wms-operacoes'
 import { ajustarSeparacaoAposDevolucao } from '@/lib/servidor/logistica'
 import { ehPedidoDividido } from '@/lib/pedido-dividido'
@@ -200,7 +200,7 @@ export function destinoDaMercadoriaDevolvida(
       : {
           endereco: null,
           regra: 'avaria_sem_area',
-          motivo: `Mercadoria com problema (${rotuloCondicao(condicao)}), mas não há endereço do tipo Avaria cadastrado em Endereços WMS: separe a mercadoria e escolha o destino na ordem.`,
+          motivo: `Mercadoria com problema (${rotuloCondicao(condicao)}), mas não há endereço do tipo Avaria cadastrado em Endereços WMS: deixe a mercadoria separada, cadastre o endereço e conclua a guarda depois.`,
         }
   }
   if (!produto) return { endereco: null, regra: 'nenhum', motivo: 'Produto sem cadastro: escolha o destino na ordem.' }
@@ -219,7 +219,17 @@ export function reencaminharGuardaDaDevolucao(banco: Banco, requisicao: Registro
   if ((condicao !== 'perfeita') === estaNaAvaria) return ''
   const produto = colecao(banco, 'produtos').find((p) => p.id === requisicao.produtoId)
   const novo = destinoDaMercadoriaDevolvida(banco, produto, Number(requisicao.quantidade) || 1, condicao)
-  if (!novo.endereco) return novo.motivo
+  if (!novo.endereco) {
+    // Com problema e sem área de avaria: não pode ficar com o destino de venda.
+    if (condicao !== 'perfeita' && !areaForaDaVenda(tipoDoEndereco(banco, requisicao.destinoCodigo))) {
+      requisicao.destinoCodigo = null
+      requisicao.destinoEnderecoId = null
+      requisicao.destinoSugerido = novo.regra
+      requisicao.conferidoDestinoEm = null
+      requisicao.conferidoDestinoValor = null
+    }
+    return novo.motivo
+  }
   const anterior = requisicao.destinoCodigo ? String(requisicao.destinoCodigo) : 'sem destino'
   requisicao.destinoCodigo = novo.endereco
   requisicao.destinoEnderecoId = codigoEnderecoWms(banco, novo.endereco)
@@ -230,6 +240,21 @@ export function reencaminharGuardaDaDevolucao(banco: Banco, requisicao: Registro
   const aviso = `Destino trocado de ${anterior} para ${novo.endereco}. ${novo.motivo}`
   requisicao.observacao = [requisicao.observacao, aviso].filter(Boolean).join(' ')
   return aviso
+}
+
+/**
+ * Na hora de concluir a guarda: mercadoria com problema só termina na área de avaria (ou
+ * quarentena); em outro lugar voltaria a ser vendida. Devolve null quando pode concluir.
+ * `trocou`: a área foi cadastrada depois e a ordem ganhou destino, falta bipar o endereço.
+ */
+export function pendenciaDaGuardaComProblema(banco: Banco, r: Registro): { trocou: boolean; aviso: string } | null {
+  const condicao = (r.qualidade as ConferenciaQualidade | undefined)?.condicao
+  const naArea = () => areaForaDaVenda(tipoDoEndereco(banco, r.destinoCodigo))
+  if (!condicao || condicao === 'perfeita' || naArea()) return null
+  const aviso = reencaminharGuardaDaDevolucao(banco, r)
+  return naArea()
+    ? { trocou: true, aviso: `Mercadoria com problema: leve para ${r.destinoCodigo} e confira o endereço de destino antes de concluir.` }
+    : { trocou: false, aviso }
 }
 
 /** Uma requisição de guardar por item devolvido; quem deu a baixa não pode guardar. */

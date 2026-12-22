@@ -12,7 +12,7 @@
  */
 import { colecao, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { idDoPedidoDeVenda, pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
-import { areasEspeciais, bloqueadoEmAreas } from '@/lib/servidor/caminho-wms'
+import { areaForaDaVenda, areasEspeciais, bloqueadoEmAreas, comProblemaAGuardar } from '@/lib/servidor/caminho-wms'
 import { ehEncomenda, normalizarCodigo } from '@/lib/logistica'
 
 export type TipoMovimento = 'venda' | 'devolucao_venda' | 'ajuste' | 'compra'
@@ -259,10 +259,10 @@ export function disponiveisDosProdutos(banco: Banco, produtoIds: Iterable<string
     const areas = areasEspeciais(banco)
     if (areas.size) {
       for (const s of colecao(banco, 'saldosEndereco')) {
-        const tipo = areas.get(normalizarCodigo(s.endereco))
-        if (tipo === 'avaria' || tipo === 'quarentena') somar(s.produtoId, s.quantidade)
+        if (areaForaDaVenda(areas.get(normalizarCodigo(s.endereco)))) somar(s.produtoId, s.quantidade)
       }
     }
+    for (const [id, quantidade] of comProblemaAGuardar(banco)) somar(id, quantidade)
   }
   const disponiveis = new Map<string, number>()
   for (const p of colecao(banco, 'produtos')) {

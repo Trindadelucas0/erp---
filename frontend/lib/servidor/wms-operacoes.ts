@@ -174,9 +174,9 @@ export function pendenteDeGuarda(banco: Banco, produto: Registro): number {
   const linha = linhaDoProduto(banco, produto)
   let emGuarda = 0
   for (const r of colecao(banco, 'requisicoes')) {
-    // A volta de separação cancelada devolve o que está "em expedição", não o "sem endereço".
-    if (r.tipoOperacao !== 'armazenagem' || r.produtoId !== produto.id || r.voltaDeSeparacaoId) continue
-    if (REQ_ATIVAS.includes(String(r.status))) emGuarda += Number(r.quantidade) || 0
+    // Vale também a volta de separação cancelada ou reduzida: o que ela leva já não conta como "em expedição".
+    if (r.tipoOperacao !== 'armazenagem' || r.produtoId !== produto.id) continue
+    if (REQ_ATIVAS.includes(String(r.status)) || r.status === 'bloqueada') emGuarda += Number(r.quantidade) || 0
   }
   return arredQtd(Math.max(0, linha.semEndereco - emGuarda))
 }

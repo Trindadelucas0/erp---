@@ -88,11 +88,13 @@ function ConteudoExecutar() {
     setOcupado(nome)
     setErro('')
     try {
-      const { data } = await clienteHttp.post<{ requisicao: RequisicaoWms }>(
+      const { data } = await clienteHttp.post<{ requisicao: RequisicaoWms; aviso?: string }>(
         `/requisicoes/${id}/${nome}`
       )
       setItem(data.requisicao)
-      if (nome === 'concluir') {
+      // Ainda não concluiu (ex.: o destino mudou para a área de avaria): fica na tela e diz o que falta.
+      if (data.aviso) setErro(data.aviso)
+      else if (nome === 'concluir') {
         // Veio da convocação (Minha missão): volta para lá, onde a próxima tarefa aparece.
         const veioDaMissao = new URLSearchParams(window.location.search).get('voltar') === 'missao'
         router.push(

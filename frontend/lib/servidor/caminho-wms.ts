@@ -58,15 +58,50 @@ export function areaDoTipo(banco: Banco, tipo: TipoEndereco): string | null {
   return codigos[0] ?? null
 }
 
-/** Quanto do produto está parado em avaria ou quarentena (não pode ser vendido). */
+/** Endereços (códigos normalizados) com o cadastro bloqueado ou inativo: ninguém separa nem repõe neles. */
+export function enderecosForaDeUso(banco: Banco): Set<string> {
+  return new Set(
+    colecao(banco, 'enderecosWms')
+      .filter((a) => a.codigoCompleto && (a.status ?? 'ativo') !== 'ativo')
+      .map((a) => normalizarCodigo(a.codigoCompleto))
+  )
+}
+
+const FORA_DA_VENDA = ['avaria', 'quarentena']
+
+/** Avaria e quarentena: a mercadoria está na loja, mas não é para vender. */
+export const areaForaDaVenda = (tipo: TipoEndereco | undefined) => !!tipo && FORA_DA_VENDA.includes(tipo)
+
+/**
+ * Mercadoria devolvida com problema que já entrou no estoque e ainda espera a guarda (por
+ * produto): ainda não está na área de avaria, mas também não volta à venda.
+ */
+export function comProblemaAGuardar(banco: Banco): Map<string, number> {
+  const total = new Map<string, number>()
+  for (const r of colecao(banco, 'requisicoes')) {
+    if (!r.devolucaoId || !r.produtoId || r.tipoOperacao !== 'armazenagem' || ['concluida', 'cancelada'].includes(String(r.status))) continue
+    const condicao = condicaoDaDevolvida(banco, r)
+    if (condicao && condicao !== 'perfeita') total.set(String(r.produtoId), (total.get(String(r.produtoId)) ?? 0) + (Number(r.quantidade) || 0))
+  }
+  return total
+}
+
+/** Condição da mercadoria de uma guarda de devolução: a de quem guarda ou, antes dela, a da baixa. */
+export function condicaoDaDevolvida(banco: Banco, r: Registro): string | null {
+  type Conferencia = Record<string, { qualidade?: { condicao?: string } | null } | undefined>
+  const deQuemGuarda = (r.qualidade as { condicao?: string } | null | undefined)?.condicao
+  if (deQuemGuarda) return deQuemGuarda
+  const d = colecao(banco, 'devolucoesVenda').find((x) => x.id === r.devolucaoId)
+  return (d?.conferencia as Conferencia | undefined)?.[String(r.devolucaoItemId)]?.qualidade?.condicao ?? null
+}
+
+/** Quanto do produto está parado em avaria ou quarentena, ou devolvido com problema (não pode ser vendido). */
 export function bloqueadoEmAreas(banco: Banco, produtoId: string): number {
   const areas = areasEspeciais(banco)
-  if (!areas.size) return 0
-  let total = 0
+  let total = comProblemaAGuardar(banco).get(produtoId) ?? 0
   for (const s of colecao(banco, 'saldosEndereco')) {
     if (s.produtoId !== produtoId) continue
-    const tipo = areas.get(normalizarCodigo(s.endereco))
-    if (tipo === 'avaria' || tipo === 'quarentena') total += Number(s.quantidade) || 0
+    if (areaForaDaVenda(areas.get(normalizarCodigo(s.endereco)))) total += Number(s.quantidade) || 0
   }
   return Math.round(total * 1000) / 1000
 }

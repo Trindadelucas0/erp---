@@ -12,7 +12,7 @@
  *    expedição" até a saída do pedido.
  *  - Reposição: quando o picking fica abaixo do mínimo, cria a ordem de reposição do pulmão.
  *  - Guardar, mover e repor (requisições concluídas) somam no destino e tiram da origem.
- *  - Inventário: a contagem do endereço vira o saldo dele.
+ *  - Inventário: a diferença entre o contado e o saldo na hora da contagem corrige o endereço.
  *
  * Rotas:
  *   GET  /estoque-enderecos?q=&produtoId=        → { linhas }
@@ -27,7 +27,7 @@ import { normalizarCodigo } from '@/lib/logistica'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
 import { tratarOperacoesWms } from '@/lib/servidor/wms-operacoes'
-import { areasEspeciais, comparadorDoCaminho } from '@/lib/servidor/caminho-wms'
+import { areaForaDaVenda, areasEspeciais, comparadorDoCaminho, enderecosForaDeUso } from '@/lib/servidor/caminho-wms'
 import { movimentar } from '@/lib/servidor/estoque'
 
 export class ErroEndereco extends Error {
@@ -68,9 +68,15 @@ export function saldosDoProdutoPorEndereco(banco: Banco, produtoId: string): Reg
   return saldos(banco).filter((s) => s.produtoId === produtoId)
 }
 
-/** O produto tem controle por endereço (algum saldo lançado)? */
+/**
+ * O produto tem controle por endereço (algum saldo lançado)? Uma peça parada na avaria ou na
+ * quarentena não conta: o resto do estoque continua saindo do endereço do cadastro.
+ */
 export function controlaEndereco(banco: Banco, produtoId: string | null | undefined): boolean {
-  return !!produtoId && saldos(banco).some((s) => s.produtoId === produtoId)
+  const lancados = produtoId ? saldosDoProdutoPorEndereco(banco, produtoId) : []
+  if (!lancados.length) return false
+  const areas = areasEspeciais(banco)
+  return lancados.some((s) => !areaForaDaVenda(areas.get(normalizarCodigo(s.endereco))))
 }
 
 /** O endereço tem saldo lançado para o produto (mesmo que zerado)? */
@@ -187,10 +193,12 @@ export function alocarSeparacao(banco: Banco, produto: Registro | undefined, qua
   const tipoDe = (endereco: string) => config.find((c) => mesmoEndereco(c.endereco, endereco))?.tipo ?? 'pulmao'
   const noCaminho = comparadorDoCaminho(banco)
   const areas = areasEspeciais(banco)
+  const foraDeUso = enderecosForaDeUso(banco)
   const candidatos = saldosDoProdutoPorEndereco(banco, produtoId)
     // Endereço com falta na separação fica bloqueado até ser contado.
     // Área especial (recebimento, avaria, quarentena, expedição) não é lugar de separar.
-    .filter((s) => !s.bloqueadoAteContagem && !areas.has(normalizarCodigo(s.endereco)))
+    // Endereço bloqueado ou inativo em Endereços WMS também não.
+    .filter((s) => !s.bloqueadoAteContagem && !areas.has(normalizarCodigo(s.endereco)) && !foraDeUso.has(normalizarCodigo(s.endereco)))
     .map((s) => ({
       endereco: String(s.endereco),
       livre: arredQtd((Number(s.quantidade) || 0) - reservadoNoEndereco(banco, produtoId, String(s.endereco))),
@@ -208,6 +216,15 @@ export function alocarSeparacao(banco: Banco, produto: Registro | undefined, qua
   }
   if (falta > 1e-9) partes.push({ endereco: null, quantidade: falta, semSaldo: true })
   return partes
+}
+
+/** Saldo parado em endereço bloqueado ou inativo, em texto para a ordem que ficou sem endereço; ou ''. */
+export function saldoForaDeUso(banco: Banco, produtoId: string): string {
+  const foraDeUso = enderecosForaDeUso(banco)
+  return saldosDoProdutoPorEndereco(banco, produtoId)
+    .filter((s) => (Number(s.quantidade) || 0) > 0 && foraDeUso.has(normalizarCodigo(s.endereco)))
+    .map((s) => `${Number(s.quantidade).toLocaleString('pt-BR')} em ${s.endereco}`)
+    .join(', ')
 }
 
 /** Id do cadastro (Endereços WMS) de um código; null quando o código não está cadastrado. */
@@ -254,6 +271,8 @@ export function talvezRepor(banco: Banco, produtoId: string, enderecoPicking: st
   const config = configEnderecos(produto)
   const picking = config.find((c) => mesmoEndereco(c.endereco, enderecoPicking) && c.tipo === 'picking')
   if (!picking || !picking.minimo) return null
+  const foraDeUso = enderecosForaDeUso(banco)
+  if (foraDeUso.has(normalizarCodigo(picking.endereco))) return null
   const saldo = saldoNoEndereco(banco, produtoId, picking.endereco)
   // Reposição preventiva: conta o que as separações na fila ainda vão tirar do picking.
   const prometido = reservadoNoEndereco(banco, produtoId, picking.endereco)
@@ -268,7 +287,7 @@ export function talvezRepor(banco: Banco, produtoId: string, enderecoPicking: st
   const areas = areasEspeciais(banco)
   const noCaminho = comparadorDoCaminho(banco)
   const pulmoes = saldosDoProdutoPorEndereco(banco, produtoId)
-    .filter((s) => !mesmoEndereco(s.endereco, picking.endereco) && !s.bloqueadoAteContagem && !areas.has(normalizarCodigo(s.endereco)))
+    .filter((s) => !mesmoEndereco(s.endereco, picking.endereco) && !s.bloqueadoAteContagem && !areas.has(normalizarCodigo(s.endereco)) && !foraDeUso.has(normalizarCodigo(s.endereco)))
     .map((s) => ({ endereco: String(s.endereco), livre: arredQtd((Number(s.quantidade) || 0) - reservadoNoEndereco(banco, produtoId, String(s.endereco))) }))
     .filter((s) => s.livre > 0)
     .sort((a, b) => noCaminho(a.endereco, b.endereco))
@@ -494,9 +513,10 @@ export function aoConcluirRequisicaoEndereco(banco: Banco, r: Registro, usuario:
   const ref = `Requisição nº ${r.numero}`
   if (r.tipoOperacao === 'inventario' && r.origemCodigo) {
     // Guarda o saldo de antes: é a base do indicador de acurácia do inventário.
-    r.saldoAntesContagem = saldoNoEndereco(banco, produtoId, String(r.origemCodigo))
+    // Vale o saldo da hora em que contou: separação feita entre contar e concluir não é perda.
+    r.saldoAntesContagem = r.saldoNaContagem != null ? Number(r.saldoNaContagem) : saldoNoEndereco(banco, produtoId, String(r.origemCodigo))
     r.divergenciaContagem = arredQtd(qtd - Number(r.saldoAntesContagem))
-    definirSaldo(banco, produtoId, String(r.origemCodigo), qtd, `Inventário do endereço (${ref})`, usuario, String(r.id))
+    moverSaldo(banco, produtoId, String(r.origemCodigo), Number(r.divergenciaContagem), `Inventário do endereço (${ref})`, usuario, String(r.id))
     registrarDiferencaDeInventario(banco, r, usuario)
     const s = saldos(banco).find((x) => x.produtoId === produtoId && mesmoEndereco(x.endereco, r.origemCodigo))
     if (s) {
