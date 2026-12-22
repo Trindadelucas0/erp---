@@ -7,6 +7,7 @@ import {
   etapaJaConferida,
   esperadoDaEtapa,
   podeConcluirExecucao,
+  rotuloDoCampoDaEtapa,
   ROTULO_ETAPA_CONFERENCIA,
   ROTULO_TIPO_OPERACAO,
   type EtapaConferencia,
@@ -35,7 +36,9 @@ export function TelaExecucaoRequisicao({
   onConcluir,
 }: Props) {
   const passos = item.passosExigidos ?? []
-  const proximo = passos.find((p) => !etapaJaConferida(item, p))
+  // Digitou a quantidade errada: dá para informar de novo antes de concluir.
+  const [corrigindo, setCorrigindo] = useState(false)
+  const proximo = corrigindo && passos.includes('quantidade') ? 'quantidade' : passos.find((p) => !etapaJaConferida(item, p))
   const [valor, setValor] = useState('')
   const ehResponsavel = item.responsavelId === usuarioId
   const emExecucao = item.status === 'em_execucao'
@@ -45,6 +48,11 @@ export function TelaExecucaoRequisicao({
   useEffect(() => {
     setValor('')
   }, [proximo, podeBipar, item.id])
+
+  // Quantidade gravada (de novo): volta para o próximo passo.
+  useEffect(() => {
+    setCorrigindo(false)
+  }, [item.conferidoQuantidadeEm, item.id])
 
   async function enviar(e: FormEvent) {
     e.preventDefault()
@@ -101,10 +109,27 @@ export function TelaExecucaoRequisicao({
                 {ok ? ' · OK' : ''}
               </p>
               <p className="mt-1 text-sm">Esperado: {esperadoDaEtapa(item, etapa) || '—'}</p>
+              {etapa === 'quantidade' && ok && !ativo ? (
+                <div className="mt-2 flex flex-wrap items-center gap-3">
+                  <p className="text-sm font-medium">
+                    Informado: {(item.qtdExecutada ?? 0).toLocaleString('pt-BR')} {item.produtoUnidade ?? 'UN'}
+                    {item.tipoOperacao === 'armazenagem' && item.quantidade != null && (item.qtdExecutada ?? 0) < item.quantidade
+                      ? ' (menos que o pedido: o restante fica em outra ordem)'
+                      : ''}
+                  </p>
+                  {emExecucao ? (
+                    <Button type="button" variant="outline" className="min-h-11" disabled={ocupado !== null} onClick={() => setCorrigindo(true)}>
+                      Corrigir quantidade
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
               {ativo ? (
                 <form className="mt-3 space-y-3" onSubmit={(e) => void enviar(e)}>
                   <InputPadrao
-                    rotulo="Bip ou digite para confirmar"
+                    rotulo={rotuloDoCampoDaEtapa(item, etapa)}
+                    id={`conferencia-${etapa}`}
+                    name={`conferencia-${etapa}`}
                     value={valor}
                     onChange={(ev) => setValor(ev.target.value)}
                     className="min-h-12 text-base"

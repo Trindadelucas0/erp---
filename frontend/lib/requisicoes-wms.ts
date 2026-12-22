@@ -113,6 +113,8 @@ export type RequisicaoWms = {
   conferidoOrigemEm: string | null
   conferidoProdutoEm: string | null
   conferidoDestinoEm: string | null
+  /** Quando a quantidade foi informada (qtdExecutada vem 0 do servidor antes disso). */
+  conferidoQuantidadeEm?: string | null
   conferidoOrigemValor: string | null
   conferidoProdutoValor: string | null
   conferidoDestinoValor: string | null
@@ -183,7 +185,14 @@ export function etapaJaConferida(item: RequisicaoWms, etapa: EtapaConferencia) {
   if (etapa === 'origem') return Boolean(item.conferidoOrigemEm)
   if (etapa === 'produto') return Boolean(item.conferidoProdutoEm)
   if (etapa === 'destino') return Boolean(item.conferidoDestinoEm)
-  return item.qtdExecutada != null
+  return Boolean(item.conferidoQuantidadeEm)
+}
+
+/** Rótulo do campo de cada passo da execução: na quantidade, digita-se quanto foi levado (ou contado). */
+export function rotuloDoCampoDaEtapa(item: Pick<RequisicaoWms, 'tipoOperacao' | 'quantidade'>, etapa: EtapaConferencia) {
+  if (etapa !== 'quantidade') return 'Bipe ou digite para confirmar'
+  if (item.tipoOperacao === 'inventario') return 'Quantidade contada no endereço'
+  return item.quantidade != null ? `Quantidade levada (até ${item.quantidade.toLocaleString('pt-BR')})` : 'Quantidade levada'
 }
 
 export function esperadoDaEtapa(item: RequisicaoWms, etapa: EtapaConferencia) {

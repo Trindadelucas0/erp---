@@ -46,6 +46,7 @@ import {
   moverSaldo,
   talvezRepor,
 } from '@/lib/servidor/estoque-enderecos'
+import { criarRestoDaGuarda, lerQuantidadeExecutada, MOVEM_SALDO, problemaDaQuantidadePedida } from '@/lib/servidor/quantidade-requisicao'
 import { arredQtd } from '@/lib/missoes-separacao'
 import { sugerirEnderecoGuarda } from '@/lib/servidor/wms-operacoes'
 import { hojeDataCivil, retiradaVencida } from '@/lib/entrega-agendada'
@@ -112,8 +113,9 @@ function passosDa(r: Registro): Array<'origem' | 'produto' | 'quantidade' | 'des
   const passos: Array<'origem' | 'produto' | 'quantidade' | 'destino'> = []
   if (r.origemCodigo) passos.push('origem')
   if (r.produtoId) passos.push('produto')
-  // Inventário às cegas não traz a quantidade esperada, mas a contagem é obrigatória.
-  if (r.quantidade != null || r.tipoOperacao === 'inventario') passos.push('quantidade')
+  // Inventário às cegas não traz a quantidade esperada, mas a contagem é obrigatória. Ordem antiga
+  // de guardar, repor ou mover sem quantidade também precisa dela: sem isso concluía sem mover nada.
+  if (r.quantidade != null || r.tipoOperacao === 'inventario' || (r.produtoId && MOVEM_SALDO.includes(String(r.tipoOperacao)))) passos.push('quantidade')
   if (r.destinoCodigo) passos.push('destino')
   return passos
 }
@@ -149,6 +151,7 @@ function paraTela(banco: Banco, r: Registro) {
     conferidoOrigemEm: null,
     conferidoProdutoEm: null,
     conferidoDestinoEm: null,
+    conferidoQuantidadeEm: null,
     conferidoOrigemValor: null,
     conferidoProdutoValor: null,
     conferidoDestinoValor: null,
@@ -685,6 +688,9 @@ export function tratarRequisicoes(
     if (!tipo) throw new ErroLogistica('Informe o tipo da requisição.')
     const responsavel = colecao(banco, 'funcionarios').find((f) => f.id === corpo.responsavelId)
     const produto = colecao(banco, 'produtos').find((p) => p.id === corpo.produtoId)
+    if (MOVEM_SALDO.includes(tipo) && !produto) throw new ErroLogistica('Escolha o produto que vai ser levado.')
+    const problemaQtd = problemaDaQuantidadePedida(tipo, corpo.quantidade)
+    if (problemaQtd) throw new ErroLogistica(problemaQtd)
     const req: Registro = {
       ...corpo,
       id: novoId(),
@@ -758,7 +764,11 @@ export function tratarRequisicoes(
         r.produtoNome = produto?.nomeVenda ?? null
         r.produtoSku = produto?.sku ?? null
       }
-      if ('quantidade' in corpo) r.quantidade = corpo.quantidade != null ? Number(corpo.quantidade) : null
+      if ('quantidade' in corpo && (corpo.quantidade ?? null) !== (r.quantidade ?? null)) {
+        const problema = problemaDaQuantidadePedida(String(r.tipoOperacao), corpo.quantidade)
+        if (problema) throw new ErroLogistica(problema)
+        r.quantidade = corpo.quantidade != null ? Number(corpo.quantidade) : null
+      }
       if ('origemEnderecoId' in corpo) {
         r.origemEnderecoId = corpo.origemEnderecoId ?? null
         r.origemCodigo = codigoDoEndereco(banco, corpo.origemEnderecoId)
@@ -826,7 +836,12 @@ export function tratarRequisicoes(
       r.concluidoEm = agora()
       evento(r, 'concluir', 'concluida', usuario)
       if (r.tipoOperacao === 'separacao') aoConcluirSeparacao(banco, r, usuario)
-      else aoConcluirRequisicaoEndereco(banco, r, usuario)
+      else {
+        aoConcluirRequisicaoEndereco(banco, r, usuario)
+        // Guardou menos que o pedido: o que ficou ganha outra ordem.
+        const resto = criarRestoDaGuarda(banco, r)
+        if (resto) r.observacao = [r.observacao, `Guardado em parte: o restante (${resto.quantidade}) ficou na requisição nº ${resto.numero}.`].filter(Boolean).join(' ')
+      }
       if (r.devolucaoId) aoGuardarDevolucao(banco, r, usuario)
       distribuirSeparacoes(banco)
       break
@@ -849,9 +864,9 @@ export function tratarRequisicoes(
         r.conferidoProdutoEm = agora()
         r.conferidoProdutoValor = valor
       } else if (etapa === 'quantidade') {
-        const qtd = Number(valor.replace(',', '.'))
-        if (!Number.isFinite(qtd) || qtd < 0) throw new ErroLogistica('Quantidade inválida.')
-        r.qtdExecutada = qtd
+        const lida = lerQuantidadeExecutada(banco, r, valor)
+        if ('problema' in lida) throw new ErroLogistica(lida.problema, 409)
+        r.qtdExecutada = lida.quantidade
         r.conferidoQuantidadeEm = agora()
       } else {
         throw new ErroLogistica('Etapa de conferência desconhecida.')

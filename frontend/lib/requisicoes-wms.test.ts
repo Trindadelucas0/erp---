@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  etapaJaConferida,
   formatarNumeroRequisicao,
   OPCOES_TIPO_OPERACAO,
   podeConcluirExecucao,
@@ -68,6 +69,13 @@ describe('rotuloNfDaRequisicao', () => {
   it('extrai número e série da chave', () => {
     const chave = '35260812345678000190550010002651121234567890'
     expect(rotuloNfDaRequisicao(chave)).toBe('NF 265112 série 1')
+  })
+})
+
+describe('etapaJaConferida', () => {
+  it('a quantidade só está conferida depois de informada (o servidor manda 0 antes disso)', () => {
+    expect(etapaJaConferida(item({ qtdExecutada: 0, conferidoQuantidadeEm: null }), 'quantidade')).toBe(false)
+    expect(etapaJaConferida(item({ qtdExecutada: 0, conferidoQuantidadeEm: '2026-12-01T10:00:00.000Z' }), 'quantidade')).toBe(true)
   })
 })
 

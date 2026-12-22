@@ -162,6 +162,8 @@ export function FormularioCamposRequisicao({ form, aoMudar, operadores, disabled
       />
       <InputPadrao
         rotulo="Quantidade"
+        name="quantidade"
+        obrigatorio={['reposicao', 'movimentacao', 'armazenagem'].includes(form.tipoOperacao)}
         value={form.quantidade}
         onChange={(e) => patch({ quantidade: e.target.value })}
         disabled={disabled}
