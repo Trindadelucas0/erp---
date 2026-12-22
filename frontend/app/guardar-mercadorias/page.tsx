@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
@@ -11,6 +11,7 @@ import { CardPadrao } from '@/components/ui/card-padrao'
 import { TituloPagina } from '@/components/ui/titulo-pagina'
 import { Button } from '@/components/ui/button'
 import { CampoBuscaLista } from '@/components/compartilhado/campo-busca-lista'
+import { ControlesPaginacao, type ItensPorPagina } from '@/components/ui/controles-paginacao'
 import { LinhasSkeletonTabela } from '@/components/ui/linhas-skeleton-tabela'
 import {
   barrasArmazenagemTexto,
@@ -28,12 +29,24 @@ function ConteudoLista() {
   const [fila, setFila] = useState<'minha' | 'todas'>('todas')
   const [q, setQ] = useState('')
   const [itens, setItens] = useState<RequisicaoWms[]>([])
+  const [total, setTotal] = useState(0)
   const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState('')
+  const [pagina, setPagina] = useState(1)
+  const [porPagina, setPorPagina] = useState<ItensPorPagina>(50)
+  const ultimaConsulta = useRef(0)
+  /** Mudou o filtro: volta para a primeira página. */
+  const filtrar =
+    <T,>(mudar: (valor: T) => void) =>
+    (valor: T) => {
+      mudar(valor)
+      setPagina(1)
+    }
   const [ocupadoId, setOcupadoId] = useState<string | null>(null)
 
 
   const carregar = useCallback(async () => {
+    const vez = ++ultimaConsulta.current
     setCarregando(true)
     setErro('')
     try {
@@ -42,18 +55,23 @@ function ConteudoLista() {
           tipo: 'armazenagem',
           fila,
           ...(q.trim() ? { q: q.trim() } : {}),
-          pagina: 1,
-          limite: 50,
+          pagina,
+          limite: porPagina,
         },
       })
+      // Chegou depois de uma busca mais nova: não troca a lista pela antiga.
+      if (vez !== ultimaConsulta.current) return
       setItens(data.itens)
+      setTotal(data.total)
     } catch (e) {
+      if (vez !== ultimaConsulta.current) return
       setErro(extrairMensagemApi(e, 'Não foi possível carregar as mercadorias a guardar.'))
       setItens([])
+      setTotal(0)
     } finally {
-      setCarregando(false)
+      if (vez === ultimaConsulta.current) setCarregando(false)
     }
-  }, [fila, q])
+  }, [pagina, porPagina, fila, q])
 
   useEffect(() => {
     void carregar()
@@ -105,7 +123,7 @@ function ConteudoLista() {
               nomeCampo="busca-lista-guardar-mercadorias"
               rotulo="Busca"
               value={q}
-              onChange={(e) => setQ(e.target.value)}
+              onChange={(e) => filtrar(setQ)(e.target.value)}
               placeholder="Produto, endereço, barras…"
             />
           </div>
@@ -114,7 +132,7 @@ function ConteudoLista() {
               type="button"
               size="sm"
               variant={fila === 'minha' ? 'default' : 'outline'}
-              onClick={() => setFila('minha')}
+              onClick={() => filtrar(setFila)('minha')}
             >
               Comigo ou livres
             </Button>
@@ -122,7 +140,7 @@ function ConteudoLista() {
               type="button"
               size="sm"
               variant={fila === 'todas' ? 'default' : 'outline'}
-              onClick={() => setFila('todas')}
+              onClick={() => filtrar(setFila)('todas')}
             >
               Todas
             </Button>
@@ -221,6 +239,7 @@ function ConteudoLista() {
               </tbody>
             </table>
           </div>
+        <ControlesPaginacao total={total} pagina={pagina} itensPorPagina={porPagina} onPaginaChange={setPagina} onItensPorPaginaChange={filtrar(setPorPagina)} />
       </CardPadrao>
     </div>
   )

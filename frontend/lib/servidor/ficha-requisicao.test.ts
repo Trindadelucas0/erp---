@@ -78,6 +78,36 @@ describe('desbloquear e disponibilizar (item 59)', () => {
   })
 })
 
+describe('busca, prioridade e páginas da lista (item 68)', () => {
+  const lista = (b: Banco, params: Record<string, string>) =>
+    tratarRequisicoes(b, 'GET', ['requisicoes'], new URLSearchParams(params), {}, chefe).corpo as { itens: RequisicaoWms[]; total: number; resumoPorStatus: Record<string, number> }
+  const numeros = (b: Banco, params: Record<string, string>) => lista(b, params).itens.map((r) => r.numero)
+  const varias = () =>
+    banco([
+      { id: 'q1', numero: 1, tipoOperacao: 'reposicao', status: 'disponivel', prioridade: 1, produtoId: 'pa', produtoNome: 'Tinta Acrílica', produtoSku: 'TIN-1', origemCodigo: 'B-07', eventos: [], createdAt: '1' },
+      { id: 'q2', numero: 2, tipoOperacao: 'armazenagem', status: 'disponivel', prioridade: 3, produtoId: 'pb', destinoCodigo: 'A-02', eventos: [], createdAt: '2' },
+      { id: 'q3', numero: 30, tipoOperacao: 'limpeza', status: 'concluida', prioridade: 3, clienteNome: 'Mercado Bom', eventos: [], createdAt: '3', updatedAt: '3' },
+    ])
+
+  it('acha por número, produto sem acento, código de barras, endereço e cliente', () => {
+    const b = varias()
+    expect(numeros(b, { q: 'req-00030' })).toEqual([30])
+    expect(numeros(b, { q: 'acrilica tin' })).toEqual([1])
+    expect(numeros(b, { q: '7890002' })).toEqual([2])
+    expect(numeros(b, { q: 'a-02' })).toEqual([2])
+    expect(numeros(b, { q: 'mercado' })).toEqual([30])
+    expect(numeros(b, { q: 'nada disso' })).toEqual([])
+  })
+
+  it('filtra prioridade, conta todos os status e não some com a página que deixou de existir', () => {
+    const b = varias()
+    expect(numeros(b, { prioridade: '1' })).toEqual([1])
+    expect(lista(b, { status: 'concluida' })).toMatchObject({ total: 1, resumoPorStatus: { _total: 3, disponivel: 2, concluida: 1 } })
+    expect(numeros(b, { pagina: '2', limite: '2' })).toEqual([30])
+    expect(numeros(b, { pagina: '9', limite: '2' })).toEqual([30])
+  })
+})
+
 describe('salvar a ficha (item 66)', () => {
   const reposicao = () => ({ id: 'q1', numero: 1, tipoOperacao: 'reposicao', status: 'disponivel', prioridade: 3, produtoId: 'pa', quantidade: 10, origemCodigo: 'P-SEM-CADASTRO', destinoCodigo: 'A-01', responsavelId: null, eventos: [] })
 

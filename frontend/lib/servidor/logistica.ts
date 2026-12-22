@@ -52,6 +52,8 @@ import {
 } from '@/lib/servidor/estoque-enderecos'
 import { criarRestoDaGuarda, lerQuantidadeExecutada, MOVEM_SALDO, problemaDaQuantidadePedida } from '@/lib/servidor/quantidade-requisicao'
 import { arredQtd } from '@/lib/missoes-separacao'
+import { textosContemTodosTermos } from '@/lib/normalizar-busca'
+import { formatarNumeroRequisicao, rotuloNfDaRequisicao } from '@/lib/requisicoes-wms'
 import { sugerirEnderecoGuarda } from '@/lib/servidor/wms-operacoes'
 import { hojeDataCivil, retiradaVencida } from '@/lib/entrega-agendada'
 import { chamarNoPainel, gerarTokenDoPainel, tokenDoPainel } from '@/lib/servidor/painel-cliente'
@@ -629,6 +631,23 @@ export function biparRequisicao(banco: Banco, r: Registro, valor: string, usuari
   return { tipo: 'produto', soma, embalagem: leitura.embalagem }
 }
 
+/** Onde a busca da lista procura: número, produto (nome, código, barras), endereços, pedido, cliente, responsável e NF. */
+function textosDaBusca(r: Registro, produto: Registro | undefined): string[] {
+  return [
+    formatarNumeroRequisicao(Number(r.numero) || 0),
+    r.produtoNome ?? produto?.nomeVenda,
+    r.produtoSku ?? produto?.sku,
+    produto?.codigoBarras,
+    r.origemCodigo,
+    r.destinoCodigo,
+    r.pedidoVendaNumero && `pedido ${r.pedidoVendaNumero}`,
+    r.devolucaoNumero && `devolução ${r.devolucaoNumero}`,
+    r.clienteNome,
+    r.responsavelNome,
+    rotuloNfDaRequisicao(r.nfeRecebidaChave as string | null | undefined),
+  ].map((t) => String(t ?? ''))
+}
+
 function listarRequisicoes(banco: Banco, params: URLSearchParams, usuario: Registro) {
   let lista = [...colecao(banco, 'requisicoes')]
   const fila = params.get('fila')
@@ -643,9 +662,17 @@ function listarRequisicoes(banco: Banco, params: URLSearchParams, usuario: Regis
     )
   }
   if (tipo) lista = lista.filter((r) => r.tipoOperacao === tipo)
-  if (status) lista = lista.filter((r) => r.status === status)
-  const resumoPorStatus: Record<string, number> = {}
+  const prioridade = Number(params.get('prioridade')) || 0
+  if (prioridade) lista = lista.filter((r) => (Number(r.prioridade) || 3) === prioridade)
+  const q = (params.get('q') ?? '').trim()
+  if (q) {
+    const produtos = new Map(colecao(banco, 'produtos').map((p) => [p.id, p]))
+    lista = lista.filter((r) => textosContemTodosTermos(textosDaBusca(r, produtos.get(String(r.produtoId ?? ''))), q))
+  }
+  // Os cartões contam a lista inteira do filtro, antes de escolher um status.
+  const resumoPorStatus: Record<string, number> = { _total: lista.length }
   for (const r of lista) resumoPorStatus[String(r.status)] = (resumoPorStatus[String(r.status)] ?? 0) + 1
+  if (status) lista = lista.filter((r) => r.status === status)
   // Em aberto primeiro (por prioridade), depois as encerradas mais recentes.
   const aberta = (r: Registro) => (ATIVAS.includes(String(r.status)) ? 0 : 1)
   lista.sort(
@@ -655,8 +682,9 @@ function listarRequisicoes(banco: Banco, params: URLSearchParams, usuario: Regis
       (aberta(a) === 0 ? String(a.createdAt).localeCompare(String(b.createdAt)) : String(b.updatedAt).localeCompare(String(a.updatedAt)))
   )
   const total = lista.length
-  const pagina = Number(params.get('pagina') ?? 0)
   const limite = Number(params.get('limite') ?? 0)
+  // Página que não existe mais (a lista encolheu): fica na última, como a tela mostra.
+  const pagina = Math.min(Number(params.get('pagina') ?? 0), Math.max(1, Math.ceil(total / (limite || 1))))
   if (pagina > 0 && limite > 0) lista = lista.slice((pagina - 1) * limite, pagina * limite)
   return { itens: lista.map((r) => paraTela(banco, r)), total, resumoPorStatus }
 }

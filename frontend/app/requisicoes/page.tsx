@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Plus } from 'lucide-react'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
@@ -13,6 +13,7 @@ import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { Button } from '@/components/ui/button'
 import { SelectPadrao } from '@/components/ui/select-padrao'
 import { CampoBuscaLista } from '@/components/compartilhado/campo-busca-lista'
+import { ControlesPaginacao, type ItensPorPagina } from '@/components/ui/controles-paginacao'
 import { LinhasSkeletonTabela } from '@/components/ui/linhas-skeleton-tabela'
 import {
   BadgePrioridadeRequisicao,
@@ -44,9 +45,20 @@ function ConteudoLista() {
   const [resumo, setResumo] = useState<Record<string, number>>({})
   const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState('')
+  const [pagina, setPagina] = useState(1)
+  const [porPagina, setPorPagina] = useState<ItensPorPagina>(50)
+  const ultimaConsulta = useRef(0)
+  /** Mudou o filtro: volta para a primeira página. */
+  const filtrar =
+    <T,>(mudar: (valor: T) => void) =>
+    (valor: T) => {
+      mudar(valor)
+      setPagina(1)
+    }
 
 
   const carregar = useCallback(async () => {
+    const vez = ++ultimaConsulta.current
     setCarregando(true)
     setErro('')
     try {
@@ -57,21 +69,24 @@ function ConteudoLista() {
           ...(status ? { status } : {}),
           ...(tipo ? { tipo } : {}),
           ...(prioridade ? { prioridade } : {}),
-          pagina: 1,
-          limite: 50,
+          pagina,
+          limite: porPagina,
         },
       })
+      // Chegou depois de uma busca mais nova: não troca a lista pela antiga.
+      if (vez !== ultimaConsulta.current) return
       setItens(data.itens)
       setTotal(data.total)
       setResumo(data.resumoPorStatus ?? {})
     } catch (e) {
+      if (vez !== ultimaConsulta.current) return
       setErro(extrairMensagemApi(e, 'Não foi possível carregar as requisições.'))
       setItens([])
       setTotal(0)
     } finally {
-      setCarregando(false)
+      if (vez === ultimaConsulta.current) setCarregando(false)
     }
-  }, [fila, q, status, tipo, prioridade])
+  }, [pagina, porPagina, fila, q, status, tipo, prioridade])
 
   useEffect(() => {
     void carregar()
@@ -129,14 +144,14 @@ function ConteudoLista() {
               nomeCampo="busca-lista-requisicoes"
               rotulo="Busca"
               value={q}
-              onChange={(e) => setQ(e.target.value)}
+              onChange={(e) => filtrar(setQ)(e.target.value)}
               placeholder="Número, produto, endereço…"
             />
           </div>
           <SelectPadrao
             rotulo="Tipo"
             valor={tipo}
-            aoMudar={setTipo}
+            aoMudar={filtrar(setTipo)}
             opcoes={[
               { value: '', label: 'Todos' },
               ...OPCOES_TIPO_OPERACAO,
@@ -147,13 +162,13 @@ function ConteudoLista() {
           <SelectPadrao
             rotulo="Status"
             valor={status}
-            aoMudar={setStatus}
+            aoMudar={filtrar(setStatus)}
             opcoes={[{ value: '', label: 'Todos' }, ...OPCOES_STATUS]}
           />
           <SelectPadrao
             rotulo="Prioridade"
             valor={prioridade}
-            aoMudar={setPrioridade}
+            aoMudar={filtrar(setPrioridade)}
             opcoes={[{ value: '', label: 'Todas' }, ...OPCOES_PRIORIDADE]}
           />
           <div className="flex gap-2 max-sm:flex-wrap">
@@ -162,7 +177,7 @@ function ConteudoLista() {
               size="sm"
               variant={fila === 'todas' ? 'default' : 'outline'}
               aria-pressed={fila === 'todas'}
-              onClick={() => setFila('todas')}
+              onClick={() => filtrar(setFila)('todas')}
             >
               Todas as ordens
             </Button>
@@ -171,7 +186,7 @@ function ConteudoLista() {
               size="sm"
               variant={fila === 'minha' ? 'default' : 'outline'}
               aria-pressed={fila === 'minha'}
-              onClick={() => setFila('minha')}
+              onClick={() => filtrar(setFila)('minha')}
             >
               Só as que estão comigo
             </Button>
@@ -236,6 +251,7 @@ function ConteudoLista() {
                 )}
               </tbody>
             </table>
+            <ControlesPaginacao total={total} pagina={pagina} itensPorPagina={porPagina} onPaginaChange={setPagina} onItensPorPaginaChange={filtrar(setPorPagina)} />
           </div>
         )}
       </CardPadrao>
