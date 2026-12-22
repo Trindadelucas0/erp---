@@ -14,7 +14,7 @@ import { DetalheNota } from '@/components/notas-fiscais/detalhe-nota'
 import { ConfirmacaoComSenha, cabecalhoConfirmacao } from '@/components/compartilhado/confirmacao-com-senha'
 import { clienteHttp } from '@/services/api'
 import { formatarMoeda } from '@/lib/rh/folha'
-import { ROTULO_STATUS_SEFAZ, validarMotivoCancelamento, type NotaFiscal } from '@/lib/notas-fiscais'
+import { ROTULO_STATUS_SEFAZ, envioIncerto, validarMotivoCancelamento, type NotaFiscal } from '@/lib/notas-fiscais'
 
 export function ListaNotas({
   notas,
@@ -145,7 +145,7 @@ export function ListaNotas({
                         {enviandoId === n.id ? 'Enviando...' : n.sefaz && n.sefaz.status !== 'pendente' ? 'Enviar de novo' : 'Transmitir'}
                       </Button>
                     )}
-                    {n.sefaz?.ref && (n.sefaz.status === 'processando' || n.sefaz.status === 'autorizada') && (
+                    {n.sefaz?.ref && (n.sefaz.status === 'processando' || n.sefaz.status === 'autorizada' || envioIncerto(n.sefaz)) && (
                       <Button
                         type="button"
                         variant="outline"
@@ -294,7 +294,7 @@ function SituacaoSefazCelula({ nota }: { nota: NotaFiscal }) {
           : 'text-amber-700'
   return (
     <div className="space-y-0.5">
-      <span className={`font-medium ${cor}`}>{ROTULO_STATUS_SEFAZ[s.status]}</span>
+      <span className={`font-medium ${cor}`}>{envioIncerto(s) ? 'Envio sem confirmação' : ROTULO_STATUS_SEFAZ[s.status]}</span>
       {s.status !== 'autorizada' && s.status !== 'pendente' && <span className="block text-xs text-muted-foreground">{s.mensagem}</span>}
       {s.chave && <span className="block break-all text-xs text-muted-foreground">Chave {s.chave}</span>}
     </div>

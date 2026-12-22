@@ -31,6 +31,7 @@ import { movimentar } from '@/lib/servidor/estoque'
 import { controlaEndereco, moverSaldo } from '@/lib/servidor/estoque-enderecos'
 import { novaConta, plano, proximoCodigo } from '@/lib/servidor/financeiro-vendas'
 import { gerarNotaDevolucaoCompra } from '@/lib/servidor/notas-fiscais'
+import { envioIncerto, type SituacaoSefaz } from '@/lib/notas-fiscais'
 import { recorrenciaDaNota, vencimentoDaRecorrencia } from '@/lib/servidor/recorrencias-financeiras'
 import { gerarGuarda } from '@/lib/servidor/wms-operacoes'
 
@@ -1000,6 +1001,12 @@ export function desistirDevolucao(banco: Banco, r: Registro, corpo: Record<strin
   if (nota && nota.status !== 'cancelada' && (naSefaz === 'autorizada' || naSefaz === 'processando')) {
     throw new ErroRecebimentoCompra(
       `A NF de devolução nº ${nota.numero} ${naSefaz === 'autorizada' ? 'já foi autorizada pela SEFAZ' : 'está em processamento na SEFAZ'}. Cancele a nota em Notas Fiscais (botão Cancelar) e depois desista da devolução aqui.`,
+      409
+    )
+  }
+  if (nota && nota.status !== 'cancelada' && envioIncerto(nota.sefaz as Partial<SituacaoSefaz> | null)) {
+    throw new ErroRecebimentoCompra(
+      `O envio da NF de devolução nº ${nota.numero} à SEFAZ ficou sem resposta: ela pode estar autorizada lá. Abra Notas Fiscais, clique em Consultar na nota, cancele-a por lá e depois desista da devolução aqui.`,
       409
     )
   }

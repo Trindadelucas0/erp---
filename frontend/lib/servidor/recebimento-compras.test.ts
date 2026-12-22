@@ -269,6 +269,9 @@ describe('diferença resolvida com nota de devolução', () => {
     nota.sefaz = { status: 'autorizada' }
     expect(() => desistirDevolucao(b, r, { motivo: 'O motorista já tinha ido embora' }, usuario)).toThrow(/Cancele a nota em Notas Fiscais/)
     expect([r.status, nota.status === 'cancelada', (b.contasAReceber as Registro[])[0].status]).toEqual(['devolucao', false, 'aberto'])
+    // Envio sem resposta: pode estar autorizada lá, então também não se desiste sem consultar.
+    nota.sefaz = { status: 'erro_envio', ref: 'nf1-1-t1' }
+    expect(() => desistirDevolucao(b, r, { motivo: 'O motorista já tinha ido embora' }, usuario)).toThrow(/sem resposta/)
     // Cancelada na SEFAZ pela tela de notas: aí a desistência anda.
     Object.assign(nota, { status: 'cancelada', sefaz: { status: 'cancelada' } })
     desistirDevolucao(b, r, { motivo: 'O motorista já tinha ido embora' }, usuario)

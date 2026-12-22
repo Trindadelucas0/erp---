@@ -13,7 +13,7 @@
 import { alterarBanco, colecao, lerBanco, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { parametrosPorNcm } from '@/lib/servidor/ncms'
 import { conferirNotaParaFocus, montarNotaFocus, type EmitenteFocus } from '@/lib/focus-nfe-nota'
-import type { NotaFiscal, ParticipanteNota, SituacaoSefaz, StatusSefaz } from '@/lib/notas-fiscais'
+import { envioIncerto, type NotaFiscal, type ParticipanteNota, type SituacaoSefaz, type StatusSefaz } from '@/lib/notas-fiscais'
 
 export const AMBIENTE_EMISSAO = 'homologacao' as const
 const HOST = 'https://homologacao.focusnfe.com.br'
@@ -189,24 +189,51 @@ const espera = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const emEnvio = new Set<string>()
 export const estaEmEnvio = (id: string) => emEnvio.has(id)
 
+const SEM_RESPOSTA = 'Sem resposta da Focus NFe: não dá para saber se a nota chegou à SEFAZ. Clique em "Consultar" antes de cancelar ou de gerar outra.'
+
+type ConsultaDaRef = { tipo: 'encontrada'; sefaz: SituacaoSefaz } | { tipo: 'nao-encontrada' } | { tipo: 'sem-resposta'; mensagem: string }
+
+/** Pergunta à Focus como está a referência da nota (não grava nada). */
+async function consultarRef(token: string, s: SituacaoSefaz): Promise<ConsultaDaRef> {
+  try {
+    const r = await chamarFocus(token, 'GET', `/v2/nfe/${encodeURIComponent(s.ref!)}`)
+    if (r.status === 404) return { tipo: 'nao-encontrada' }
+    if (r.status >= 400) return { tipo: 'sem-resposta', mensagem: mensagemFocus(r.dados, `A Focus respondeu ${r.status}.`) }
+    // Resposta sem a situação (ex.: página de erro de um intermediário) não prova nada.
+    if (!r.dados.status) return { tipo: 'sem-resposta', mensagem: 'A Focus não informou a situação da nota.' }
+    return { tipo: 'encontrada', sefaz: situacaoDaFocus(r.dados, { ...s, status: 'processando' }) }
+  } catch {
+    return { tipo: 'sem-resposta', mensagem: 'Sem conexão com a Focus NFe agora. Tente consultar de novo em instantes.' }
+  }
+}
+
 /** Consulta a Focus e grava a situação. */
 export async function consultarNota(id: string): Promise<ResultadoTransmissao> {
+  if (emEnvio.has(id)) {
+    const nota = notas(await lerBanco()).find((n) => n.id === id)
+    return { ok: false, mensagem: 'Esta nota está sendo enviada agora. Aguarde e consulte de novo.', nota }
+  }
+  return consultarEGravar(id)
+}
+
+async function consultarEGravar(id: string): Promise<ResultadoTransmissao> {
   const banco = await lerBanco()
   const nota = notas(banco).find((n) => n.id === id)
   if (!nota) return { ok: false, mensagem: 'Nota não encontrada.' }
   if (!nota.sefaz?.ref) return { ok: false, mensagem: `A nota nº ${nota.numero} ainda não foi enviada à SEFAZ.`, nota }
   const token = tokenFocus(banco)
   if (!token) return { ok: false, mensagem: 'Salve o token da Focus NFe em Configurações › Focus NFe.', nota }
-  try {
-    const r = await chamarFocus(token, 'GET', `/v2/nfe/${encodeURIComponent(nota.sefaz.ref)}`)
-    if (r.status === 404) return { ok: false, mensagem: 'A Focus não encontrou esta nota. Envie de novo.', nota }
-    if (r.status >= 400) return { ok: false, mensagem: mensagemFocus(r.dados, `A Focus respondeu ${r.status}.`), nota }
-    const sefaz = situacaoDaFocus(r.dados, nota.sefaz)
-    const atualizada = await gravarSituacao(id, sefaz)
-    return { ok: sefaz.status !== 'rejeitada', mensagem: `Nota nº ${nota.numero}: ${sefaz.mensagem}`, nota: atualizada }
-  } catch {
-    return { ok: false, mensagem: 'Sem conexão com a Focus NFe agora. Tente consultar de novo em instantes.', nota }
+  const c = await consultarRef(token, nota.sefaz)
+  if (c.tipo === 'sem-resposta') return { ok: false, mensagem: c.mensagem, nota }
+  if (c.tipo === 'nao-encontrada') {
+    const mensagem = 'A Focus não encontrou esta nota: o envio não chegou lá. Envie de novo.'
+    // Não fica presa em "processando": volta a poder ser enviada (com a mesma referência) ou cancelada.
+    if (nota.sefaz.status !== 'processando' && nota.sefaz.status !== 'erro_envio') return { ok: false, mensagem, nota }
+    const atualizada = await gravarSituacao(id, { ...nota.sefaz, status: 'erro_envio', mensagem, atualizadaEm: new Date().toISOString() })
+    return { ok: false, mensagem, nota: atualizada }
   }
+  const atualizada = await gravarSituacao(id, c.sefaz)
+  return { ok: c.sefaz.status !== 'rejeitada', mensagem: `Nota nº ${nota.numero}: ${c.sefaz.mensagem}`, nota: atualizada }
 }
 
 /** Envia a nota à SEFAZ (homologação) e acompanha por alguns segundos. */
@@ -220,9 +247,23 @@ export async function transmitirNota(id: string): Promise<ResultadoTransmissao> 
     if (nota.status === 'cancelada') return { ok: false, mensagem: `A nota nº ${nota.numero} está cancelada.`, nota }
     const atual = nota.sefaz?.status
     if (atual === 'autorizada') return { ok: true, mensagem: `A nota nº ${nota.numero} já está autorizada.`, nota }
-    if (atual === 'processando') return consultarNota(id)
+    if (atual === 'processando') return consultarEGravar(id)
     const token = tokenFocus(banco)
     if (!token) return { ok: false, mensagem: 'Salve o token da Focus NFe em Configurações › Focus NFe para transmitir.', nota }
+
+    // O envio anterior ficou sem resposta: a nota pode estar autorizada na SEFAZ. Confere antes de reenviar.
+    let mesmaRef = false
+    if (envioIncerto(nota.sefaz)) {
+      const c = await consultarRef(token, nota.sefaz!)
+      if (c.tipo === 'sem-resposta') {
+        return { ok: false, mensagem: `Nota nº ${nota.numero} não reenviada: o envio anterior ficou sem resposta e a Focus não confirmou a situação dela agora. ${c.mensagem}`, nota }
+      }
+      if (c.tipo === 'nao-encontrada') mesmaRef = true
+      else if (c.sefaz.status !== 'rejeitada') {
+        const n = await gravarSituacao(id, c.sefaz)
+        return { ok: c.sefaz.status !== 'cancelada', mensagem: `Nota nº ${nota.numero}: ${c.sefaz.mensagem}`, nota: n }
+      }
+    }
 
     const empresa = empresaDaNota(banco, nota)
     const emitente = emitenteFocus(empresa, nota)
@@ -237,48 +278,70 @@ export async function transmitirNota(id: string): Promise<ResultadoTransmissao> 
     }
     const erros = conferirNotaParaFocus(notaCompleta, ctx)
     if (erros.length) {
-      const sefaz: SituacaoSefaz = { ambiente: AMBIENTE_EMISSAO, status: 'erro_envio', ref: nota.sefaz?.ref, tentativas: nota.sefaz?.tentativas ?? 0, mensagem: `Não enviada: ${erros.join(' ')}`, atualizadaEm: new Date().toISOString() }
+      const refAnterior = nota.sefaz?.ref
+      const sefaz: SituacaoSefaz = {
+        ambiente: AMBIENTE_EMISSAO,
+        status: 'erro_envio',
+        ref: refAnterior,
+        ...(refAnterior && !mesmaRef ? { recusada: true } : {}),
+        tentativas: nota.sefaz?.tentativas ?? 0,
+        mensagem: `Não enviada: ${erros.join(' ')}`,
+        atualizadaEm: new Date().toISOString(),
+      }
       const n = await gravarSituacao(id, sefaz)
       return { ok: false, mensagem: `Nota nº ${nota.numero} não enviada: ${erros.join(' ')}`, nota: n }
     }
 
-    // Nova referência a cada tentativa depois de rejeição (o número da nota é o mesmo).
-    const tentativas = (nota.sefaz?.tentativas ?? 0) + 1
-    const ref = `nf${nota.serie}-${nota.numero}-${nota.id.slice(0, 8)}-t${tentativas}`
+    // Nova referência só depois de rejeição ou recusa certa (o número da nota é o mesmo). Envio que
+    // não chegou à Focus vai com a mesma: se tiver chegado, ela recusa em vez de duplicar a nota.
+    const tentativas = mesmaRef ? Math.max(1, nota.sefaz?.tentativas ?? 1) : (nota.sefaz?.tentativas ?? 0) + 1
+    const ref = mesmaRef ? nota.sefaz!.ref! : `nf${nota.serie}-${nota.numero}-${nota.id.slice(0, 8)}-t${tentativas}`
     const payload = montarNotaFocus(notaCompleta, ctx)
+    // A referência fica gravada antes do envio: se o sistema cair no meio, dá para consultar depois.
+    const enviando: SituacaoSefaz = { ambiente: AMBIENTE_EMISSAO, status: 'processando', ref, tentativas, mensagem: 'Enviando à SEFAZ.', atualizadaEm: new Date().toISOString() }
+    const aindaVale = await alterarBanco((b) => {
+      const n = notas(b).find((x) => x.id === id)
+      if (!n || n.status !== 'gerada') return false
+      n.sefaz = enviando
+      return true
+    })
+    if (!aindaVale) return { ok: false, mensagem: `A nota nº ${nota.numero} foi cancelada antes do envio.`, nota }
+
+    const naoEnviada = async (mensagem: string, recusada: boolean): Promise<ResultadoTransmissao> => {
+      const n = await gravarSituacao(id, { ...enviando, status: 'erro_envio', mensagem, ...(recusada ? { recusada: true } : {}), atualizadaEm: new Date().toISOString() })
+      return { ok: false, mensagem: `Nota nº ${nota.numero}: ${mensagem}`, nota: n }
+    }
     let r: RespostaFocus
     try {
       r = await chamarFocus(token, 'POST', `/v2/nfe?ref=${encodeURIComponent(ref)}`, payload)
     } catch {
-      const sefaz: SituacaoSefaz = { ambiente: AMBIENTE_EMISSAO, status: 'erro_envio', ref, tentativas, mensagem: 'Sem conexão com a Focus NFe. Envie de novo em instantes.', atualizadaEm: new Date().toISOString() }
-      const n = await gravarSituacao(id, sefaz)
-      return { ok: false, mensagem: `Nota nº ${nota.numero}: sem conexão com a Focus NFe.`, nota: n }
+      return naoEnviada(SEM_RESPOSTA, false)
     }
+    // Erro do lado da Focus (ou demora): a nota pode ter entrado mesmo assim.
+    if (r.status >= 500 || r.status === 408) return naoEnviada(SEM_RESPOSTA, false)
+    let sefaz: SituacaoSefaz
     if (r.status === 401 || r.status === 403) {
-      const sefaz: SituacaoSefaz = { ambiente: AMBIENTE_EMISSAO, status: 'erro_envio', ref, tentativas, mensagem: 'A Focus recusou o token de homologação. Confira em Configurações › Focus NFe.', atualizadaEm: new Date().toISOString() }
-      const n = await gravarSituacao(id, sefaz)
-      return { ok: false, mensagem: sefaz.mensagem, nota: n }
+      return naoEnviada('A Focus recusou o token de homologação. Confira em Configurações › Focus NFe.', !mesmaRef)
+    } else if (r.status >= 400) {
+      const recusa = `A Focus não aceitou a nota: ${mensagemFocus(r.dados, `A Focus respondeu ${r.status}.`)}`
+      // Referência que a Focus já conhece (o envio anterior tinha chegado): vale a situação de lá.
+      const jaConhecida = mesmaRef || ['already_processed', 'pending_operation', 'em_processamento'].includes(String(r.dados.codigo ?? ''))
+      if (!jaConhecida) return naoEnviada(recusa, true)
+      const c = await consultarRef(token, enviando)
+      if (c.tipo === 'nao-encontrada') return naoEnviada(recusa, true)
+      if (c.tipo === 'sem-resposta') return naoEnviada(SEM_RESPOSTA, false)
+      sefaz = c.sefaz
+    } else {
+      sefaz = situacaoDaFocus(r.dados, enviando)
     }
-    if (r.status >= 400) {
-      const msg = mensagemFocus(r.dados, `A Focus respondeu ${r.status}.`)
-      const sefaz: SituacaoSefaz = { ambiente: AMBIENTE_EMISSAO, status: 'erro_envio', ref, tentativas, mensagem: `A Focus não aceitou a nota: ${msg}`, atualizadaEm: new Date().toISOString() }
-      const n = await gravarSituacao(id, sefaz)
-      return { ok: false, mensagem: `Nota nº ${nota.numero}: ${sefaz.mensagem}`, nota: n }
-    }
-    let sefaz = situacaoDaFocus(r.dados, { ref, tentativas, status: 'processando' })
     let n = await gravarSituacao(id, sefaz)
     // A Focus processa em segundo plano: acompanha por até ~8 segundos.
     for (let i = 0; i < 4 && sefaz.status === 'processando'; i++) {
       await espera(2000)
-      try {
-        const c = await chamarFocus(token, 'GET', `/v2/nfe/${encodeURIComponent(ref)}`)
-        if (c.status < 400) {
-          sefaz = situacaoDaFocus(c.dados, sefaz)
-          n = await gravarSituacao(id, sefaz)
-        }
-      } catch {
-        break
-      }
+      const c = await consultarRef(token, sefaz)
+      if (c.tipo !== 'encontrada') continue
+      sefaz = c.sefaz
+      n = await gravarSituacao(id, sefaz)
     }
     return { ok: sefaz.status === 'autorizada' || sefaz.status === 'processando', mensagem: `Nota nº ${nota.numero}: ${sefaz.mensagem}`, nota: n }
   } finally {
@@ -286,15 +349,32 @@ export async function transmitirNota(id: string): Promise<ResultadoTransmissao> 
   }
 }
 
+/** Tempo mínimo depois de um envio sem resposta para acreditar que a nota não chegou à Focus. */
+const ESPERA_ENVIO_INCERTO_MS = 60_000
+
 /** Cancela na SEFAZ uma nota autorizada. Devolve erro em texto se a SEFAZ não cancelou. */
 export async function cancelarNaSefaz(id: string, justificativa: string): Promise<{ ok: true; sefaz?: SituacaoSefaz } | { ok: false; mensagem: string }> {
   const banco = await lerBanco()
   const nota = notas(banco).find((n) => n.id === id)
   if (!nota) return { ok: false, mensagem: 'Nota não encontrada.' }
-  const s = nota.sefaz
+  let s = nota.sefaz
+  const token = tokenFocus(banco)
+  // Envio sem resposta: a nota pode estar autorizada na SEFAZ. Só cancela aqui depois de conferir lá.
+  if (s && envioIncerto(s)) {
+    const inicio = `O envio da nota nº ${nota.numero} ficou sem resposta e ela pode estar autorizada na SEFAZ.`
+    if (!token) return { ok: false, mensagem: `${inicio} Salve o token da Focus NFe em Configurações › Focus NFe para o sistema conferir antes de cancelar.` }
+    const c = await consultarRef(token, s)
+    if (c.tipo === 'sem-resposta') return { ok: false, mensagem: `${inicio} Não deu para conferir agora: ${c.mensagem} A nota não foi cancelada.` }
+    if (c.tipo === 'nao-encontrada') {
+      const idade = Date.now() - new Date(s.atualizadaEm).getTime()
+      if (idade < ESPERA_ENVIO_INCERTO_MS) return { ok: false, mensagem: `${inicio} Ela foi enviada há pouco: aguarde um minuto e tente cancelar de novo.` }
+      return { ok: true }
+    }
+    s = c.sefaz
+    await gravarSituacao(id, s)
+  }
   if (!s || s.status === 'pendente' || s.status === 'erro_envio' || s.status === 'rejeitada' || s.status === 'cancelada') return { ok: true }
   if (s.status === 'processando') return { ok: false, mensagem: `A nota nº ${nota.numero} ainda está em processamento na SEFAZ. Clique em "Consultar" e cancele depois.` }
-  const token = tokenFocus(banco)
   if (!token || !s.ref) return { ok: false, mensagem: 'Sem o token da Focus NFe não dá para cancelar na SEFAZ uma nota autorizada.' }
   try {
     const r = await chamarFocus(token, 'DELETE', `/v2/nfe/${encodeURIComponent(s.ref)}`, { justificativa: justificativa.trim().slice(0, 255) })
@@ -303,7 +383,7 @@ export async function cancelarNaSefaz(id: string, justificativa: string): Promis
     }
     return { ok: true, sefaz: situacaoDaFocus(r.dados, s) }
   } catch {
-    return { ok: false, mensagem: 'Sem conexão com a Focus NFe. A nota não foi cancelada; tente de novo.' }
+    return { ok: false, mensagem: 'Sem resposta da Focus NFe: não dá para saber se a SEFAZ cancelou a nota. Clique em "Consultar" para ver a situação e, se preciso, cancele de novo.' }
   }
 }
 

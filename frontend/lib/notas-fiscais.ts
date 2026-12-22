@@ -124,7 +124,18 @@ export type SituacaoSefaz = {
   danfeUrl?: string | null
   xmlUrl?: string | null
   xmlCancelamentoUrl?: string | null
+  /** O envio desta referência foi recusado com certeza (a nota não existe na SEFAZ). */
+  recusada?: boolean
   atualizadaEm: string
+}
+
+/**
+ * Envio sem resposta: não dá para saber se a nota chegou à SEFAZ (pode estar autorizada lá).
+ * Antes de reenviar, cancelar ou gerar outra é preciso consultar. Vale também para os registros
+ * antigos, que não guardavam se a recusa era certa.
+ */
+export function envioIncerto(s: Partial<SituacaoSefaz> | null | undefined): boolean {
+  return s?.status === 'erro_envio' && !!s.ref && !s.recusada
 }
 
 export const ROTULO_STATUS_SEFAZ: Record<StatusSefaz, string> = {

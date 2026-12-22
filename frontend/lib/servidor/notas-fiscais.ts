@@ -461,6 +461,10 @@ export async function tratarNotasFiscais(
       const nota = notas(banco).find((n) => n.id === id)
       if (!nota) return falha('Nota não encontrada.', 404)
       if (nota.status === 'cancelada') return falha(`A nota nº ${nota.numero} já está cancelada.`)
+      // Entrou em envio enquanto o cancelamento era conferido: pode acabar autorizada na SEFAZ.
+      if (!naSefaz.sefaz && (nota.sefaz?.status === 'processando' || nota.sefaz?.status === 'autorizada')) {
+        return falha(`A nota nº ${nota.numero} acabou de ser enviada à SEFAZ. Clique em "Consultar" e cancele depois.`, 409)
+      }
       if (naSefaz.sefaz) nota.sefaz = naSefaz.sefaz
       // Cancelada antes de ir à SEFAZ: não fica "aguardando envio".
       else if (nota.sefaz?.status === 'pendente') nota.sefaz = null
