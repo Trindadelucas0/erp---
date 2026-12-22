@@ -32,8 +32,8 @@ export function MinhaComissao() {
   const [aberta, setAberta] = useState(false)
   const fechar = useCallback(() => setAberta(false), [])
   return (
-    <div className="mt-1 text-xs text-muted-foreground print:hidden">
-      <button type="button" name="ver-minha-comissao" className="py-1.5 underline" aria-haspopup="dialog" onClick={() => setAberta(true)}>
+    <div className="shrink-0 text-xs text-muted-foreground print:hidden">
+      <button type="button" name="ver-minha-comissao" className="-my-2 block py-2 underline" aria-haspopup="dialog" onClick={() => setAberta(true)}>
         Ver minha comissão
       </button>
       {aberta && <JanelaComissao aoFechar={fechar} />}

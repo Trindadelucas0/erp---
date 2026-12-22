@@ -619,7 +619,10 @@ function ConteudoDaPagina() {
 
       <section aria-label="Meta e resultado do mês" className="grid divide-y divide-border rounded-lg border border-border bg-card md:grid-cols-2 md:divide-x md:divide-y-0 xl:grid-cols-[1.5fr_1fr_1fr_1fr]" data-testid="resumo-do-mes">
         <div className="p-4">
-          <p className="text-xs text-muted-foreground">Minha meta do mês</p>
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xs text-muted-foreground">Minha meta do mês</p>
+            <MinhaComissao />
+          </div>
           {meta ? (
             <>
               <p className="text-xl font-semibold tabular-nums">
@@ -646,9 +649,8 @@ function ConteudoDaPagina() {
               </p>
             </>
           ) : (
-            <p className="mt-1 text-sm text-muted-foreground">Nenhuma meta cadastrada para você neste mês. Ela é definida em Configurações › Vendas › Metas de Vendas.</p>
+            <p className="mt-1 text-sm text-muted-foreground">Nenhuma meta cadastrada para você neste mês.</p>
           )}
-          <MinhaComissao />
         </div>
         <div className="p-4">
           <p className="text-xs text-muted-foreground">Em negociação</p>
