@@ -104,6 +104,18 @@ sudo git checkout -B frontend origin/frontend
 sudo bash deploy/atualizar.sh
 ```
 
+### Voltar para a versão anterior
+
+Se a atualização falhar ou sair com problema, volte com o código que o `atualizar.sh` mostrou em
+"Versão: antiga -> nova" (os dados não são alterados):
+
+```bash
+cd /opt/erp
+sudo bash deploy/voltar.sh CODIGO_DA_VERSAO
+```
+
+A próxima atualização continua sendo `sudo bash deploy/atualizar.sh`.
+
 Para conferir de onde o servidor atualiza: `git -C /opt/erp remote -v` e `git -C /opt/erp branch --show-current`.
 
 Faz uma cópia dos dados, baixa a versão nova, monta e liga de novo. O sistema fica fora do ar por alguns minutos.

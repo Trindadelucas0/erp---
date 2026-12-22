@@ -112,17 +112,33 @@ export function estadoAnterior(banco: Banco, colecaoNome: string | null, id: str
 /** Registros do arquivo atual, convertidos uma vez enquanto o arquivo não mudar. */
 let cacheLeitura: { mtimeMs: number; tamanho: number; logs: Registro[] } | null = null
 
+/** Arquivos cheios já guardados (auditoria-AAAA-MM-DD-HHMMSS.jsonl), do mais antigo ao mais novo. */
+async function arquivosGuardados(): Promise<string[]> {
+  const nomes = await fs.readdir(DIRETORIO_DADOS).catch(() => [] as string[])
+  return nomes.filter((n) => /^auditoria-\d{4}-\d{2}-\d{2}-\d{6}\.jsonl$/.test(n)).sort()
+}
+
+/** Os arquivos guardados (lidos do disco a cada consulta) seguidos do arquivo em uso. */
 async function lerRegistros(): Promise<Registro[]> {
   await fila
-  let info
+  const guardados: Registro[][] = []
+  for (const nome of await arquivosGuardados()) guardados.push(await lerArquivo(path.join(DIRETORIO_DADOS, nome)))
+  let atuais: Registro[] = []
   try {
-    info = await fs.stat(CAMINHO_AUDITORIA)
+    const info = await fs.stat(CAMINHO_AUDITORIA)
+    if (!cacheLeitura || cacheLeitura.mtimeMs !== info.mtimeMs || cacheLeitura.tamanho !== info.size) {
+      cacheLeitura = { mtimeMs: info.mtimeMs, tamanho: info.size, logs: await lerArquivo(CAMINHO_AUDITORIA) }
+    }
+    atuais = cacheLeitura.logs
   } catch {
-    return []
+    // Arquivo em uso ainda não existe.
   }
-  if (cacheLeitura && cacheLeitura.mtimeMs === info.mtimeMs && cacheLeitura.tamanho === info.size) return cacheLeitura.logs
+  return guardados.length ? [...guardados.flat(), ...atuais] : atuais
+}
+
+async function lerArquivo(caminho: string): Promise<Registro[]> {
   const logs: Registro[] = []
-  for (const linha of (await fs.readFile(CAMINHO_AUDITORIA, 'utf8')).split('\n')) {
+  for (const linha of (await fs.readFile(caminho, 'utf8')).split('\n')) {
     if (!linha.trim()) continue
     try {
       logs.push(JSON.parse(linha) as Registro)
@@ -130,7 +146,6 @@ async function lerRegistros(): Promise<Registro[]> {
       // Linha incompleta (queda no meio da gravação): ignora só ela.
     }
   }
-  cacheLeitura = { mtimeMs: info.mtimeMs, tamanho: info.size, logs }
   return logs
 }
 

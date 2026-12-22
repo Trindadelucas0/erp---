@@ -32,6 +32,6 @@ if sudo -u "$USUARIO" -H bash -c "cd '$FRONT' && npm ci && ERP_NEXT_HEAP_MB=$HEA
   systemctl is-active erp && echo "Atualizado e rodando."
 else
   echo "O build falhou e o sistema está PARADO. Para voltar à versão anterior:" >&2
-  echo "  git -C $RAIZ checkout $ANTES && sudo bash deploy/atualizar.sh" >&2
+  echo "  sudo bash $RAIZ/deploy/voltar.sh $ANTES" >&2
   exit 1
 fi

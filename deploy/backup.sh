@@ -10,7 +10,15 @@ DESTINO=/var/backups/erp
 mkdir -p "$DESTINO"
 chmod 700 "$DESTINO"
 ARQUIVO="$DESTINO/dados-$(date +%Y-%m-%d-%H%M%S).tar.gz"
-tar -czf "$ARQUIVO" -C "$RAIZ/frontend" --exclude='dados/instancia.lock' dados
+# Com o sistema em uso, um arquivo pode mudar durante a cópia: o tar avisa com o código 1 e a cópia vale.
+# (O banco é trocado de uma vez, nunca fica pela metade.) Código 2 ou maior é falha de verdade.
+SITUACAO=0
+tar -czf "$ARQUIVO" -C "$RAIZ/frontend" --exclude='dados/instancia.lock' dados || SITUACAO=$?
+if [ "$SITUACAO" -gt 1 ]; then
+  rm -f -- "$ARQUIVO"
+  echo "A cópia dos dados falhou (tar terminou com o código $SITUACAO)." >&2
+  exit "$SITUACAO"
+fi
 chmod 600 "$ARQUIVO"
 echo "Cópia gravada em $ARQUIVO"
 
