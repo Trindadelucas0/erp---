@@ -227,7 +227,6 @@ describe('entrada de notas ligada à logística', () => {
   it('o que não existe nesta versão responde com aviso escrito', () => {
     const b = banco()
     const { id } = chamar(b, 'POST', 'focus-nfe/nfe-recebidas/importar-xml', { xml: XML })
-    expect(falha(() => chamar(b, 'POST', 'focus-nfe/jobs/sincronizar')).mensagem).toContain('Importe o arquivo XML')
     expect(falha(() => chamar(b, 'GET', `focus-nfe/nfe-recebidas/${id}/danfe`)).mensagem).toContain('não está disponível')
     expect(falha(() => chamar(b, 'POST', `entrada-notas/${id}/vincular-cte`, { chaveCte: '1' })).mensagem).toContain('CT-e')
     expect(falha(() => chamar(b, 'GET', `entrada-notas/${id}/precificacao`)).mensagem).toContain('precificação')

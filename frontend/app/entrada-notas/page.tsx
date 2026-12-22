@@ -26,6 +26,7 @@ import {
   ConteudoVisualizacaoNota,
   type VisualizacaoNota,
 } from '@/components/entrada-notas/conteudo-visualizacao-nota'
+import { BuscaAutomaticaNotas } from '@/components/entrada-notas/busca-automatica-notas'
 import { BarraCarregamentoDownload } from '@/components/entrada-notas/barra-carregamento-download'
 import { TituloPagina } from '@/components/ui/titulo-pagina'
 import { classesCampoLista, classesCampoBase } from '@/components/ui/classes-campo'
@@ -353,6 +354,9 @@ function ConteudoEntradaNotas() {
   const { ordenacao, alternarOrdenacao } = useOrdenacaoColunas<
     'emissao' | 'tipo' | 'fornecedor' | 'numero' | 'chave' | 'valor' | 'origem' | 'etapa'
   >()
+  /** Resultado da busca antecipada, para a mensagem final da tela. */
+  const resultadoBuscaRef = useRef('')
+  const [versaoBusca, setVersaoBusca] = useState(0)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const inputArquivosRef = useRef<HTMLInputElement | null>(null)
   const vinculoFornecedorFeitoRef = useRef(false)
@@ -471,8 +475,10 @@ function ConteudoEntradaNotas() {
   }, [notasOrdenadas, paginaAtual, itensPorPagina])
 
   const carregar = useCallback(async (opcoes?: { silencioso?: boolean }) => {
-    if (!opcoes?.silencioso) setCarregando(true)
-    setErro('')
+    if (!opcoes?.silencioso) {
+      setCarregando(true)
+      setErro('')
+    }
     try {
       const params: Record<string, string> = { painel }
       if (dataDe) params.dataDe = dataDe
@@ -497,17 +503,22 @@ function ConteudoEntradaNotas() {
     if (!filtrosProntos) return
     carregar()
     void carregarCota()
-    return () => {
-      if (pollRef.current) clearInterval(pollRef.current)
-    }
   }, [carregar, carregarCota, filtrosProntos])
+
+  // Só ao sair da tela: trocar filtro ou painel no meio da busca não pode parar o acompanhamento.
+  useEffect(
+    () => () => {
+      if (pollRef.current) clearInterval(pollRef.current)
+    },
+    []
+  )
 
   async function acompanharJob(
     jobId: string,
     opcoes?: { limparFiltroData?: boolean; atualizarLista?: boolean }
   ): Promise<'ok' | 'erro'> {
     if (pollRef.current) clearInterval(pollRef.current)
-    setMensagem('Sincronizando em lotes (NFe + NFS-e + CTe)…')
+    setMensagem('Buscando notas de compra na Focus…')
 
     const atualizarLista = opcoes?.atualizarLista !== false
     const POLL_MS = 1500
@@ -541,6 +552,7 @@ function ConteudoEntradaNotas() {
               data.job.mensagem ??
               'Sincronização concluída. Use Ver todos os períodos se o filtro esconder notas.'
             setMensagem(msg)
+            resultadoBuscaRef.current = msg
             if (opcoes?.limparFiltroData && (dataDe || dataAte)) {
               setDataDe('')
               setDataAte('')
@@ -666,7 +678,7 @@ function ConteudoEntradaNotas() {
         setMensagem(
           data.criado === false
             ? 'Busca já em andamento — acompanhando…'
-            : 'Buscando na Focus (NFe + NFS-e + CTe)…'
+            : 'Buscando notas de compra na Focus…'
         )
         const resultado = await acompanharJob(data.jobId, { atualizarLista: false })
         if (resultado === 'erro') return
@@ -692,7 +704,7 @@ function ConteudoEntradaNotas() {
         forcarRetryFocus: !focusPuladaPorCota,
         prefixoMensagem: focusPuladaPorCota
           ? 'Cota mensal esgotada — Focus não consultada; dados locais atualizados.'
-          : undefined,
+          : resultadoBuscaRef.current,
       })
 
       if (focusPuladaPorCota && detalhesCotaSkip) {
@@ -703,6 +715,7 @@ function ConteudoEntradaNotas() {
       setSincronizando(false)
       setReprocessando(false)
       setDownloadRotulo('')
+      setVersaoBusca((v) => v + 1)
     }
   }
 
@@ -1062,8 +1075,8 @@ function ConteudoEntradaNotas() {
         caminho="Fiscal > Entrada de Notas"
         subtitulo={
           <>
-            Importe o <strong>arquivo XML</strong> da nota de compra (NFe 55) no fim desta tela. A busca
-            automática na SEFAZ (botão BUSCAR) não está disponível nesta versão.
+            As notas de compra (NFe 55) chegam sozinhas pela Focus. O botão <strong>BUSCAR</strong> só
+            antecipa a próxima consulta. Se preferir, importe o <strong>arquivo XML</strong> no fim desta tela.
           </>
         }
       >
@@ -1120,10 +1133,13 @@ function ConteudoEntradaNotas() {
                   : 'Lista do banco local — use Filtrar para atualizar'
         }
       >
+        {painelAnalise && <BuscaAutomaticaNotas versao={versaoBusca} aoChegarNota={() => void carregar({ silencioso: true })} />}
         {painelAnalise && (
           <div className="mb-3 flex min-w-0 flex-wrap items-center gap-2">
             <Button
               type="button"
+              name="buscar-notas"
+              title="Consulta a Focus agora, sem esperar a próxima busca automática"
               size="sm"
               disabled={ocupado}
               onClick={() => void executarBuscar()}
@@ -1369,6 +1385,9 @@ function ConteudoEntradaNotas() {
                       <div className="truncate text-xs text-muted-foreground">
                         {formatarDocCurto(n.documentoEmitente)}
                       </div>
+                      {n.situacao === 'cancelada' && (
+                        <div className="text-xs font-medium text-destructive">Cancelada pelo fornecedor na SEFAZ</div>
+                      )}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 tabular-nums">
                       <CelulaNumeroNota chave={n.chaveNfe} />

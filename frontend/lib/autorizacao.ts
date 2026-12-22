@@ -463,7 +463,7 @@ export function ehGravacaoDeIntegracao(metodo: string, segmentos: string[]): boo
   // Ligar e encerrar o modo homologação também é só do Administrador.
   if (recurso === 'configuracoes' && (sub === 'tef' || sub === 'link-cartao' || sub === 'homologacao')) return true
   // Trocar o formato do DANFE mexe na conta da Focus em produção.
-  if (recurso === 'focus-nfe' && (sub === 'config' || sub === 'formato-danfe')) return true
+  if (recurso === 'focus-nfe' && ['config', 'formato-danfe', 'recebidas'].includes(sub ?? '')) return true
   return recurso === 'parametros-boleto'
 }
 
@@ -481,7 +481,7 @@ const ENTRADA_DIVERGENCIA = new Set(['resolver-divergencia', 'comprovante-devolu
 /** Item da Entrada de Notas que cobre a gravação, ou ''. */
 function detalheDaEntrada(segmentos: string[], corpo: Record<string, unknown>): string {
   const [recurso, id, acao] = segmentos
-  if (recurso === 'focus-nfe') return id === 'importar-xml' || id === 'reprocessar-xmls' ? 'entrada-notas/importar' : ''
+  if (recurso === 'focus-nfe') return id === 'nfe-recebidas' && ['importar-xml', 'reprocessar-xmls', 'pendentes'].includes(acao ?? '') ? 'entrada-notas/importar' : ''
   if (recurso !== 'entrada-notas') return ''
   if (id === 'vincular-fornecedores-pendentes' || id === 'vincular-ctes-pendentes') return 'entrada-notas/analisar'
   if (!acao) return ''

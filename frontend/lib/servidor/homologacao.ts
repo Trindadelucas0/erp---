@@ -135,6 +135,15 @@ export function aplicarEncerramento(atual: Banco, inicio: Banco, quem: string, a
       else p.estoque = saldoAntes.get(p.id)
     } else if ('estoque' in p) p.estoque = 0
   }
+  // Notas de compra trazidas da Focus são reais: a entrada feita no teste some, e a nota volta para a fila
+  // da busca automática, que a coloca de novo em Em análise (lib/servidor/focus-notas-recebidas.ts).
+  const entradas = new Set(lista(atual, 'recebimentosCompra').map((r) => r?.id))
+  for (const n of lista(atual, 'notasFocusRecebidas')) {
+    if (n.status !== 'importada' || entradas.has(String(n.recebimentoId))) continue
+    n.status = 'aguardando'
+    delete n.recebimentoId
+    delete n.proximaTentativaEm
+  }
   const anterior = estadoHomologacao(atual)
   // O que foi apagado fica registrado: a tela mostra depois, mesmo recarregada.
   atual.homologacao = { ativo: false, ligadoEm: anterior.ligadoEm, ligadoPor: anterior.ligadoPor, encerradoEm: agora, encerradoPor: quem, apagado: resumo }

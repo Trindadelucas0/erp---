@@ -8,7 +8,8 @@
  *   POST /focus-nfe/testar-conexao  → consulta a Focus com o token salvo
  *   POST /focus-nfe/formato-danfe   → { tokenProducao, formato? }: consulta (sem formato) ou troca o
  *                                     formato do DANFE da empresa na Focus; só o Administrador.
- *                                     É a única chamada a produção (lib/servidor/focus-formato-danfe).
+ *                                     Fala com produção (lib/servidor/focus-formato-danfe), como a busca de
+ *                                     notas de compra (lib/servidor/focus-notas-recebidas).
  *
  * O token fica no banco local (dados/db.json, fora do Git). A emissão das notas (envio,
  * consulta e cancelamento) está em lib/servidor/emissao-focus.ts.
@@ -153,7 +154,7 @@ export async function tratarFocusNfe(metodo: string, segmentos: string[], corpo:
       return {
         corpo: {
           sucesso: true,
-          mensagem: `Conectado à Focus NFe (${ambiente}). Token aceito para o CNPJ ${mascararCnpj(cnpj)}.`,
+          mensagem: `Token de emissão aceito em ${ambiente}, para o CNPJ ${mascararCnpj(cnpj)}. Este teste não confere a busca de notas de compra, que usa o token de produção.`,
           ambiente,
           fonte: 'banco',
           cnpjMascarado: mascararCnpj(cnpj),

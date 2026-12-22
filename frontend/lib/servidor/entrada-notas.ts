@@ -13,13 +13,14 @@
  *   entrada_contagem_divergente → voltar para contagem, resolver com o fornecedor por contato
  *     (entra já e deixa pendência) ou nota de devolução (entra depois da foto assinada pelo motorista).
  *
- * Fica de fora nesta versão (as telas avisam por escrito): busca automática na SEFAZ, PDF (DANFE),
+ * Fica de fora nesta versão (as telas avisam por escrito): PDF (DANFE),
  * CT-e/frete, conferência fiscal, envio da manifestação à SEFAZ, notas de serviço e precificação.
  */
 import { senhaConfere } from '@/lib/servidor/acessos'
 import { convocarEquipe } from '@/lib/servidor/convocacao'
 import { colecao, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import {
+  AVISO_CANCELADA_NA_SEFAZ,
   ErroRecebimentoCompra,
   aceitarContagem,
   anexarComprovante,
@@ -135,9 +136,9 @@ function paraLista(banco: Banco, r: Registro) {
     tipoNfe: null,
     valorTotal: Number(r.valorTotal) || 0,
     dataEmissao: (r.emitidaEm as string) ?? null,
-    situacao: 'autorizada',
+    situacao: r.canceladaNaSefazEm ? 'cancelada' : 'autorizada',
     statusEntrada: statusEntrada(r),
-    origem: 'xml',
+    origem: r.origem === 'focus' ? 'focus' : 'xml',
     etapaAtual: etapaAtual(r),
     nfeCompleta: true,
     temDanfe: false,
@@ -227,9 +228,12 @@ function analise(banco: Banco, r: Registro) {
   const dePreco = achados.filter((a) => a.categoria === 'preco')
   const semPagamento = notaSemPagamento(r) && !r.recorrenciaFinanceiraId ? ['O fornecedor marcou a nota como "sem pagamento" (brinde ou bonificação): a entrada não cria conta a pagar. Se houver cobrança, lance em Contas a pagar.'] : []
   const encerrada = r.status === 'concluido' || r.status === 'cancelado'
+  const canceladaNaSefaz = r.canceladaNaSefazEm && r.status !== 'vinculo'
+    ? [r.status === 'concluido' ? 'O fornecedor cancelou esta nota na SEFAZ depois da entrada. Confira o estoque e as contas a pagar geradas por ela.' : AVISO_CANCELADA_NA_SEFAZ]
+    : []
   const deParcelas = [encerrada ? '' : faltaVencimento(banco, r), avisoDasParcelas(r)].filter(Boolean)
   return {
-    cadastro: { status: travas.length ? 'bloqueante' : 'ok', avisos: [], bloqueios: travas, bloqueiosNaoLiberaveis: travas },
+    cadastro: { status: travas.length ? 'bloqueante' : canceladaNaSefaz.length ? 'aviso' : 'ok', avisos: canceladaNaSefaz, bloqueios: travas, bloqueiosNaoLiberaveis: travas },
     fiscal: { status: 'ok', avisos: ['A conferência fiscal (CFOP e impostos) não está disponível nesta versão.'], bloqueios: [] },
     negociacao: {
       status: achados.length || semPagamento.length || deParcelas.length ? 'aviso' : 'ok',
@@ -282,7 +286,7 @@ function paraDetalhe(banco: Banco, r: Registro) {
     dataEmissao: (r.emitidaEm as string) ?? null,
     statusEntrada: status,
     manifestacaoDestinatario: (r.manifestacaoDestinatario as string) ?? null,
-    origem: 'xml',
+    origem: r.origem === 'focus' ? 'focus' : 'xml',
     etapaAtual: etapaAtual(r),
     criticasLiberadas: false,
     observacaoContato: null,
@@ -900,7 +904,6 @@ function tratarNotasRecebidas(banco: Banco, metodo: string, segmentos: string[],
   if (recurso === 'recursos-documento' && metodo === 'GET') {
     return { corpo: { recursos: { verNota: true, baixarXml: true, baixarPdfFocus: false, danfeCacheIndisponivelHoras: 24, danfeRateLimitMinutos: 2 } } }
   }
-  if (recurso === 'jobs') throw falha('A busca automática de notas na SEFAZ não está disponível nesta versão. Importe o arquivo XML da nota.')
   if (recurso !== 'nfe-recebidas') return null
 
   if (!id && metodo === 'GET') return { corpo: listar(banco, params) }

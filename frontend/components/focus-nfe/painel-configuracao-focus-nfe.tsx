@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label'
 import { classesCampoBase, classesCampoLista } from '@/components/ui/classes-campo'
 import { cn } from '@/lib/utils'
 import { mascaraCnpj } from '@/lib/documentos'
+import { ConfiguracaoBuscaNotas } from '@/components/focus-nfe/configuracao-busca-notas'
 
 type CheckFiscal = 'ncm' | 'origem' | 'cst_cfop'
 
@@ -423,7 +424,7 @@ export function PainelConfiguracaoFocusNfe() {
       )}
 
       <CardPadrao
-        titulo="Credenciais Focus NFe"
+        titulo="Credenciais Focus NFe (emissão)"
         descricao="Preferível salvar por empresa (banco). Por enquanto só homologação: cole o token de homologação (token_homologacao) do painel da Focus."
       >
         <div className="space-y-4">
@@ -537,13 +538,15 @@ export function PainelConfiguracaoFocusNfe() {
         </div>
       </CardPadrao>
 
+      <ConfiguracaoBuscaNotas />
+
       <CardPadrao
         titulo="Formato do DANFE"
         descricao="O formato de impressão da nota é uma configuração da empresa na Focus e vale para todas as notas emitidas depois da troca (venda, devolução, entrega e retirada)."
       >
         <div className="space-y-4">
           <p className="rounded-md bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-400">
-            Esta é a única função daqui que fala com o endereço de <strong>produção</strong> da Focus, e só para ler ou
+            Esta função fala com o endereço de <strong>produção</strong> da Focus, e só para ler ou
             trocar o formato. O token de produção é usado nesta chamada e <strong>não fica salvo</strong>. Nota emitida em
             um formato não pode ser gerada depois em outro.
           </p>

@@ -668,7 +668,7 @@ export function ligarFornecedor(banco: Banco, r: Registro, usuario: Registro = {
  * ligado a produto do cadastro ou com pedido de compra — isso é compra de mercadoria.
  */
 export function entradaPorRecorrencia(banco: Banco, r: Registro, usuario: Registro): boolean {
-  if (r.status !== 'vinculo' || r.aguardandoChegada || r.pedidoCompraId || !r.fornecedorId) return false
+  if (r.status !== 'vinculo' || r.aguardandoChegada || r.pedidoCompraId || !r.fornecedorId || r.canceladaNaSefazEm) return false
   if (itensDe(r).some((i) => i.produtoId || i.sugestaoProdutoId)) return false
   const achada = recorrenciaDaNota(banco, r)
   if (!achada) return false
@@ -721,6 +721,9 @@ export function importarNota(banco: Banco, xml: string, usuario: Registro, opcoe
   const lista = colecao(banco, 'recebimentosCompra')
   const repetida = lista.find((r) => r.chaveAcesso === nota.chaveAcesso && r.status !== 'cancelado')
   if (repetida) throw new ErroRecebimentoCompra(`Esta nota já foi importada: recebimento nº ${repetida.numero} (${ROTULO_STATUS_RECEBIMENTO[repetida.status as StatusRecebimento]}).`, 409)
+  if (colecao(banco, 'notasFocusRecebidas').some((n) => n.chave === nota.chaveAcesso && n.situacao === 'cancelada')) {
+    throw new ErroRecebimentoCompra(`O fornecedor cancelou a nota nº ${nota.numeroNota} na SEFAZ: ela não vale mais. Peça outra nota ao fornecedor.`, 409)
+  }
   conferirNotaDeCompra(banco, nota, opcoes.aceitarOutroDestinatario === true)
   // A nota pode ser importada sem o fornecedor no cadastro; o que não anda sem ele é a entrada (ver liberar).
   const fornecedor = fornecedorPeloCnpj(banco, nota.fornecedorCnpj)
@@ -819,9 +822,26 @@ export function ligarItem(banco: Banco, r: Registro, itemId: string, corpo: Reco
   evento(r, 'ligar', `Item ${item.numeroItem} ligado a ${produto.nomeVenda ?? produto.sku} (1 ${item.unidade} = ${item.fator} ${produto.unidade ?? 'UN'}).`, usuario)
 }
 
+export const AVISO_CANCELADA_NA_SEFAZ = 'O fornecedor cancelou esta nota na SEFAZ: ela não vale mais e não pode entrar no estoque. Recuse a nota e peça outra ao fornecedor.'
+
+/** O fornecedor cancelou a nota na SEFAZ depois da importação: trava a entrada (ou avisa, se ela já aconteceu). */
+export function registrarCancelamentoNaSefaz(r: Registro, usuario: Registro) {
+  if (r.canceladaNaSefazEm || r.status === 'cancelado') return
+  r.canceladaNaSefazEm = agora()
+  evento(
+    r,
+    'cancelada-sefaz',
+    r.status === 'concluido'
+      ? 'Atenção: o fornecedor cancelou esta nota na SEFAZ depois da entrada. Confira o estoque e as contas a pagar geradas por ela.'
+      : AVISO_CANCELADA_NA_SEFAZ,
+    usuario
+  )
+}
+
 /** O que impede a nota de sair da análise (vazio = pode liberar). */
 export function travasDaLiberacao(r: Registro, banco?: Banco): string[] {
   const travas: string[] = []
+  if (r.canceladaNaSefazEm) travas.push(AVISO_CANCELADA_NA_SEFAZ)
   // Toda entrada é de fornecedor cadastrado: sem ele a nota não sai da importação.
   if (!r.fornecedorId) {
     travas.push(`O fornecedor desta nota (${r.fornecedorNome}, CNPJ ${r.fornecedorCnpj || 'não informado'}) não está cadastrado. Cadastre em Fornecedores para continuar a entrada.`)
@@ -863,6 +883,7 @@ export function gravarContagem(r: Registro, corpo: Record<string, unknown>, usua
 
 /** Entrada no estoque do que foi contado e ordens de guarda. Sem o vencimento das parcelas, não entra. */
 function darEntrada(banco: Banco, r: Registro, usuario: Registro) {
+  if (r.canceladaNaSefazEm) throw new ErroRecebimentoCompra(AVISO_CANCELADA_NA_SEFAZ, 409)
   exigirVencimentos(banco, r)
   const area = areaDoTipo(banco, 'recebimento')
   const guardas: Registro[] = []
@@ -1066,6 +1087,7 @@ function gerarDevolucao(banco: Banco, r: Registro, usuario: Registro): Devolucao
  * espera a foto da nota assinada pelo motorista).
  */
 export function aceitarContagem(banco: Banco, r: Registro, corpo: Record<string, unknown>, usuario: Registro) {
+  if (r.canceladaNaSefazEm) throw new ErroRecebimentoCompra(AVISO_CANCELADA_NA_SEFAZ, 409)
   exigirStatus(r, ['divergente'], 'aceitar a contagem')
   exigirVencimentos(banco, r)
   const motivo = String(corpo.motivo ?? '').trim()
