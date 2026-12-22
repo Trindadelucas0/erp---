@@ -8,6 +8,7 @@ import {
   aceitarContagem,
   achadosDaNegociacao,
   anexarComprovante,
+  avisoDasParcelas,
   concluirConferencia,
   custoMedio,
   desistirDevolucao,
@@ -469,6 +470,20 @@ describe('pedido de compra, contas a pagar e custo', () => {
     concluirConferencia(b, r, usuario)
     expect([r.status, pedido.status, (pedido.recebimentosAposCancelamento as unknown[]).length]).toEqual(['concluido', 'cancelado', 1])
     expect((pedido.itens as Registro[]).map((i) => i.qtdRecebida ?? 0)).toEqual([0, 0])
+  })
+
+  it('parcela sem vencimento no XML: a nota entra, com aviso do que faltou no contas a pagar (item 104)', () => {
+    const nota = (xml: string) => {
+      const lida = lerXmlNfe(xml)
+      return { duplicatas: lida.duplicatas, parcelasSemVencimento: lida.parcelasSemVencimento, valorTotal: 1300 }
+    }
+    expect(avisoDasParcelas(nota(COM_DUPLICATAS))).toBe('')
+    const semData = nota(COM_DUPLICATAS.replace('<dVenc>2027-01-30</dVenc>', ''))
+    expect(semData.duplicatas).toHaveLength(1)
+    expect(avisoDasParcelas(semData).replace(/\s/g, ' ')).toContain('1 parcela veio sem vencimento no XML. As parcelas com vencimento somam R$ 700,00 e a nota é de R$ 1.300,00: R$ 600,00')
+    // Nota antiga, importada antes do aviso: a diferença sozinha já avisa.
+    expect(avisoDasParcelas({ duplicatas: semData.duplicatas, valorTotal: 1300 })).toContain('600,00')
+    expect(avisoDasParcelas(nota(COM_DUPLICATAS.replace(/<dVenc>[^<]*<\/dVenc>/g, '')))).toContain('2 parcelas vieram sem vencimento')
   })
 
   it('as duplicatas da nota valem mais que a condição do pedido; sem nada, sai uma parcela para conferir', () => {

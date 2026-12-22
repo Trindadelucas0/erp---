@@ -37,6 +37,7 @@ import {
   ligarItem,
   ligarPedido,
   notaSemPagamento,
+  avisoDasParcelas,
   parcelasDaNota,
   pedidosAbertosDoFornecedor,
   recontar,
@@ -222,12 +223,13 @@ function analise(banco: Banco, r: Registro) {
   const achados = achadosDaNegociacao(banco, r)
   const dePreco = achados.filter((a) => a.categoria === 'preco')
   const semPagamento = notaSemPagamento(r) && !r.recorrenciaFinanceiraId ? ['O fornecedor marcou a nota como "sem pagamento" (brinde ou bonificação): a entrada não cria conta a pagar. Se houver cobrança, lance em Contas a pagar.'] : []
+  const deParcelas = avisoDasParcelas(r)
   return {
     cadastro: { status: travas.length ? 'bloqueante' : 'ok', avisos: [], bloqueios: travas, bloqueiosNaoLiberaveis: travas },
     fiscal: { status: 'ok', avisos: ['A conferência fiscal (CFOP e impostos) não está disponível nesta versão.'], bloqueios: [] },
     negociacao: {
-      status: achados.length || semPagamento.length ? 'aviso' : 'ok',
-      avisos: [...semPagamento, ...(r.pedidoCompraId
+      status: achados.length || semPagamento.length || deParcelas ? 'aviso' : 'ok',
+      avisos: [...semPagamento, ...(deParcelas ? [deParcelas] : []), ...(r.pedidoCompraId
         ? [
             ...(dePreco.length ? [`${dePreco.length} item(ns) com preço diferente do pedido de compra. Confira antes de lançar: a diferença vai para o contas a pagar.`] : []),
             ...achados.map((a) => a.mensagem),

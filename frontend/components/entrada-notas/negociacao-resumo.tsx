@@ -394,6 +394,8 @@ export function NegociacaoResumo({ etapa }: Props) {
   const qtdBloqueios = achados.filter((a) => a.severidade === 'bloqueio').length
   const qtdAvisos = achados.filter((a) => a.severidade === 'aviso').length
   const numeroPedido = etapa.detalhes?.numero
+  // Avisos que não são de um item (ex.: parcelas que não fecham com o total da nota).
+  const avisosGerais = (etapa.avisos ?? []).filter((texto) => !achados.some((a) => a.mensagem === texto))
 
   return (
     <div className="space-y-4 text-sm">
@@ -430,6 +432,12 @@ export function NegociacaoResumo({ etapa }: Props) {
           NF alinhada ao pedido — pode avançar para Lançamento.
         </p>
       )}
+
+      {avisosGerais.map((texto) => (
+        <p key={texto} className="rounded-md border border-amber-500/25 bg-amber-500/5 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
+          {texto}
+        </p>
+      ))}
 
       <div className="space-y-3">
         {porCategoria.map(({ categoria, itens }) => {

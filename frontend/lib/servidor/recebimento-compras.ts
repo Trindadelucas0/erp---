@@ -135,6 +135,8 @@ export type NotaLida = {
   tipoOperacao: string
   /** Formas de pagamento (tPag). 90 = sem pagamento. */
   pagamentos: string[]
+  /** Parcelas com valor mas sem data de vencimento no XML: não viram conta a pagar sozinhas (ver avisoDasParcelas). */
+  parcelasSemVencimento: number
   itens: Omit<ItemRecebimento, 'id' | 'produtoId' | 'fator' | 'conversaoPendente' | 'sugestaoProdutoId' | 'qtdContada'>[]
 }
 
@@ -194,6 +196,10 @@ export function lerXmlNfe(xml: string): NotaLida {
   const semQuantidade = itens.find((i) => !(i.quantidade > 0))
   if (semQuantidade) throw new ErroRecebimentoCompra(`Item ${semQuantidade.numeroItem} (${semQuantidade.descricao}) está sem quantidade no XML.`)
   const total = blocos(texto, 'ICMSTot')[0] ?? ''
+  const parcelas = blocos(blocos(texto, 'cobr')[0] ?? '', 'dup')
+    .map((d) => ({ numero: tag(d, 'nDup'), vencimento: tag(d, 'dVenc').slice(0, 10), valor: dinheiro(numero(tag(d, 'vDup')) || 0) }))
+    .filter((d) => d.valor > 0)
+  const comVencimento = parcelas.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.vencimento))
   return {
     chaveAcesso: chave,
     numeroNota: tag(texto, 'nNF'),
@@ -202,9 +208,8 @@ export function lerXmlNfe(xml: string): NotaLida {
     fornecedorNome: tag(emitente, 'xNome') || 'Fornecedor sem nome no XML',
     fornecedorCnpj,
     valorTotal: numero(tag(total, 'vNF')) || arred(itens.reduce((s, i) => s + i.valorTotal, 0)),
-    duplicatas: blocos(blocos(texto, 'cobr')[0] ?? '', 'dup')
-      .map((d) => ({ numero: tag(d, 'nDup'), vencimento: tag(d, 'dVenc').slice(0, 10), valor: dinheiro(numero(tag(d, 'vDup')) || 0) }))
-      .filter((d) => d.valor > 0 && /^\d{4}-\d{2}-\d{2}$/.test(d.vencimento)),
+    duplicatas: comVencimento,
+    parcelasSemVencimento: parcelas.length - comVencimento.length,
     destinatarioDocumento: soDigitos(tag(destinatario, 'CNPJ') || tag(destinatario, 'CPF')),
     destinatarioNome: tag(destinatario, 'xNome'),
     ambiente: tag(identificacao, 'tpAmb'),
@@ -488,6 +493,28 @@ export function parcelasDaNota(banco: Banco, r: Registro): { parcelas: Duplicata
   return { fonte: 'sem_prazo', parcelas: total > 0 ? [{ numero: '001', vencimento: hojeLocal(), valor: total }] : [] }
 }
 
+/**
+ * Aviso quando as parcelas da nota não fecham com o total (ex.: parcela sem vencimento no XML): o que
+ * falta não vira conta a pagar sozinho. Não trava: a diferença pode ser entrada já paga ou desconto.
+ */
+export function avisoDasParcelas(r: Record<string, unknown>): string {
+  const daNota = (r.duplicatas as Duplicata[] | undefined) ?? []
+  const semVencimento = Number(r.parcelasSemVencimento) || 0
+  const veio = semVencimento === 1 ? '1 parcela veio sem vencimento no XML' : `${semVencimento} parcelas vieram sem vencimento no XML`
+  if (!daNota.length) return semVencimento ? `${veio}: o prazo sai do pedido de compra ou fica para o dia da entrada. Confira o vencimento em Contas a Pagar.` : ''
+  const reais = (v: number) => `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  const soma = dinheiro(daNota.reduce((s, d) => s + d.valor, 0))
+  const total = dinheiro(Number(r.valorTotal) || 0)
+  const falta = dinheiro(total - soma)
+  if (!semVencimento && falta < 0.05) return ''
+  return (
+    (semVencimento ? `${veio}. ` : '') +
+    (falta >= 0.05
+      ? `As parcelas com vencimento somam ${reais(soma)} e a nota é de ${reais(total)}: ${reais(falta)} não entram sozinhos no contas a pagar. Se não for entrada já paga nem desconto, lance a diferença em Contas a Pagar.`
+      : 'Confira as parcelas em Contas a Pagar.')
+  )
+}
+
 /** Cria as contas a pagar da nota (uma por parcela). Não repete se já foram criadas. */
 function gerarContasAPagar(banco: Banco, r: Registro): { contas: Registro[]; fonte: string } {
   const contas = colecao(banco, 'contasAPagar')
@@ -622,7 +649,8 @@ export function entradaPorRecorrencia(banco: Banco, r: Registro, usuario: Regist
     r,
     'entrada',
     `Entrada automática: a nota casou com a recorrência${recorrencia.descricao ? ` "${recorrencia.descricao}"` : ''} de ${mes}/${ano}. Sem contagem e sem estoque. ` +
-      `${financeiro.contas.length} conta(s) a pagar criada(s)${financeiro.contas.length ? ` (${financeiro.contas.map((c) => `${c.codigo}, vencimento ${String(c.vencimento).split('-').reverse().join('/')}`).join('; ')})` : ''}.`,
+      `${financeiro.contas.length} conta(s) a pagar criada(s)${financeiro.contas.length ? ` (${financeiro.contas.map((c) => `${c.codigo}, vencimento ${String(c.vencimento).split('-').reverse().join('/')}`).join('; ')})` : ''}.` +
+      (financeiro.contas.length && financeiro.fonte === 'nota' && avisoDasParcelas(r) ? ` Atenção: ${avisoDasParcelas(r)}` : ''),
     usuario
   )
   return true
@@ -676,6 +704,7 @@ export function importarNota(banco: Banco, xml: string, usuario: Registro, opcoe
     duplicatas: nota.duplicatas,
     pagamentos: nota.pagamentos,
     destinatarioDocumento: nota.destinatarioDocumento,
+    parcelasSemVencimento: nota.parcelasSemVencimento,
     pedidoCompraId: null,
     pedidoCompraNumero: null,
     itens,
@@ -853,6 +882,7 @@ function darEntrada(banco: Banco, r: Registro, usuario: Registro) {
       (semGuarda.length ? ` Sem guarda (produto ainda sem controle por endereço): ${semGuarda.join('; ')}.` : '') +
       ` ${financeiro.contas.length} conta(s) a pagar criada(s).` +
       (financeiro.fonte === 'sem_pagamento' ? ' A nota diz "sem pagamento" (brinde ou bonificação): se o fornecedor cobrar, lance em Contas a pagar.' : '') +
+      (financeiro.contas.length && avisoDasParcelas(r) ? ` Atenção: ${avisoDasParcelas(r)}` : '') +
       (custos.length ? ` Custo atualizado de ${custos.length} produto(s).` : '') +
       (avisoPedido ? ` ${avisoPedido}` : ''),
     usuario
