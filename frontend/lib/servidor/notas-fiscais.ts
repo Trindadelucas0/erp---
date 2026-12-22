@@ -32,7 +32,7 @@ import {
   type ParticipanteNota,
 } from '@/lib/notas-fiscais'
 import type { DevolucaoVenda } from '@/lib/devolucoes'
-import { itensQueSaem } from '@/lib/servidor/estoque'
+import { acharProdutoDoItem, itensQueSaem } from '@/lib/servidor/estoque'
 import { cancelarNaSefaz, consultarNota, estaEmEnvio, focusConfigurada, marcarParaEnvio, transmitirNota } from '@/lib/servidor/emissao-focus'
 
 type Resposta = { corpo: unknown; status?: number }
@@ -163,7 +163,7 @@ export function gerarNotaDoPedido(
   const produtos = colecao(banco, 'produtos')
   // Só o que sai: devolução feita antes da saída não entra na nota.
   const itens: ItemEntradaNota[] = itensQueSaem(banco, pedido).map((i) => {
-    const produto = produtos.find((p) => p.sku === i.codigo || p.id === i.produtoId)
+    const produto = acharProdutoDoItem(produtos, i)
     return {
       produtoId: (produto?.id as string) ?? null,
       codigo: String(i.codigo ?? ''),
@@ -221,7 +221,7 @@ export function gerarNotaDeDevolucao(
   if (!cliente) return { aviso: `Nota de entrada não gerada: ${devolucao.clienteNome} não tem cadastro de cliente. Gere em Notas Fiscais › Gerar nota manual.` }
   const produtos = colecao(banco, 'produtos')
   const itens: ItemEntradaNota[] = devolucao.itens.map((i) => {
-    const produto = produtos.find((p) => p.id === i.produtoId) ?? produtos.find((p) => p.sku === i.codigo)
+    const produto = acharProdutoDoItem(produtos, i)
     return {
       produtoId: (produto?.id as string) ?? null,
       codigo: i.codigo,

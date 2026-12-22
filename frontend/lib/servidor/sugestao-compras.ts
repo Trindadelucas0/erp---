@@ -118,7 +118,7 @@ function vendasPorProduto(banco: Banco) {
     if (d.status === 'cancelada') continue
     const mes = mesDe(d.data ?? d.createdAt)
     for (const item of (d.itens as Record<string, unknown>[] | undefined) ?? []) {
-      const p = produtoDoItem(banco, { codigo: item.codigo })
+      const p = produtoDoItem(banco, item)
       if (!p) continue
       somar(qtd, String(p.id), mes, -num(item.quantidade))
       somar(valor, String(p.id), mes, -num(item.total))

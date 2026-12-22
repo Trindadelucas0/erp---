@@ -454,6 +454,7 @@ export function ajustarSeparacaoAposDevolucao(
     let resto = arredQtd(Number(item.quantidade) || 0)
     if (resto <= 0) continue
     const produto = produtoDoItem(banco, item)
+    // Pelo código só a ordem sem vínculo: outro produto pode ter o mesmo código.
     const doProduto = ordens.filter((r) => (produto?.id && r.produtoId ? r.produtoId === produto.id : !!item.codigo && r.produtoSku === item.codigo))
     if (!doProduto.length) continue
     const nome = String(item.descricao ?? produto?.nomeVenda ?? item.codigo ?? 'item')

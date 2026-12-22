@@ -554,7 +554,8 @@ function ConteudoDaPagina() {
         setForm((f) => ({ ...f, sku: data.sku as string }))
       })
       .catch(() => {
-        setForm((f) => ({ ...f, sku: '1' }))
+        // Sem a sugestão, o código fica em branco: o servidor dá o próximo ao cadastrar.
+        setForm((f) => ({ ...f, sku: '' }))
       })
   }
 
@@ -1443,6 +1444,9 @@ function ConteudoDaPagina() {
                 <div className="flex flex-wrap items-end gap-4">
                   <InputPadrao
                     rotulo="Código"
+                    id="produto-codigo"
+                    name="sku"
+                    placeholder={modoEdicao ? 'Sem código' : 'Gerado ao cadastrar'}
                     value={form.sku}
                     onChange={(e) => setForm((f) => ({ ...f, sku: e.target.value }))}
                     disabled={skuSomenteLeitura}

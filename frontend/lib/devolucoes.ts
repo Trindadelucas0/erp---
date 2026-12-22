@@ -32,8 +32,8 @@ export type PedidoParaDevolucao = {
 
 export type ItemDevolvido = {
   itemId: string
-  /** Produto do cadastro (o código/SKU pode mudar depois da venda). Devolução antiga não tem. */
-  produtoId?: string
+  /** Produto do item do pedido. Devoluções antigas só têm o código. */
+  produtoId?: string | null
   codigo: string
   descricao: string
   unidade: string

@@ -45,10 +45,19 @@ export type MovimentoEstoque = {
 
 const arredQtd = (v: number) => Math.round(v * 1000) / 1000
 
+/**
+ * Produto de um item (de venda, compra, devolução...): vale o vínculo gravado (id). O código só entra
+ * quando o vínculo falta — dois produtos podem ter o mesmo código, e aí o código levaria o estoque e
+ * o preço de um para o outro. Código repetido sem vínculo: fica com o produto ativo.
+ */
+export function acharProdutoDoItem(produtos: Registro[], item: Registro | { produtoId?: unknown; codigo?: unknown }): Registro | undefined {
+  const peloId = item.produtoId ? produtos.find((p) => p.id === item.produtoId) : undefined
+  if (peloId || !item.codigo) return peloId
+  return produtos.find((p) => p.sku === item.codigo && p.ativo !== false) ?? produtos.find((p) => p.sku === item.codigo)
+}
+
 export function produtoDoItem(banco: Banco, item: { produtoId?: unknown; codigo?: unknown }): Registro | undefined {
-  const produtos = colecao(banco, 'produtos')
-  // O id manda; o código (SKU) só vale sem ele, porque pode ter mudado ou passado para outro produto.
-  return (item.produtoId ? produtos.find((p) => p.id === item.produtoId) : undefined) ?? (item.codigo ? produtos.find((p) => p.sku === item.codigo) : undefined)
+  return acharProdutoDoItem(colecao(banco, 'produtos'), item)
 }
 
 const controla = (p: Registro) => p.controlaEstoque !== false

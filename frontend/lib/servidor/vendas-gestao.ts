@@ -61,7 +61,7 @@ import { melhorPromocao, situacaoPromocao, validarPromocao, type ProdutoPreco, t
 import { CRM_VAZIO, ETAPAS_CRM, MOTIVOS_PERDA, crmDo, rotuloMotivo, type CrmOrcamento } from '@/lib/vendas/crm'
 import { avisosMeta, metaVazia, progresso, validarMeta, type MetaMes } from '@/lib/vendas/metas'
 import { baixaCancelada, dataDaBaixa, valorDaBaixa } from '@/lib/servidor/baixas'
-import { faltaDeEstoqueDoOrcamento, saldosDoProduto } from '@/lib/servidor/estoque'
+import { acharProdutoDoItem, faltaDeEstoqueDoOrcamento, saldosDoProduto } from '@/lib/servidor/estoque'
 import { montarPerfilPessoa } from '@/lib/servidor/acessos'
 import { pedidoSemCusto } from '@/lib/servidor/pedido-venda-detalhe'
 import { ehUsuarioAgente } from '@/lib/servidor/agente-claude'
@@ -513,7 +513,8 @@ async function tratarOrcamento(
       const doCliente = (cadastro && p.clienteId === cadastro.id) || documentos.has(documentoDoPedido(banco, p))
       if (!doCliente) continue
       for (const item of Array.isArray(p.itens) ? (p.itens as Registro[]) : []) {
-        const ehOProduto = (produtoId && item.produtoId === produtoId) || (codigo && String(item.codigo ?? '') === codigo)
+        // O código só decide quando falta o vínculo de um dos lados (dois produtos podem ter o mesmo código).
+        const ehOProduto = produtoId && item.produtoId ? item.produtoId === produtoId : codigo && String(item.codigo ?? '') === codigo
         if (!ehOProduto) continue
         const preco = num(item.precoUnitario)
         const desconto = num(item.percentualDesconto)
@@ -889,7 +890,7 @@ function relatorioDre(banco: Banco, query: URLSearchParams): Resposta {
     if (!pedidoRecebido(ped) || !dentro(ped.data, p)) continue
     for (const item of (ped.itens as Registro[] | undefined) ?? []) {
       vendas += num(item.total)
-      const prod = produtos.find((x) => x.id === item.produtoId || (item.codigo && x.sku === item.codigo))
+      const prod = acharProdutoDoItem(produtos, item)
       custo += num(item.quantidade) * num(item.precoCusto ?? prod?.precoCusto)
     }
   }
@@ -944,7 +945,7 @@ function relatorioVendas(banco: Banco, query: URLSearchParams, usuario: Registro
     let valorPedido = 0
     let qtdItens = 0
     for (const item of (ped.itens as Registro[] | undefined) ?? []) {
-      const prod = produtos.find((x) => x.id === item.produtoId || (item.codigo && x.sku === item.codigo))
+      const prod = acharProdutoDoItem(produtos, item)
       const quantidade = num(item.quantidade)
       const valor = num(item.total)
       const cheio = num(item.precoUnitario) * quantidade
@@ -1227,7 +1228,7 @@ function relatorioEstoque(banco: Banco): Resposta {
     const data = String(ped.data ?? '')
     if (data < de90) continue
     for (const item of (ped.itens as Registro[] | undefined) ?? []) {
-      const prod = produtos.find((x) => x.id === item.produtoId || (item.codigo && x.sku === item.codigo))
+      const prod = acharProdutoDoItem(produtos, item)
       if (!prod) continue
       const id = String(prod.id)
       vendidos90.set(id, (vendidos90.get(id) ?? 0) + num(item.quantidade))

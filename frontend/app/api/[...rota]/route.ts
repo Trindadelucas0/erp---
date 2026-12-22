@@ -64,7 +64,7 @@ import { detalheDoPedidoVenda, pedidoSemCusto } from '@/lib/servidor/pedido-vend
 import { momentoDaNota } from '@/lib/notas-fiscais'
 import { buscarProdutosParaVenda } from '@/lib/servidor/busca-produto-venda'
 import { copiarItensDoPedido, erroItensForaDeVenda } from '@/lib/servidor/itens-orcamento'
-import { baixarPedido, faltaDeEstoque, faltaDeEstoqueDoOrcamento, itensQueSaem, kardex, saldosDoProduto } from '@/lib/servidor/estoque'
+import { baixarPedido, faltaDeEstoque, faltaDeEstoqueDoOrcamento, itensQueSaem, kardex, produtoDoItem, saldosDoProduto } from '@/lib/servidor/estoque'
 import { contasDoRecebimentoDoPedidoFechado, ErroRecebimento, gerarContasDaVenda, gerarRecebiveisCartao, hojeLocalFinanceiro } from '@/lib/servidor/financeiro-vendas'
 import { recusaFormaMaisCara, recusaFormaNoCaixa } from '@/lib/financeiro/regras-pagamento'
 import { formaUsaTef, lerDadosTef, normalizarConfiguracaoTef, validarConfiguracaoTef, type DadosTef } from '@/lib/financeiro/tef'
@@ -211,6 +211,7 @@ import {
   registrarLoginCerto,
 } from '@/lib/servidor/protecao-login'
 import { limparRegraPremiacao, validarRegraPremiacao } from '@/lib/rh/premiacoes'
+import { prepararCodigoNovo, prepararTrocaDeCodigo, proximoSku } from '@/lib/servidor/codigo-produto'
 import { ErroNcm, conferirNcmDoProduto, garantirNcmsDosProdutos, tratarNcms } from '@/lib/servidor/ncms'
 import { ACOES_DE_LEITURA_DA_SUGESTAO, ErroSugestao, tratarSugestaoCompras } from '@/lib/servidor/sugestao-compras'
 import { ErroCompras, STATUS_COMPROMETIDO, completarPedidoCompra, conferirAprovacaoPedido, tratarConfigCompras } from '@/lib/servidor/compras-gestao'
@@ -536,7 +537,7 @@ function vendaAbaixoDoCusto(banco: Banco, orcamento: Registro, usuario: Registro
   if (montarPerfilPessoa(banco, usuario).ehAdmin) return ''
   const abaixo: string[] = []
   for (const item of (orcamento.itens as Record<string, unknown>[] | undefined) ?? []) {
-    const produto = colecao(banco, 'produtos').find((p) => p.id === item.produtoId || (item.codigo && p.sku === item.codigo))
+    const produto = produtoDoItem(banco, item)
     const custo = Number(produto?.precoCusto) || 0
     // Preço que o cliente paga: com o acréscimo/desconto da condição de pagamento.
     const preco = precoNaCondicao(item.precoUnitario, orcamento.ajusteCondicaoPercentual)
@@ -618,7 +619,7 @@ function gerarPedidoVenda(banco: Banco, orcamento: Registro) {
       const precoTabela = Number(item.precoUnitario) || 0
       const preco = precoNaCondicao(precoTabela, orcamento.ajusteCondicaoPercentual)
       const desconto = Number(item.percentualDesconto) || 0
-      const produto = colecao(banco, 'produtos').find((p) => p.id === item.produtoId || (item.codigo && p.sku === item.codigo))
+      const produto = produtoDoItem(banco, item)
       return {
         id: String(item.id ?? novoId()),
         // Produto e custo do dia da venda: base da comissão e do custo no DRE.
@@ -1066,11 +1067,7 @@ async function rotaEspecial(
 
   if (caminho === 'produtos/proximo-sku') {
     const banco = await lerBanco()
-    const maior = colecao(banco, 'produtos').reduce(
-      (max, p) => Math.max(max, Number(String(p.sku ?? '').replace(/\D/g, '')) || 0),
-      0
-    )
-    return json({ sku: String(maior + 1).padStart(6, '0') })
+    return json({ sku: proximoSku(banco) })
   }
 
   // Busca de produto do orçamento: trechos do nome, SKU, marca ou código de barras, com estoque e preço.
@@ -2576,10 +2573,14 @@ async function crud(
     if (CRIACAO_PELO_FLUXO[recurso.colecao]) return erro(CRIACAO_PELO_FLUXO[recurso.colecao], 409)
     // Situação, número e liberação de desconto são do sistema: o que vier no corpo não vale.
     if (recurso.colecao === 'orcamentos') for (const campo of CAMPOS_DE_FLUXO.orcamentos) delete corpo[campo]
+    let recusadoNaCriacao = ''
     const item = await alterarBanco((banco) => {
       documentoRepetido = conferirDocumentoRepetido(banco)
       if (documentoRepetido) return null
       const itens = colecao(banco, recurso.colecao)
+      // Produto: código único; sem código na tela, o sistema dá o próximo.
+      if (recurso.colecao === 'produtos') recusadoNaCriacao = prepararCodigoNovo(banco, corpo)
+      if (recusadoNaCriacao) return null
       const agora = new Date().toISOString()
       if (ehColecaoDePessoa(recurso.colecao)) prepararContatoEEndereco(banco, recurso.colecao, undefined, corpo)
       const novo: Registro = { ...corpo, id: novoId(), createdAt: agora, updatedAt: agora }
@@ -2624,7 +2625,7 @@ async function crud(
       if (contasEnviadas !== undefined) gravarContasDaPessoa(banco, documentoDaPessoa(novo), contasEnviadas)
       return paraTela(banco, novo)
     })
-    if (!item) return erro(documentoRepetido, 409)
+    if (!item) return erro(documentoRepetido || recusadoNaCriacao, 409)
     const limpo = limpar(item)
     return json({ ...limpo, [recurso.singular]: limpo }, 201)
   }
@@ -2707,6 +2708,7 @@ async function crud(
     const item = colecao(banco, recurso.colecao).find((i) => i.id === id)
     if (!item) return null
     travadoNaEdicao = travaDeFluxo(item, banco) || (acao ? '' : conferirDocumentoRepetido(banco, item))
+    if (!travadoNaEdicao && recurso.colecao === 'produtos' && !acao && 'sku' in corpo) travadoNaEdicao = prepararTrocaDeCodigo(banco, item, corpo)
     if (travadoNaEdicao) return null
     const liquidoAntes = ehTitulo ? liquidoDoTitulo(item) : 0
     const documentoAntes = ehColecaoDePessoa(recurso.colecao) ? documentoDaPessoa(item) : ''

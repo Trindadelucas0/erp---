@@ -313,7 +313,7 @@ export function dadosAutomacao(banco: Banco, mesAtual: string, mesesHistorico: n
     if (!meses12.has(mes)) continue
     somar(faturamentoPorMes, mes, -num(d.total))
     for (const item of (d.itens as Record<string, unknown>[] | undefined) ?? []) {
-      somar(cmvPorMes, mes, -num(produtoDoItem(banco, { codigo: item.codigo })?.precoCusto) * num(item.quantidade))
+      somar(cmvPorMes, mes, -num(produtoDoItem(banco, item)?.precoCusto) * num(item.quantidade))
     }
   }
 
