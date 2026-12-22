@@ -36,6 +36,7 @@ import {
   ligarFornecedor,
   ligarItem,
   ligarPedido,
+  notaSemPagamento,
   parcelasDaNota,
   pedidosAbertosDoFornecedor,
   recontar,
@@ -219,17 +220,18 @@ function analise(banco: Banco, r: Registro) {
   // Preço e itens da nota contra o pedido de compra: aviso, não trava a entrada.
   const achados = achadosDaNegociacao(banco, r)
   const dePreco = achados.filter((a) => a.categoria === 'preco')
+  const semPagamento = notaSemPagamento(r) && !r.recorrenciaFinanceiraId ? ['O fornecedor marcou a nota como "sem pagamento" (brinde ou bonificação): a entrada não cria conta a pagar. Se houver cobrança, lance em Contas a pagar.'] : []
   return {
     cadastro: { status: travas.length ? 'bloqueante' : 'ok', avisos: [], bloqueios: travas, bloqueiosNaoLiberaveis: travas },
     fiscal: { status: 'ok', avisos: ['A conferência fiscal (CFOP e impostos) não está disponível nesta versão.'], bloqueios: [] },
     negociacao: {
-      status: achados.length ? 'aviso' : 'ok',
-      avisos: r.pedidoCompraId
+      status: achados.length || semPagamento.length ? 'aviso' : 'ok',
+      avisos: [...semPagamento, ...(r.pedidoCompraId
         ? [
             ...(dePreco.length ? [`${dePreco.length} item(ns) com preço diferente do pedido de compra. Confira antes de lançar: a diferença vai para o contas a pagar.`] : []),
             ...achados.map((a) => a.mensagem),
           ]
-        : ['Nota sem pedido de compra ligado. Se a compra teve pedido, escolha-o para dar a baixa na entrada.'],
+        : ['Nota sem pedido de compra ligado. Se a compra teve pedido, escolha-o para dar a baixa na entrada.'])],
       bloqueios: [],
       detalhes: r.pedidoCompraId ? { pedidoCompraId: r.pedidoCompraId, numero: Number(r.pedidoCompraNumero) || undefined, achados } : {},
     },
@@ -884,7 +886,7 @@ function tratarNotasRecebidas(banco: Banco, metodo: string, segmentos: string[],
   if (id === 'reprocessar-xmls' && metodo === 'POST') return { corpo: { mensagem: '', processados: 0 } }
   if (id === 'importar-xml' && metodo === 'POST') {
     const xml = String(corpo.xml ?? '')
-    const r = importarNota(banco, xml, usuario)
+    const r = importarNota(banco, xml, usuario, { aceitarOutroDestinatario: corpo.aceitarOutroDestinatario === true })
     r.xml = xml
     const soltos = itensDe(r).filter((i) => !i.produtoId).length
     const contasDaRecorrencia = (r.contasAPagar as { codigo: string; vencimento: string }[] | undefined) ?? []

@@ -175,6 +175,7 @@ describe('Nota no formato da Focus NFe', () => {
     expect(ratear(100, [1, 1, 1])).toEqual([34, 33, 33])
     expect(ratear(0, [1, 2])).toEqual([0, 0])
     expect(codigoFormaPagamento('cartao_credito')).toBe('03')
+    expect(codigoFormaPagamento('credito_cliente')).toBe('21')
     expect(codigoFormaPagamento('algo')).toBe('90')
     expect(dataHoraComFuso(new Date(2026, 0, 2, 3, 4, 5))).toMatch(/^2026-01-02T03:04:05[+-]\d{2}:\d{2}$/)
   })

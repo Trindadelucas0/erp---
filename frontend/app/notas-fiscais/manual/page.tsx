@@ -119,6 +119,8 @@ function ConteudoNotaManual() {
   const codigosNcm = useMemo(() => new Set(ncms.map((n) => n.codigo)), [ncms])
 
   const nat = naturezaPorCodigo(natureza)
+  // A SEFAZ só aceita devolução que cita a nota original.
+  const ehDevolucao = natureza === 'devolucao-compra' || natureza === 'devolucao-venda'
   const empresa = empresas.itens.find((e) => e.active !== false)
   const emitente: ParticipanteNota = { nome: empresa?.name ?? '', documento: empresa?.cnpj ?? '', uf: empresa?.estado ?? '', cidade: empresa?.cidade ?? '' }
 
@@ -228,7 +230,7 @@ function ConteudoNotaManual() {
         itens: itensNota,
         valorFrete: num(frete),
         informacoesComplementares: info,
-        chaveReferenciada: natureza === 'devolucao-compra' ? chaveReferenciada : undefined,
+        chaveReferenciada: ehDevolucao ? chaveReferenciada : undefined,
       })
       const gerada = `Nota nº ${data.nota.numero} gerada (${data.nota.naturezaRotulo}, CFOP ${data.nota.cfop}): ${formatarMoeda(data.nota.totais.valorNota)}.`
       setMensagem(data.transmissao?.ok ? ` SEFAZ: ${data.transmissao.mensagem}` : gerada)
@@ -262,7 +264,11 @@ function ConteudoNotaManual() {
               name="natureza-operacao"
               obrigatorio
               valor={natureza}
-              aoMudar={setNatureza}
+              aoMudar={(v) => {
+                setNatureza(v)
+                // A chave é da nota original daquela operação: não passa de uma devolução para a outra.
+                setChaveReferenciada('')
+              }}
               opcoes={NATUREZAS.map((n) => ({ valor: n.codigo, rotulo: `${n.rotulo} (${n.tipo === 'saida' ? 'saída' : 'entrada'})` }))}
             />
             {nat && (
@@ -352,9 +358,9 @@ function ConteudoNotaManual() {
               <InputPadrao rotulo="E-mail (recebe a nota)" name="destinatario-email" type="email" value={destinatario.email ?? ''} onChange={(e) => setDestinatario((d) => ({ ...d, email: e.target.value }))} />
             </div>
             <p className="text-xs text-muted-foreground">Para transmitir à SEFAZ, o endereço precisa de CEP, logradouro, bairro, cidade e UF.</p>
-            {natureza === 'devolucao-compra' && (
+            {ehDevolucao && (
               <InputPadrao
-                rotulo="Chave da nota do fornecedor (44 dígitos)"
+                rotulo={natureza === 'devolucao-venda' ? 'Chave da nota de venda devolvida (44 dígitos)' : 'Chave da nota do fornecedor (44 dígitos)'}
                 name="chave-nota-referenciada"
                 inputMode="numeric"
                 maxLength={44}

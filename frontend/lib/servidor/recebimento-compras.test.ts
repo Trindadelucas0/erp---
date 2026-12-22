@@ -25,6 +25,7 @@ import {
   type ItemRecebimento,
 } from './recebimento-compras'
 import { tratarEntradaNotas } from './entrada-notas'
+import { devolucaoDeCompraCancelada, impedimentoDeCancelarDevolucao } from './devolucao-compra-cancelada'
 import { montarNotaFocus } from '@/lib/focus-nfe-nota'
 import type { NotaFiscal } from '@/lib/notas-fiscais'
 import { sugerirEnderecoGuarda } from './wms-operacoes'
@@ -267,6 +268,42 @@ describe('diferença resolvida com nota de devolução', () => {
     expect(r.devolucao).toMatchObject({ valor: 132 })
     const naFocus = montarNotaFocus(nota, { homologacao: true, emitente: { cnpj: '11222333000181', nome: 'Loja', inscricaoEstadual: '1', regimeTributario: '3', uf: 'SP' } }) as Record<string, any>
     expect(naFocus).toMatchObject({ valor_produtos: 120, valor_desconto: 4, valor_frete: 2, valor_outras_despesas: 8, valor_ipi_devolvido: 6, valor_total: 132 })
+  })
+
+  it('nota de devolução cancelada em Notas Fiscais leva a cobrança junto (item 53)', () => {
+    const preparar = () => {
+      const b = comFiscal()
+      const r = ateConferencia(b)
+      contar(r, [36, 200])
+      concluirConferencia(b, r, usuario)
+      aceitarContagem(b, r, { motivo: 'Mercadoria recusada na conferência', resolucao: 'devolucao' }, usuario)
+      const notaId = String((b.notasFiscais as Registro[])[0].id)
+      return { b, r, notaId, conta: (b.contasAReceber as Registro[])[0] }
+    }
+    // Esperando a foto: a diferença volta a ser decidida.
+    const antes = preparar()
+    expect(impedimentoDeCancelarDevolucao(antes.b, antes.notaId)).toBe('')
+    devolucaoDeCompraCancelada(antes.b, antes.notaId, 'Nota gerada com erro', 'Ana')
+    expect(antes.conta).toMatchObject({ status: 'cancelado', saldoDevedor: 0 })
+    expect([antes.r.status, antes.r.devolucao]).toEqual(['divergente', null])
+
+    // Mercadoria já dentro: vira pendência com o fornecedor.
+    const depois = preparar()
+    anexarComprovante(depois.b, depois.r, { nomeArquivo: 'foto.jpg', mimeType: 'image/jpeg', base64: 'A'.repeat(200) }, usuario)
+    devolucaoDeCompraCancelada(depois.b, depois.notaId, 'Nota gerada com erro', 'Ana')
+    expect(depois.conta.status).toBe('cancelado')
+    expect([depois.r.status, (depois.r.pendenciaFornecedor as { aberta: boolean }).aberta]).toEqual(['concluido', true])
+
+    // Fornecedor já pagou: não cancela. Nota que não é de devolução de compra: nada muda.
+    const paga = preparar()
+    paga.conta.valorPagoPrincipal = 10
+    expect(impedimentoDeCancelarDevolucao(paga.b, paga.notaId)).toMatch(/já pagou/)
+    expect(impedimentoDeCancelarDevolucao(paga.b, 'outra')).toBe('')
+
+    // Cancelada antes desta regra: a foto não dá entrada com uma nota morta.
+    const antiga = preparar()
+    ;(antiga.b.notasFiscais as Registro[])[0].status = 'cancelada'
+    expect(() => anexarComprovante(antiga.b, antiga.r, { nomeArquivo: 'foto.jpg', mimeType: 'image/jpeg', base64: 'A'.repeat(200) }, usuario)).toThrow(/foi cancelada/)
   })
 
   it('desistir da devolução cancela a conta a receber e volta a decidir a diferença', () => {
@@ -512,5 +549,37 @@ describe('áreas especiais e caminho', () => {
       '01-A-01-1-001',
       'FORA-DA-ARVORE',
     ])
+  })
+})
+
+describe('nota que não é compra da empresa (item 54)', () => {
+  const com = (ide: string, dest = '', pag = '') => XML.replace('</ide>', ide + '</ide>').replace('</emit>', '</emit>' + dest).replace('</total>', '</total>' + pag)
+  const nossa = { empresas: [{ id: 'e1', cnpj: '11.222.333/0001-81' }, { id: 'e2', cnpj: '11.222.333/0002-62' }] }
+  const para = (cnpj: string) => '<dest><CNPJ>' + cnpj + '</CNPJ><xNome>Destinatario Ficticio</xNome></dest>'
+
+  it('aceita para qualquer empresa cadastrada; outro CNPJ só com confirmação', () => {
+    expect(importarNota(banco(nossa), com('', para('11222333000262')), usuario).status).toBe('vinculo')
+    const outra = com('', para('99888777000166'))
+    expect(() => importarNota(banco(nossa), outra, usuario)).toThrow(/não é nenhuma empresa cadastrada/)
+    expect(importarNota(banco(nossa), outra, usuario, { aceitarOutroDestinatario: true }).status).toBe('vinculo')
+    // Sem empresa cadastrada não há com o que comparar.
+    expect(importarNota(banco(), outra, usuario).status).toBe('vinculo')
+  })
+
+  it('recusa nota de teste (fora do modo homologação), de devolução e de entrada do emitente', () => {
+    expect(() => importarNota(banco(), com('<tpAmb>2</tpAmb>'), usuario)).toThrow(/teste/)
+    expect(importarNota(banco({ homologacao: { ativo: true } }), com('<tpAmb>2</tpAmb>'), usuario).status).toBe('vinculo')
+    expect(() => importarNota(banco(), com('<finNFe>4</finNFe>'), usuario)).toThrow(/devolução/)
+    expect(() => importarNota(banco(), com('<tpNF>0</tpNF>'), usuario)).toThrow(/entrada do próprio emitente/)
+    expect(importarNota(banco(), com('<tpAmb>1</tpAmb><finNFe>1</finNFe><tpNF>1</tpNF>'), usuario).status).toBe('vinculo')
+  })
+
+  it('brinde (sem pagamento e sem duplicata) não vira conta a pagar', () => {
+    const pag = (t: string) => '<pag><detPag><tPag>' + t + '</tPag><vPag>0.00</vPag></detPag></pag>'
+    const b = banco()
+    const brinde = importarNota(b, com('', '', pag('90')), usuario)
+    expect(parcelasDaNota(b, brinde)).toEqual({ fonte: 'sem_pagamento', parcelas: [] })
+    const c = banco()
+    expect(parcelasDaNota(c, importarNota(c, com('', '', pag('15')), usuario))).toMatchObject({ fonte: 'sem_prazo', parcelas: [{ valor: 1300 }] })
   })
 })

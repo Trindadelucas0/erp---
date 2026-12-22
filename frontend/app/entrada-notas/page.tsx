@@ -935,11 +935,14 @@ function ConteudoEntradaNotas() {
     }
   }
 
+  // Vale só para a próxima importação: volta a desmarcado depois dela.
+  const [aceitarOutroDestinatario, setAceitarOutroDestinatario] = useState(false)
+
   async function importarUmXml(xmlBruto: string) {
     const xml = xmlBruto.replace(/^\uFEFF/, '').trim()
     const { data } = await clienteHttp.post<{ mensagem: string; chaveNfe: string }>(
       '/focus-nfe/nfe-recebidas/importar-xml',
-      { xml }
+      { xml, aceitarOutroDestinatario }
     )
     return data
   }
@@ -957,6 +960,7 @@ function ConteudoEntradaNotas() {
       const data = await importarUmXml(xmlTexto)
       setMensagem(data.mensagem)
       setXmlTexto('')
+      setAceitarOutroDestinatario(false)
       await carregar()
     } catch (err) {
       setErro(extrairMensagemApi(err, 'Falha ao importar XML.'))
@@ -1018,6 +1022,7 @@ function ConteudoEntradaNotas() {
     }
 
     setProgressoImport('')
+    setAceitarOutroDestinatario(false)
     setArquivosSelecionados([])
     if (inputArquivosRef.current) inputArquivosRef.current.value = ''
 
@@ -1765,6 +1770,19 @@ function ConteudoEntradaNotas() {
                   : 'Importar'}
             </Button>
           </div>
+
+          <label htmlFor="entrada-xml-outro-destinatario" className="flex min-h-9 items-center gap-2 text-sm">
+            <input
+              id="entrada-xml-outro-destinatario"
+              name="aceitarOutroDestinatario"
+              type="checkbox"
+              checked={aceitarOutroDestinatario}
+              disabled={ocupado}
+              onChange={(e) => setAceitarOutroDestinatario(e.target.checked)}
+              className="size-4"
+            />
+            Aceitar nota emitida para outro CNPJ ou CPF (só se a compra for mesmo da empresa)
+          </label>
 
           <details className="rounded-md border border-border px-3 py-2">
             <summary className="cursor-pointer text-sm font-medium text-muted-foreground">

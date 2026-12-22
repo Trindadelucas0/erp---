@@ -30,6 +30,7 @@ import { areaDoTipo } from '@/lib/servidor/caminho-wms'
 import { movimentar } from '@/lib/servidor/estoque'
 import { controlaEndereco, moverSaldo } from '@/lib/servidor/estoque-enderecos'
 import { novaConta, plano, proximoCodigo } from '@/lib/servidor/financeiro-vendas'
+import { modoHomologacao } from '@/lib/servidor/homologacao'
 import { gerarNotaDevolucaoCompra } from '@/lib/servidor/notas-fiscais'
 import { envioIncerto, type SituacaoSefaz } from '@/lib/notas-fiscais'
 import { recorrenciaDaNota, vencimentoDaRecorrencia } from '@/lib/servidor/recorrencias-financeiras'
@@ -125,6 +126,15 @@ export type NotaLida = {
   fornecedorCnpj: string
   valorTotal: number
   duplicatas: Duplicata[]
+  /** CNPJ ou CPF de quem a nota diz que comprou ('' = o XML não traz). */
+  destinatarioDocumento: string
+  destinatarioNome: string
+  /** tpAmb: 1 produção, 2 homologação. finNFe: 4 devolução. tpNF: 0 entrada do próprio emitente. */
+  ambiente: string
+  finalidade: string
+  tipoOperacao: string
+  /** Formas de pagamento (tPag). 90 = sem pagamento. */
+  pagamentos: string[]
   itens: Omit<ItemRecebimento, 'id' | 'produtoId' | 'fator' | 'conversaoPendente' | 'sugestaoProdutoId' | 'qtdContada'>[]
 }
 
@@ -137,6 +147,8 @@ export function lerXmlNfe(xml: string): NotaLida {
   const chave = soDigitos(/<(?:\w+:)?infNFe[^>]*\bId="NFe(\d{44})"/.exec(texto)?.[1] ?? tag(texto, 'chNFe'))
   if (chave.length !== 44) throw new ErroRecebimentoCompra('Não achei a chave de acesso (44 números) no XML.')
   const emitente = blocos(texto, 'emit')[0] ?? ''
+  const destinatario = blocos(texto, 'dest')[0] ?? ''
+  const identificacao = blocos(texto, 'ide')[0] ?? ''
   const fornecedorCnpj = soDigitos(tag(emitente, 'CNPJ') || tag(emitente, 'CPF'))
   const itens = blocos(texto, 'det').map((det, i) => {
     const prod = blocos(det, 'prod')[0] ?? det
@@ -193,6 +205,12 @@ export function lerXmlNfe(xml: string): NotaLida {
     duplicatas: blocos(blocos(texto, 'cobr')[0] ?? '', 'dup')
       .map((d) => ({ numero: tag(d, 'nDup'), vencimento: tag(d, 'dVenc').slice(0, 10), valor: dinheiro(numero(tag(d, 'vDup')) || 0) }))
       .filter((d) => d.valor > 0 && /^\d{4}-\d{2}-\d{2}$/.test(d.vencimento)),
+    destinatarioDocumento: soDigitos(tag(destinatario, 'CNPJ') || tag(destinatario, 'CPF')),
+    destinatarioNome: tag(destinatario, 'xNome'),
+    ambiente: tag(identificacao, 'tpAmb'),
+    finalidade: tag(identificacao, 'finNFe'),
+    tipoOperacao: tag(identificacao, 'tpNF'),
+    pagamentos: blocos(blocos(texto, 'pag')[0] ?? '', 'detPag').map((p) => tag(p, 'tPag')).filter(Boolean),
     itens,
   }
 }
@@ -432,13 +450,21 @@ function somarDias(iso: string, dias: number): string {
   return `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, '0')}-${String(data.getDate()).padStart(2, '0')}`
 }
 
+/** O fornecedor declarou na nota "sem pagamento" (tPag 90) e não pôs duplicatas. */
+export function notaSemPagamento(r: Registro): boolean {
+  const pagamentos = (r.pagamentos as string[] | undefined) ?? []
+  return pagamentos.length > 0 && pagamentos.every((p) => p === '90') && !((r.duplicatas as unknown[] | undefined) ?? []).length
+}
+
 /**
  * Parcelas a pagar: as duplicatas da nota; sem elas, a condição do pedido de compra
  * ("30/60/90" = dias depois da emissão); sem nada, uma parcela só para hoje (avisa para conferir).
  */
-export function parcelasDaNota(banco: Banco, r: Registro): { parcelas: Duplicata[]; fonte: 'nota' | 'pedido' | 'sem_prazo' } {
+export function parcelasDaNota(banco: Banco, r: Registro): { parcelas: Duplicata[]; fonte: 'nota' | 'pedido' | 'sem_prazo' | 'sem_pagamento' } {
   const daNota = (r.duplicatas as Duplicata[] | undefined) ?? []
   if (daNota.length) return { parcelas: daNota, fonte: 'nota' }
+  // Brinde, bonificação, amostra: o próprio fornecedor declarou que não há o que pagar.
+  if (notaSemPagamento(r)) return { parcelas: [], fonte: 'sem_pagamento' }
   const total = dinheiro(Number(r.valorTotal) || 0)
   const pedido = colecao(banco, 'pedidosCompra').find((p) => p.id === r.pedidoCompraId)
   // Só vale condição escrita em dias ("30/60/90" ou "28"); texto vazio ou "à vista" cai na parcela única.
@@ -602,11 +628,32 @@ export function entradaPorRecorrencia(banco: Banco, r: Registro, usuario: Regist
   return true
 }
 
-export function importarNota(banco: Banco, xml: string, usuario: Registro): Registro {
+/** Nota que não é compra desta empresa: recusa com o motivo. Outro destinatário, só com confirmação. */
+function conferirNotaDeCompra(banco: Banco, nota: NotaLida, aceitarOutroDestinatario: boolean) {
+  if (nota.ambiente === '2' && !modoHomologacao(banco)) {
+    throw new ErroRecebimentoCompra(`A nota nº ${nota.numeroNota} é de teste (emitida no ambiente de homologação da SEFAZ) e não tem valor fiscal. Peça ao fornecedor o XML da nota de verdade.`)
+  }
+  if (nota.finalidade === '4') {
+    throw new ErroRecebimentoCompra(`A nota nº ${nota.numeroNota} é de devolução, não de compra: ela não entra pela Entrada de Notas. Devolução de cliente é registrada em Devoluções.`)
+  }
+  if (nota.tipoOperacao === '0') {
+    throw new ErroRecebimentoCompra(`A nota nº ${nota.numeroNota} é de entrada do próprio emitente (${nota.fornecedorNome}), não uma venda para a empresa.`)
+  }
+  if (!nota.destinatarioDocumento || aceitarOutroDestinatario) return
+  const nossos = colecao(banco, 'empresas').map((e) => soDigitos(e.cnpj)).filter(Boolean)
+  if (!nossos.length || nossos.includes(nota.destinatarioDocumento)) return
+  throw new ErroRecebimentoCompra(
+    `A nota nº ${nota.numeroNota} foi emitida para ${nota.destinatarioNome || 'outro destinatário'} (${nota.destinatarioDocumento}), que não é nenhuma empresa cadastrada no sistema. Se a compra é mesmo da empresa, marque "Aceitar nota emitida para outro CNPJ ou CPF" e importe de novo.`,
+    409
+  )
+}
+
+export function importarNota(banco: Banco, xml: string, usuario: Registro, opcoes: { aceitarOutroDestinatario?: boolean } = {}): Registro {
   const nota = lerXmlNfe(xml)
   const lista = colecao(banco, 'recebimentosCompra')
   const repetida = lista.find((r) => r.chaveAcesso === nota.chaveAcesso && r.status !== 'cancelado')
   if (repetida) throw new ErroRecebimentoCompra(`Esta nota já foi importada: recebimento nº ${repetida.numero} (${ROTULO_STATUS_RECEBIMENTO[repetida.status as StatusRecebimento]}).`, 409)
+  conferirNotaDeCompra(banco, nota, opcoes.aceitarOutroDestinatario === true)
   // A nota pode ser importada sem o fornecedor no cadastro; o que não anda sem ele é a entrada (ver liberar).
   const fornecedor = fornecedorPeloCnpj(banco, nota.fornecedorCnpj)
   const itens: ItemRecebimento[] = nota.itens.map((i) => {
@@ -627,6 +674,8 @@ export function importarNota(banco: Banco, xml: string, usuario: Registro): Regi
     fornecedorCnpj: nota.fornecedorCnpj,
     valorTotal: nota.valorTotal,
     duplicatas: nota.duplicatas,
+    pagamentos: nota.pagamentos,
+    destinatarioDocumento: nota.destinatarioDocumento,
     pedidoCompraId: null,
     pedidoCompraNumero: null,
     itens,
@@ -803,6 +852,7 @@ function darEntrada(banco: Banco, r: Registro, usuario: Registro) {
     `Entrada no estoque. ${guardas.length} ordem(ns) de guarda criada(s)${area ? ` a partir de ${area}` : ''}.` +
       (semGuarda.length ? ` Sem guarda (produto ainda sem controle por endereço): ${semGuarda.join('; ')}.` : '') +
       ` ${financeiro.contas.length} conta(s) a pagar criada(s).` +
+      (financeiro.fonte === 'sem_pagamento' ? ' A nota diz "sem pagamento" (brinde ou bonificação): se o fornecedor cobrar, lance em Contas a pagar.' : '') +
       (custos.length ? ` Custo atualizado de ${custos.length} produto(s).` : '') +
       (avisoPedido ? ` ${avisoPedido}` : ''),
     usuario
@@ -981,6 +1031,10 @@ export function anexarComprovante(banco: Banco, r: Registro, corpo: Record<strin
   exigirStatus(r, ['devolucao'], 'anexar a foto da devolução')
   const devolucao = devolucaoDe(r)
   if (!devolucao) throw new ErroRecebimentoCompra('Este recebimento não tem nota de devolução.')
+  // Cancelada antes de o cancelamento passar a valer também aqui.
+  if (colecao(banco, 'notasFiscais').find((n) => n.id === devolucao.notaId)?.status === 'cancelada') {
+    throw new ErroRecebimentoCompra(`A NF de devolução nº ${devolucao.notaNumero} foi cancelada. Use "Desistir da devolução" e escolha de novo como fica a diferença.`, 409)
+  }
   const mimeType = String(corpo.mimeType ?? '').toLowerCase()
   const base64 = String(corpo.base64 ?? '').replace(/^data:[^,]*,/, '').replace(/\s/g, '')
   if (!TIPOS_COMPROVANTE.includes(mimeType)) throw new ErroRecebimentoCompra('Anexe a foto da nota assinada em JPG, PNG, WEBP ou PDF.')
@@ -1013,13 +1067,13 @@ export function desistirDevolucao(banco: Banco, r: Registro, corpo: Record<strin
   const naSefaz = String((nota?.sefaz as { status?: string } | null | undefined)?.status ?? '')
   if (nota && nota.status !== 'cancelada' && (naSefaz === 'autorizada' || naSefaz === 'processando')) {
     throw new ErroRecebimentoCompra(
-      `A NF de devolução nº ${nota.numero} ${naSefaz === 'autorizada' ? 'já foi autorizada pela SEFAZ' : 'está em processamento na SEFAZ'}. Cancele a nota em Notas Fiscais (botão Cancelar) e depois desista da devolução aqui.`,
+      `A NF de devolução nº ${nota.numero} ${naSefaz === 'autorizada' ? 'já foi autorizada pela SEFAZ' : 'está em processamento na SEFAZ'}. Cancele a nota em Notas Fiscais (botão Cancelar): a conta a receber é cancelada junto e a diferença volta para ser resolvida aqui.`,
       409
     )
   }
   if (nota && nota.status !== 'cancelada' && envioIncerto(nota.sefaz as Partial<SituacaoSefaz> | null)) {
     throw new ErroRecebimentoCompra(
-      `O envio da NF de devolução nº ${nota.numero} à SEFAZ ficou sem resposta: ela pode estar autorizada lá. Abra Notas Fiscais, clique em Consultar na nota, cancele-a por lá e depois desista da devolução aqui.`,
+      `O envio da NF de devolução nº ${nota.numero} à SEFAZ ficou sem resposta: ela pode estar autorizada lá. Abra Notas Fiscais, clique em Consultar na nota e cancele-a por lá: a conta a receber é cancelada junto e a diferença volta para ser resolvida aqui.`,
       409
     )
   }

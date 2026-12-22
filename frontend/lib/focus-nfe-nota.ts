@@ -85,6 +85,9 @@ export function codigoFormaPagamento(forma: string | null | undefined): string {
       return '15'
     case 'pix':
       return '17'
+    // Crédito em loja (IT 2024.002): valor que o cliente já tinha, de devolução ou pagamento anterior.
+    case 'credito_cliente':
+      return '21'
     default:
       return '90'
   }

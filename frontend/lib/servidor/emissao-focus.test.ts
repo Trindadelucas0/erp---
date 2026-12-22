@@ -244,3 +244,17 @@ describe('gerar a nota do pedido', () => {
     expect(chamadas).toHaveLength(0)
   })
 })
+
+describe('nota de devolução ao fornecedor (item 53)', () => {
+  it('fornecedor já pagou a cobrança: recusa antes de cancelar na SEFAZ', async () => {
+    usar(nota({ status: 'autorizada', ref: 'r1' }))
+    Object.assign(memoria.banco, {
+      recebimentosCompra: [{ id: 'rc1', status: 'concluido', devolucao: { notaId: 'nota0001-x', notaNumero: 7, contaId: 'cr1', contaCodigo: 'CR1' } }],
+      contasAReceber: [{ id: 'cr1', codigo: 'CR1', status: 'parcial', valorPagoPrincipal: 10, saldoDevedor: 90 }],
+    })
+    const r = await tratarNotasFiscais('POST', ['notas-fiscais', 'nota0001-x', 'cancelar'], { motivo: 'Nota gerada com valor errado' }, new URLSearchParams(), { id: 'u1', nome: 'Ana' } as Registro)
+    expect(r?.status).toBe(409)
+    expect(chamadas).toEqual([])
+    expect(gravada().status).toBe('gerada')
+  })
+})

@@ -60,6 +60,12 @@ type Cfop = {
   planoFinanceiroPadrao?: ItemCatalogo | null
 }
 
+/** CFOP gravado sem natureza (cadastros antigos): o próprio código diz. */
+function rotuloDoCfop(cfop: Cfop): string {
+  const c = cfop.natureza ? cfop : inferirCfopDoCodigo(cfop.codigo)
+  return rotuloExibicaoCfop(c?.natureza ?? '', c?.abrangencia ?? null, cfop.subtipoCfop)
+}
+
 const formVazio = {
   codigo: '',
   nome: '',
@@ -163,6 +169,15 @@ export function ConteudoDaPaginaCfops() {
     try {
       const { data } = await clienteHttp.get(`/cfops/${cfop.id}`)
       const c = data.cfop
+      // O cadastro guarda só o id da sugestão: busca o CFOP para mostrar (e não apagar ao salvar).
+      let sugestao: ItemCatalogo | null = c.cfopSugestaoEntrada ?? null
+      if (!sugestao && c.cfopSugestaoEntradaId) {
+        const id = String(c.cfopSugestaoEntradaId)
+        sugestao = await clienteHttp
+          .get(`/cfops/${id}`)
+          .then(({ data: s }) => ({ id, codigo: String(s.cfop.codigo ?? ''), descricao: String(s.cfop.nome ?? s.cfop.descricao ?? '') }))
+          .catch(() => ({ id, codigo: '', descricao: 'CFOP não encontrado no cadastro' }))
+      }
       const planoPadrao = c.planoFinanceiroPadrao as
         | { id: string; codigo?: string; descricao?: string; nome?: string }
         | null
@@ -188,7 +203,7 @@ export function ConteudoDaPaginaCfops() {
         subtipoCfop: (c.subtipoCfop as SubtipoCfop | null) ?? null,
         aproveitarCreditoIcms: c.aproveitarCreditoIcms ?? false,
         ativo: c.ativo,
-        cfopSugestaoEntrada: c.cfopSugestaoEntrada ?? null,
+        cfopSugestaoEntrada: sugestao,
         planoFinanceiroPadraoId: planoId,
       })
       setModoEdicao(true)
@@ -215,6 +230,8 @@ export function ConteudoDaPaginaCfops() {
     try {
       const payload = {
         nome: form.nome,
+        natureza: classificacaoAtual?.natureza,
+        abrangencia: classificacaoAtual?.abrangencia ?? null,
         descricao: form.descricao,
         subtipoCfop: form.subtipoCfop,
         aproveitarCreditoIcms: form.aproveitarCreditoIcms,
@@ -257,7 +274,7 @@ export function ConteudoDaPaginaCfops() {
           case 'nome':
             return cfop.nome
           case 'tipo':
-            return rotuloExibicaoCfop(cfop.natureza, cfop.abrangencia, cfop.subtipoCfop)
+            return rotuloDoCfop(cfop)
           case 'situacao':
             return cfop.ativo ? 'Ativo' : 'Inativo'
         }
@@ -344,11 +361,7 @@ export function ConteudoDaPaginaCfops() {
               )}
               {!carregandoLista &&
                 listaExibida.map((cfop) => {
-                  const rotuloTipo = rotuloExibicaoCfop(
-                    cfop.natureza,
-                    cfop.abrangencia,
-                    cfop.subtipoCfop
-                  )
+                  const rotuloTipo = rotuloDoCfop(cfop)
                   return (
                     <tr key={cfop.id} className="border-b border-border/60 last:border-0 hover:bg-muted/20">
                       <td className="px-4 py-3 font-medium font-mono">{cfop.codigo}</td>

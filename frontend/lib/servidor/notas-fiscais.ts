@@ -32,6 +32,7 @@ import {
   type ParticipanteNota,
 } from '@/lib/notas-fiscais'
 import type { DevolucaoVenda } from '@/lib/devolucoes'
+import { devolucaoDeCompraCancelada, impedimentoDeCancelarDevolucao } from '@/lib/servidor/devolucao-compra-cancelada'
 import { acharProdutoDoItem, itensQueSaem } from '@/lib/servidor/estoque'
 import { cancelarNaSefaz, consultarNota, estaEmEnvio, focusConfigurada, marcarParaEnvio, transmitirNota } from '@/lib/servidor/emissao-focus'
 
@@ -458,10 +459,13 @@ export async function tratarNotasFiscais(
     const motivo = String(corpo.motivo ?? '')
     const problema = validarMotivoCancelamento(motivo)
     if (problema) return falha(problema)
-    const antes = notas(await lerBanco()).find((n) => n.id === id)
+    const bancoAntes = await lerBanco()
+    const antes = notas(bancoAntes).find((n) => n.id === id)
     if (!antes) return falha('Nota não encontrada.', 404)
     if (antes.status === 'cancelada') return falha(`A nota nº ${antes.numero} já está cancelada.`)
     if (estaEmEnvio(id)) return falha(`A nota nº ${antes.numero} está sendo enviada à SEFAZ agora. Aguarde e tente de novo.`, 409)
+    const presa = impedimentoDeCancelarDevolucao(bancoAntes, id)
+    if (presa) return falha(presa, 409)
     // Autorizada na SEFAZ: cancela lá primeiro; só cancela aqui se a SEFAZ aceitar.
     const naSefaz = await cancelarNaSefaz(id, motivo)
     if (!naSefaz.ok) return falha(naSefaz.mensagem, 409)
@@ -479,6 +483,7 @@ export async function tratarNotasFiscais(
       nota.status = 'cancelada'
       nota.motivoCancelamento = motivo.trim()
       nota.canceladaEm = new Date().toISOString()
+      devolucaoDeCompraCancelada(banco, nota.id, nota.motivoCancelamento, quem)
       if (nota.pedidoId) {
         // Nota de uma parte (pedido com mais de um tipo de entrega): quem guarda a nota é a parte.
         const pedido = nota.parteId ? acharPedidoDaLogistica(banco, nota.parteId) : colecao(banco, 'pedidosVenda').find((p) => p.id === nota.pedidoId)

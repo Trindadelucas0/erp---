@@ -403,6 +403,8 @@ type DetalheNota = {
     notaNumero: number
     valor: number
     contaCodigo: string
+    /** A nota de devolução foi cancelada depois da entrada. */
+    canceladaEm?: string
     itens: Array<{ descricao: string; quantidade: number; unidade: string; valor: number }>
   } | null
   divergenciaAceita?: { motivo: string; resolucao: string } | null
@@ -3585,6 +3587,7 @@ function ConteudoDetalheEntrada() {
                 <p className="mt-2 text-sm">
                   Diferença resolvida com a nota de devolução nº {nota.devolucao.notaNumero} (
                   {formatMoedaBr(nota.devolucao.valor)}), conta a receber {nota.devolucao.contaCodigo}.
+                  {nota.devolucao.canceladaEm ? ' A nota de devolução e a conta a receber foram canceladas.' : ''}
                   {nota.anexoDivergencia ? (
                     <>
                       {' '}
