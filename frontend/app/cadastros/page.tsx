@@ -28,6 +28,7 @@ import { classesCampo } from '@/components/ui/classes-campo'
 import { InputPadrao } from '@/components/ui/input-padrao'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
+import { campoOpcional } from '@/lib/contato-endereco-cadastro'
 import { faltasFiscaisDaEmpresa, resumoDasFaltasFiscais, type FaltasFiscaisDaEmpresa } from '@/lib/empresa-dados-fiscais'
 import { SelectPadrao } from '@/components/ui/select-padrao'
 import { Modal } from '@/components/ui/modal'
@@ -322,20 +323,22 @@ function ConteudoDaPaginaDeCadastros() {
     }
     setSalvando(true)
 
+    // Campo esvaziado na edição vai como null: chave ausente manteria o valor antigo.
+    const opcional = (v: string) => campoOpcional(v, modoEdicao)
     const corpo = {
       // O cadastro guarda o nome em `name` (é o que a lista, as notas e os documentos leem).
       name: form.nome.trim(),
       nome: form.nome.trim(),
       cnpj: normalizarCnpj(form.cnpj),
-      phone: form.phone || undefined,
-      email: form.email || undefined,
-      cep: form.cep || undefined,
-      logradouro: form.logradouro || undefined,
-      numero: form.numero || undefined,
-      complemento: form.complemento || undefined,
-      bairro: form.bairro || undefined,
-      cidade: form.cidade || undefined,
-      estado: form.estado || undefined,
+      phone: opcional(form.phone),
+      email: opcional(form.email),
+      cep: opcional(form.cep),
+      logradouro: opcional(form.logradouro),
+      numero: opcional(form.numero),
+      complemento: opcional(form.complemento),
+      bairro: opcional(form.bairro),
+      cidade: opcional(form.cidade),
+      estado: opcional(form.estado),
       inscricaoEstadual: form.inscricaoEstadual.trim() || null,
       regimeTributario: form.regimeTributario || '3',
       codigoMunicipio: form.codigoMunicipio.replace(/\D/g, '') || null,

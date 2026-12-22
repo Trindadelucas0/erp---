@@ -59,6 +59,13 @@ import {
 } from '@/lib/documentos'
 import { AvisoPessoaCompartilhada } from '@/components/compartilhado/aviso-pessoa-compartilhada'
 import { useConsultaDocumento } from '@/hooks/use-consulta-documento'
+import {
+  camposSimplesDosContatos,
+  camposSimplesDosEnderecos,
+  corpoContatoEndereco,
+  campoOpcional,
+  pontoDoEndereco,
+} from '@/lib/contato-endereco-cadastro'
 import { mesclarTexto, mesclarArray, mesclarBoolean } from '@/lib/mesclar-pre-preenchimento'
 import { ListaContatos, type ContatoForm } from '@/components/clientes/lista-contatos'
 import { ListaEnderecos, ENDERECO_VAZIO, type EnderecoForm } from '@/components/clientes/lista-enderecos'
@@ -260,7 +267,8 @@ function clienteParaForm(c: Cliente): FormCliente {
     cidade: c.cidade || '',
     estado: c.estado || '',
     codigoIbge: c.codigoIbge || '',
-    indicadorIe: c.indicadorIe || '9',
+    // Sem indicador gravado, vale o mesmo que a nota deduz: IE preenchida = contribuinte.
+    indicadorIe: c.indicadorIe || (c.tipo === 'PF' || !c.ie ? '9' : c.ie === 'ISENTO' ? '2' : '1'),
     observacoes: c.observacoes || '',
     // Sem a marcação (clientes antigos): calcula comissão.
     calculaComissao: c.calculaComissao !== false,
@@ -289,7 +297,7 @@ function clienteParaForm(c: Cliente): FormCliente {
           estado: e.estado || '',
           codigoIbge: e.codigoIbge || '',
           // Ponto do mapa guardado neste endereço (vem do pedido pago): só acompanha o endereço ao salvar.
-          ...(e.ponto ? { ponto: e.ponto } : {}),
+          ...pontoDoEndereco(e),
         }))
       : [],
   }
@@ -822,7 +830,10 @@ function ConteudoDaPaginaDeClientes() {
             ...f,
             nome: mesclarTexto(f.nome, importado.nome),
             nomeFantasia: mesclarTexto(f.nomeFantasia, importado.nomeFantasia),
-            ie: mesclarTexto(f.ie, importado.ie),
+            ie: importado.ieIsento ? '' : mesclarTexto(f.ie, importado.ie),
+            ieIsento: importado.ieIsento || f.ieIsento,
+            // Indicador que a pessoa já tem em outro papel; o que foi escolhido na tela continua.
+            indicadorIe: f.indicadorIe === '9' ? importado.indicadorIe : f.indicadorIe,
             im: mesclarTexto(f.im, importado.im),
             cnaes: importado.cnaes?.length ? importado.cnaes : f.cnaes,
             dataFundacao: mesclarTexto(f.dataFundacao, importado.dataFundacao),
@@ -1099,81 +1110,40 @@ function ConteudoDaPaginaDeClientes() {
   function montarCorpo() {
     const nums =
       form.tipo === 'PF' ? normalizarCpf(form.documento) : normalizarCnpj(form.documento)
+    // Campo esvaziado na edição vai como null: chave ausente manteria o valor antigo.
+    const opcional = (v: string) => campoOpcional(v, modoEdicao)
     const base = {
       tipo: form.tipo,
       nome: form.nome,
       aceitaNFe55: form.tipo === 'PJ' ? true : form.aceitaNFe55,
-      email: form.email || undefined,
-      telefone: form.telefone || undefined,
-      celularWhatsapp: form.celularWhatsapp,
-      cep: form.cep || undefined,
-      logradouro: form.logradouro || undefined,
-      numero: form.numero || undefined,
-      complemento: form.complemento || undefined,
-      bairro: form.bairro || undefined,
-      cidade: form.cidade || undefined,
-      estado: form.estado || undefined,
-      codigoIbge: form.codigoIbge || undefined,
+      ...corpoContatoEndereco(form, formInicial, modoEdicao),
       indicadorIe: form.indicadorIe || '9',
-      observacoes: form.observacoes || undefined,
+      observacoes: opcional(form.observacoes),
       calculaComissao: form.calculaComissao,
       linkCartaoAutorizado: form.linkCartaoAutorizado,
       linkCartaoFinais: normalizarFinaisDeCartao(form.linkCartaoFinais),
     }
 
-    // Se há contatos/endereços dinâmicos, enviá-los; senão, campos achatados como fallback
-    const contatosPayload =
-      form.contatos.length > 0
-        ? { contatos: form.contatos.filter((c) => c.valor.trim()) }
-        : {
-            email: form.email || undefined,
-            telefone: form.telefone || undefined,
-            celularWhatsapp: form.celularWhatsapp,
-          }
-
-    const enderecosPayload =
-      form.enderecos.length > 0
-        ? {
-            enderecos: form.enderecos.map((e) => ({
-              ...e,
-              cep: e.cep.replace(/\D/g, '') || undefined,
-            })),
-          }
-        : {
-            cep: form.cep || undefined,
-            logradouro: form.logradouro || undefined,
-            numero: form.numero || undefined,
-            complemento: form.complemento || undefined,
-            bairro: form.bairro || undefined,
-            cidade: form.cidade || undefined,
-            estado: form.estado || undefined,
-            codigoIbge: form.codigoIbge || undefined,
-          }
-
     if (form.tipo === 'PF') {
       return {
         ...base,
-        ...contatosPayload,
-        ...enderecosPayload,
         cpf: nums,
-        rg: form.rg || undefined,
-        dataNascimento: form.dataNascimento || undefined,
+        rg: opcional(form.rg),
+        dataNascimento: opcional(form.dataNascimento),
       }
     }
 
     return {
       ...base,
-      ...contatosPayload,
-      ...enderecosPayload,
       cnpj: nums,
-      nomeFantasia: form.nomeFantasia || undefined,
+      nomeFantasia: opcional(form.nomeFantasia),
       cnaes: form.cnaes.length ? form.cnaes : undefined,
-      dataFundacao: form.dataFundacao || undefined,
-      ie: form.ieIsento ? 'ISENTO' : (form.ie || undefined),
-      im: form.im || undefined,
-      suframa: form.suframa || undefined,
+      dataFundacao: opcional(form.dataFundacao),
+      ie: form.ieIsento ? 'ISENTO' : opcional(form.ie),
+      im: opcional(form.im),
+      suframa: opcional(form.suframa),
       simplesNacional: form.simplesNacional,
-      observacaoNF: form.observacaoNF || undefined,
+      observacaoNF: opcional(form.observacaoNF),
     }
   }
 
@@ -1806,7 +1776,7 @@ function ConteudoDaPaginaDeClientes() {
                   type="button"
                   onClick={() => {
                     if (form.contatos.length > 0) {
-                      set('contatos', [])
+                      setForm((f) => ({ ...f, ...camposSimplesDosContatos(f.contatos) }))
                     } else {
                       // Migrar campos simples para array
                       const inicial: ContatoForm[] = []
@@ -2062,7 +2032,7 @@ function ConteudoDaPaginaDeClientes() {
                   type="button"
                   onClick={() => {
                     if (form.enderecos.length > 0) {
-                      set('enderecos', [])
+                      setForm((f) => ({ ...f, ...camposSimplesDosEnderecos(f.enderecos) }))
                     } else {
                       // Migrar campos simples para array
                       const principal: EnderecoForm = {

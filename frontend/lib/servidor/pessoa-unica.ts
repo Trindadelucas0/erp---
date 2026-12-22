@@ -158,6 +158,16 @@ export function gravarPessoaDoRegistro(banco: Banco, nome: ColecaoDePessoa, regi
   repassarAosPapeis(banco, pessoa, agora)
 }
 
+/**
+ * O que já se sabe da pessoa, antes de gravar um cadastro dela: os dados comuns e os cadastros de
+ * cliente (neles ficam os pontos do mapa dos pedidos pagos). Só dentro de alterarBanco.
+ */
+export function dadosDaPessoaParaGravar(banco: Banco, documento: string): { pessoa: Record<string, unknown> | undefined; clientes: Registro[] } {
+  const registros = registrosDoDocumento(banco, documento)
+  if (!registros.length) return { pessoa: undefined, clientes: [] }
+  return { pessoa: pessoaDoDocumento(banco, documento), clientes: registros.filter((r) => r.colecao === 'clientes').map((r) => r.registro) }
+}
+
 /** O documento deixou de ter cadastro (exclusão ou troca de CPF/CNPJ): a pessoa sai do cadastro único. */
 export function removerPessoaSemPapel(banco: Banco, documento: string): void {
   if (!documento || registrosDoDocumento(banco, documento).length) return

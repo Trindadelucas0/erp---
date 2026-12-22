@@ -54,6 +54,7 @@ import { tratarCelularesPonto, tratarPontoCelular } from '@/lib/servidor/ponto-c
 import { origemVistaPeloNavegador } from '@/lib/origem-requisicao'
 import { tratarContratacao, tratarPortalContratado } from '@/lib/servidor/contratacao'
 import { COLECOES_COM_CONTAS, comContas, documentoDaPessoa, gravarContasDaPessoa, migrarContasParaPessoa } from '@/lib/servidor/contas-pessoa'
+import { prepararContatoEEndereco } from '@/lib/servidor/contato-endereco-pessoa'
 import { ehColecaoDePessoa, gravarPessoaDoRegistro, mensagemDeRepetido, migrarParaPessoaUnica, removerPessoaSemPapel, repetidoNoMesmoPapel } from '@/lib/servidor/pessoa-unica'
 import { ehVendedorRestrito, tratarVendasGestao, vendedorDoPedido } from '@/lib/servidor/vendas-gestao'
 import { aplicarCondicaoNoOrcamento, tratarCondicoesPagamento } from '@/lib/servidor/condicoes-pagamento'
@@ -357,6 +358,8 @@ function guardarPontoDeEntregaNoCliente(banco: Banco, pedido: Registro): void {
   const usaEndereco = !tiposDoOrcamento(pedido).every(entregaSemFrete)
   if (guardarEnderecoDeEntregaNoCliente(cliente, endereco, new Date().toISOString(), { criarNovo: usaEndereco })) {
     cliente.updatedAt = new Date().toISOString()
+    // O endereço (e o ponto do mapa) é da pessoa: os outros papéis dela recebem o mesmo.
+    gravarPessoaDoRegistro(banco, 'clientes', cliente, { enderecos: cliente.enderecos })
   }
 }
 
@@ -2503,6 +2506,7 @@ async function crud(
     const item = await alterarBanco((banco) => {
       const itens = colecao(banco, recurso.colecao)
       const agora = new Date().toISOString()
+      if (ehColecaoDePessoa(recurso.colecao)) prepararContatoEEndereco(banco, recurso.colecao, undefined, corpo)
       const novo: Registro = { ...corpo, id: novoId(), createdAt: agora, updatedAt: agora }
       {
         if (ehTitulo) completarTituloNovo(banco, recurso.colecao, novo)
@@ -2657,6 +2661,7 @@ async function crud(
       if (Array.isArray(corpo.enderecosEstoque)) item.enderecosEstoque = corpo.enderecosEstoque
     } else {
       const itensAntes = recurso.colecao === 'orcamentos' ? item.itens : null
+      if (ehColecaoDePessoa(recurso.colecao)) prepararContatoEEndereco(banco, recurso.colecao, item, corpo)
       Object.assign(item, corpo, { id: item.id })
       if (recurso.colecao === 'orcamentos' && 'itens' in corpo) marcarPrecoDeTabela(banco, item, itensAntes, hojeIso())
     }

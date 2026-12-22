@@ -80,6 +80,13 @@ import {
   type ItemCatalogo,
 } from '@/components/fornecedores/selecao-multipla-catalogo'
 import { ListaParesPlanoCfop, type PlanoCfopPar } from '@/components/fornecedores/lista-pares-plano-cfop'
+import {
+  camposSimplesDosContatos,
+  camposSimplesDosEnderecos,
+  corpoContatoEndereco,
+  campoOpcional,
+  pontoDoEndereco,
+} from '@/lib/contato-endereco-cadastro'
 import { mesclarTexto, mesclarArray, mesclarBoolean } from '@/lib/mesclar-pre-preenchimento'
 import { MSG_PLANO_SOMENTE_DESPESA, MSG_PLANO_SOMENTE_SUBGRUPO, planoEhDespesa, planoEhSubgrupo } from '@/lib/plano-financeiro'
 import {
@@ -343,6 +350,8 @@ function fornecedorParaForm(f: Fornecedor): FormFornecedor {
           cidade: e.cidade || '',
           estado: e.estado || '',
           codigoIbge: e.codigoIbge || '',
+          // Ponto do mapa do endereço (vem do pedido pago do cliente de mesmo CNPJ).
+          ...pontoDoEndereco(e),
         }))
       : [],
   }
@@ -1264,27 +1273,19 @@ function ConteudoDaPaginaDeFornecedores() {
         principal: db.principal,
       }))
 
+    // Campo esvaziado na edição vai como null: chave ausente manteria o valor antigo.
+    const opcional = (v: string) => campoOpcional(v, modoEdicao)
     const base = {
       tipo: form.tipo,
       nome: form.nome,
-      email: form.email || undefined,
-      telefone: form.telefone || undefined,
-      celularWhatsapp: form.celularWhatsapp,
-      cep: form.cep || undefined,
-      logradouro: form.logradouro || undefined,
-      numero: form.numero || undefined,
-      complemento: form.complemento || undefined,
-      bairro: form.bairro || undefined,
-      cidade: form.cidade || undefined,
-      estado: form.estado || undefined,
-      codigoIbge: form.codigoIbge || undefined,
-      observacoes: form.observacoes || undefined,
+      ...corpoContatoEndereco(form, formInicial, modoEdicao),
+      observacoes: opcional(form.observacoes),
       tipoRevenda: form.tipoRevenda,
       tipoConsumo: form.tipoConsumo,
       tipoPrestadorServico: form.tipoPrestadorServico,
       permitirVinculoManual: fornecedorSomentePrestador(form) ? false : form.permitirVinculoManual,
       exigirItensEntrada: fornecedorSomentePrestador(form) ? false : form.exigirItensEntrada,
-      modalidadeTransportePadrao: fornecedorSomentePrestador(form) ? undefined : (form.modalidadeTransportePadrao || undefined),
+      modalidadeTransportePadrao: opcional(fornecedorSomentePrestador(form) ? '' : form.modalidadeTransportePadrao),
       regraRateioFrete: fornecedorSomentePrestador(form)
         ? null
         : exigeDadosTransporte(form.modalidadeTransportePadrao)
@@ -1303,34 +1304,18 @@ function ConteudoDaPaginaDeFornecedores() {
       dadosBancarios: dadosBancariosPayload,
     }
 
-    const contatosPayload =
-      form.contatos.length > 0
-        ? { contatos: form.contatos.filter((c) => c.valor.trim()) }
-        : {
-            email: form.email || undefined,
-            telefone: form.telefone || undefined,
-            celularWhatsapp: form.celularWhatsapp,
-          }
-
-    const enderecosPayload =
-      form.enderecos.length > 0
-        ? { enderecos: form.enderecos.map((e) => ({ ...e, cep: e.cep.replace(/\D/g, '') || undefined })) }
-        : { cep: form.cep || undefined, logradouro: form.logradouro || undefined, numero: form.numero || undefined, complemento: form.complemento || undefined, bairro: form.bairro || undefined, cidade: form.cidade || undefined, estado: form.estado || undefined, codigoIbge: form.codigoIbge || undefined }
-
     if (form.tipo === 'PF') {
-      return { ...base, ...contatosPayload, ...enderecosPayload, cpf: nums, rg: form.rg || undefined, dataNascimento: form.dataNascimento || undefined }
+      return { ...base, cpf: nums, rg: opcional(form.rg), dataNascimento: opcional(form.dataNascimento) }
     }
 
     return {
       ...base,
-      ...contatosPayload,
-      ...enderecosPayload,
       cnpj: nums,
-      nomeFantasia: form.nomeFantasia || undefined,
+      nomeFantasia: opcional(form.nomeFantasia),
       cnaes: form.cnaes.length > 0 ? form.cnaes : undefined,
-      dataFundacao: form.dataFundacao || undefined,
-      ie: form.ieIsento ? 'ISENTO' : (form.ie || undefined),
-      im: form.im || undefined,
+      dataFundacao: opcional(form.dataFundacao),
+      ie: form.ieIsento ? 'ISENTO' : opcional(form.ie),
+      im: opcional(form.im),
       simplesNacional: form.simplesNacional,
     }
   }
@@ -1759,7 +1744,7 @@ function ConteudoDaPaginaDeFornecedores() {
                   <button type="button"
                     onClick={() => {
                       if (form.contatos.length > 0) {
-                        set('contatos', [])
+                        setForm((f) => ({ ...f, ...camposSimplesDosContatos(f.contatos) }))
                       } else {
                         const inicial: ContatoForm[] = []
                         if (form.email) inicial.push({ tipo: 'email', valor: form.email, descricao: '', whatsapp: false, principal: true })
@@ -1835,7 +1820,7 @@ function ConteudoDaPaginaDeFornecedores() {
                   <button type="button"
                     onClick={() => {
                       if (form.enderecos.length > 0) {
-                        set('enderecos', [])
+                        setForm((f) => ({ ...f, ...camposSimplesDosEnderecos(f.enderecos) }))
                       } else {
                         set('enderecos', [{
                           tipo: 'principal', apelido: '', cep: form.cep, logradouro: form.logradouro,

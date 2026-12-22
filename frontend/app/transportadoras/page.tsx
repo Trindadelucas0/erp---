@@ -58,6 +58,13 @@ import { ListaContatos, type ContatoForm } from '@/components/clientes/lista-con
 import { ListaEnderecos, type EnderecoForm } from '@/components/clientes/lista-enderecos'
 import { ListaDadosBancarios, DADOS_BANCARIO_VAZIO, dadosBancarioApiParaForm, type DadosBancarioForm } from '@/components/clientes/lista-dados-bancarios'
 import { CampoInscricaoEstadual } from '@/components/pessoas/campo-inscricao-estadual'
+import {
+  camposSimplesDosContatosComCelular,
+  camposSimplesDosEnderecos,
+  corpoContatoEndereco,
+  campoOpcional,
+  pontoDoEndereco,
+} from '@/lib/contato-endereco-cadastro'
 import { mesclarTexto, mesclarArray, mesclarBoolean } from '@/lib/mesclar-pre-preenchimento'
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
@@ -149,12 +156,6 @@ const ESTADOS_BR = [
   'RS','RO','RR','SC','SP','SE','TO',
 ]
 
-const INDICADORES_IE = [
-  { value: '1', label: '1 — Contribuinte ICMS' },
-  { value: '2', label: '2 — Contribuinte isento de IE' },
-  { value: '9', label: '9 — Não contribuinte' },
-]
-
 const FORM_VAZIO: FormTransportadora = {
   tipo: 'PJ',
   documento: '',
@@ -181,7 +182,8 @@ const FORM_VAZIO: FormTransportadora = {
   cidade: '',
   estado: '',
   codigoIbge: '',
-  indicadorIe: '9',
+  // A tela não mostra o indicador de IE: vazio = não mexer no que a pessoa já tem.
+  indicadorIe: '',
   observacoes: '',
   antt: '',
   tipoVeiculoId: '',
@@ -226,7 +228,7 @@ function transportadoraParaForm(t: Transportadora): FormTransportadora {
     cidade: t.cidade || '',
     estado: t.estado || '',
     codigoIbge: t.codigoIbge || '',
-    indicadorIe: t.indicadorIe || '9',
+    indicadorIe: t.indicadorIe || '',
     observacoes: t.observacoes || '',
     antt: t.antt || '',
     tipoVeiculoId: t.tipoVeiculoId || '',
@@ -242,6 +244,8 @@ function transportadoraParaForm(t: Transportadora): FormTransportadora {
           tipo: e.tipo, apelido: e.apelido || '', cep: e.cep ? mascaraCep(e.cep) : '',
           logradouro: e.logradouro || '', numero: e.numero || '', complemento: e.complemento || '',
           bairro: e.bairro || '', cidade: e.cidade || '', estado: e.estado || '', codigoIbge: e.codigoIbge || '',
+          // Ponto do mapa do endereço (vem do pedido pago do cliente de mesmo CNPJ).
+          ...pontoDoEndereco(e),
         }))
       : [],
     dadosBancarios: Array.isArray((t as any).dadosBancarios)
@@ -864,23 +868,17 @@ function ConteudoDaPaginaDeTransportadoras() {
   function montarCorpo() {
     const nums =
       form.tipo === 'PF' ? normalizarCpf(form.documento) : normalizarCnpj(form.documento)
+    // Campo esvaziado na edição vai como null: chave ausente manteria o valor antigo.
+    const opcional = (v: string) => campoOpcional(v, modoEdicao)
     const base = {
       tipo: form.tipo, nome: form.nome,
-      email: form.email || undefined, telefone: form.telefone || undefined,
-      celular: form.celular || undefined, celularWhatsapp: form.celularWhatsapp,
-      cep: form.cep || undefined, logradouro: form.logradouro || undefined, numero: form.numero || undefined,
-      complemento: form.complemento || undefined, bairro: form.bairro || undefined, cidade: form.cidade || undefined,
-      estado: form.estado || undefined, codigoIbge: form.codigoIbge || undefined,
-      indicadorIe: form.indicadorIe || '9', observacoes: form.observacoes || undefined,
-      antt: form.antt || undefined,
+      ...corpoContatoEndereco(form, formInicial, modoEdicao),
+      // Só vai quando a pessoa marcou ou desmarcou "IE isento": o indicador é do cadastro único.
+      ...(form.indicadorIe !== formInicial.indicadorIe ? { indicadorIe: form.indicadorIe || null } : {}),
+      observacoes: opcional(form.observacoes),
+      antt: opcional(form.antt),
       tipoVeiculoId: form.tipoVeiculoId || null,
     }
-    const contatosPayload = form.contatos.length > 0
-      ? { contatos: form.contatos.filter((c) => c.valor.trim()) }
-      : { email: form.email || undefined, telefone: form.telefone || undefined, celular: form.celular || undefined, celularWhatsapp: form.celularWhatsapp }
-    const enderecosPayload = form.enderecos.length > 0
-      ? { enderecos: form.enderecos.map((e) => ({ ...e, cep: e.cep.replace(/\D/g, '') || undefined })) }
-      : { cep: form.cep || undefined, logradouro: form.logradouro || undefined, numero: form.numero || undefined, complemento: form.complemento || undefined, bairro: form.bairro || undefined, cidade: form.cidade || undefined, estado: form.estado || undefined, codigoIbge: form.codigoIbge || undefined }
     const dadosBancariosPayload = form.dadosBancarios.filter((db) =>
       [db.apelido, db.banco, db.agencia, db.conta, db.digitoConta, db.pix, db.favorecido, db.documentoFavorecido].some((v) => v.trim())
     ).map((db) => ({
@@ -890,8 +888,8 @@ function ConteudoDaPaginaDeTransportadoras() {
       principal: db.principal,
     }))
 
-    if (form.tipo === 'PF') return { ...base, ...contatosPayload, ...enderecosPayload, cpf: nums, rg: form.rg || undefined, dataNascimento: form.dataNascimento || undefined, aceitaNFe55: form.aceitaNFe55, dadosBancarios: dadosBancariosPayload }
-    return { ...base, ...contatosPayload, ...enderecosPayload, cnpj: nums, nomeFantasia: form.nomeFantasia || undefined, cnae: form.cnae || undefined, dataFundacao: form.dataFundacao || undefined, ie: form.ieIsento ? 'ISENTO' : (form.ie || undefined), im: form.im || undefined, simplesNacional: form.simplesNacional, observacaoNF: form.observacaoNF || undefined, aceitaNFe55: true, dadosBancarios: dadosBancariosPayload }
+    if (form.tipo === 'PF') return { ...base, cpf: nums, rg: opcional(form.rg), dataNascimento: opcional(form.dataNascimento), aceitaNFe55: form.aceitaNFe55, dadosBancarios: dadosBancariosPayload }
+    return { ...base, cnpj: nums, nomeFantasia: opcional(form.nomeFantasia), cnae: opcional(form.cnae), dataFundacao: opcional(form.dataFundacao), ie: form.ieIsento ? 'ISENTO' : opcional(form.ie), im: opcional(form.im), simplesNacional: form.simplesNacional, observacaoNF: opcional(form.observacaoNF), aceitaNFe55: true, dadosBancarios: dadosBancariosPayload }
   }
 
   async function aoSalvar(evento: FormEvent) {
@@ -1204,7 +1202,8 @@ function ConteudoDaPaginaDeTransportadoras() {
                             ...f,
                             ieIsento: v,
                             ie: v ? '' : f.ie,
-                            indicadorIe: v ? '2' : (f.indicadorIe === '2' ? '9' : f.indicadorIe),
+                            // Sem a marca, o indicador é deduzido da IE (preenchida = contribuinte).
+                            indicadorIe: v ? '2' : (f.indicadorIe === '2' ? '' : f.indicadorIe),
                           }))
                         }}
                       />
@@ -1252,7 +1251,7 @@ function ConteudoDaPaginaDeTransportadoras() {
                 {!somenteLeitura && (
                   <button type="button"
                     onClick={() => {
-                      if (form.contatos.length > 0) { set('contatos', []) }
+                      if (form.contatos.length > 0) { setForm((f) => ({ ...f, ...camposSimplesDosContatosComCelular(f.contatos) })) }
                       else {
                         const inicial: ContatoForm[] = []
                         if (form.email) inicial.push({ tipo: 'email', valor: form.email, descricao: '', whatsapp: false, principal: true })
@@ -1310,7 +1309,7 @@ function ConteudoDaPaginaDeTransportadoras() {
                 {!somenteLeitura && (
                   <button type="button"
                     onClick={() => {
-                      if (form.enderecos.length > 0) { set('enderecos', []) }
+                      if (form.enderecos.length > 0) { setForm((f) => ({ ...f, ...camposSimplesDosEnderecos(f.enderecos) })) }
                       else { set('enderecos', [{ tipo: 'principal', apelido: '', cep: form.cep, logradouro: form.logradouro, numero: form.numero, complemento: form.complemento, bairro: form.bairro, cidade: form.cidade, estado: form.estado, codigoIbge: form.codigoIbge }]) }
                     }}
                     className="text-xs text-primary underline">
