@@ -105,6 +105,24 @@ describe('ligar e encerrar', () => {
     expect(modoHomologacao(memoria.banco as Banco)).toBe(false)
   })
 
+  it('encerrar volta o custo mudado por entrada do teste e apaga crédito de fornecedor; custo editado à mão fica (item 26)', async () => {
+    const antes = memoria.banco as Record<string, Registro[]>
+    Object.assign(antes.produtos[0], { precoCusto: 10 })
+    Object.assign(antes.produtos[1], { precoCusto: 20 })
+    await ligarHomologacao('Ana')
+    const b = memoria.banco as Record<string, Registro[]>
+    Object.assign(b.produtos[0], { precoCusto: 99, ultimoCustoCompra: 120 })
+    b.produtos[1].precoCusto = 25
+    b.movimentosEstoque.push({ id: 'm-compra', tipoMovimento: 'compra', produtoId: 'p1' })
+    b.creditosFornecedor = [{ id: 'cf' }]
+    b.pendenciasFornecedor = [{ id: 'pf' }]
+    await encerrarHomologacao('Ana')
+    expect(b.produtos[0].precoCusto).toBe(10)
+    expect('ultimoCustoCompra' in b.produtos[0]).toBe(false)
+    expect(b.produtos[1].precoCusto).toBe(25)
+    expect([b.creditosFornecedor, b.pendenciasFornecedor]).toEqual([undefined, undefined])
+  })
+
   it('encerrar apaga vendas, financeiro e estoque da fase e mantém cadastros, ponto e numeração', async () => {
     await ligarHomologacao('Ana')
     const b = memoria.banco as Record<string, Registro[]> & { contadores: Record<string, number> }

@@ -78,6 +78,8 @@ export const LISTAS_QUE_VOLTAM: Readonly<Record<string, string>> = {
   // Compras e logística
   pedidosCompra: 'pedidos de compra',
   recebimentosCompra: 'entradas de nota',
+  creditosFornecedor: 'créditos de fornecedor',
+  pendenciasFornecedor: 'pendências com fornecedor',
   contagensEntrada: 'contagens de entrada',
   requisicoes: 'requisições',
   missoesSeparacao: 'missões de separação',
@@ -106,13 +108,25 @@ export function resumoDoEncerramento(atual: Banco, inicio: Banco): LinhaDoResumo
 
 /**
  * Volta os movimentos ao que eram na cópia e mantém todo o resto. O saldo de estoque de cada produto
- * volta ao da cópia (produto cadastrado na fase fica com saldo zero).
+ * volta ao da cópia, e o custo também, se mudou por entrada de nota (produto cadastrado na fase fica com saldo zero).
  */
 export function aplicarEncerramento(atual: Banco, inicio: Banco, quem: string, agora = new Date().toISOString()): LinhaDoResumo[] {
   const resumo = resumoDoEncerramento(atual, inicio)
+  // Custo mudado por entrada de nota do teste volta ao da cópia; custo editado à mão no cadastro fica.
+  const movimentosDeAntes = new Set(lista(inicio, 'movimentosEstoque').map((m) => m?.id))
+  const compradosNoTeste = new Set(lista(atual, 'movimentosEstoque').filter((m) => m?.tipoMovimento === 'compra' && !movimentosDeAntes.has(m.id)).map((m) => m.produtoId))
   for (const chave of Object.keys(LISTAS_QUE_VOLTAM)) {
     if (chave in inicio) atual[chave] = inicio[chave]
     else delete atual[chave]
+  }
+  const produtosDeAntes = new Map(lista(inicio, 'produtos').map((p) => [p.id, p]))
+  for (const p of lista(atual, 'produtos')) {
+    const antes = produtosDeAntes.get(p.id)
+    if (!antes || !compradosNoTeste.has(p.id)) continue
+    for (const campo of ['precoCusto', 'ultimoCustoCompra']) {
+      if (antes[campo] === undefined) delete p[campo]
+      else p[campo] = antes[campo]
+    }
   }
   const saldoAntes = new Map(lista(inicio, 'produtos').map((p) => [p.id, p.estoque]))
   for (const p of lista(atual, 'produtos')) {

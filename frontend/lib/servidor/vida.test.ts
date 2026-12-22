@@ -151,6 +151,12 @@ describe('vida do cliente', () => {
     expect(indicador(vida, 'Devolvido').valor).toBe(40)
   })
 
+  it('crédito usado em parte continua aparecendo como crédito em aberto (item 89)', () => {
+    const b = banco()
+    ;(b.contasAPagar as unknown as Record<string, unknown>[]).push({ id: 'cc', creditoCliente: true, pessoaId: 'c1', status: 'parcial', valorTotal: 100, saldoDevedor: 60 })
+    expect(indicador(vidaDoCliente(b, 'c1'), 'Devolvido').detalhe).toMatch(/60,00/)
+  })
+
   it('não mistura dados de outro cliente', () => {
     const vida = vidaDoCliente(banco(), 'c2')
     expect(secao(vida, 'pedidos').linhas.map((l) => l.id)).toEqual(['p4', 'p5'])
@@ -178,6 +184,12 @@ describe('vida do fornecedor', () => {
     expect(indicador(vida, 'A pagar').valor).toBe(1000)
     expect(indicador(vida, 'Vencido').valor).toBe(0)
     expect(indicador(vida, 'Já pago').valor).toBe(400)
+  })
+
+  it('entrada cancelada não soma nas notas do fornecedor (item 90)', () => {
+    const b = banco()
+    ;(b.recebimentosCompra as unknown as Record<string, unknown>[]).push({ id: 'e2', fornecedorCnpj: '99888777000166', numeroNota: '322', valorTotal: 500, status: 'cancelado', itens: [] })
+    expect(indicador(vidaDoFornecedor(b, 'f1'), 'Notas de entrada').valor).toBe(1000)
   })
 
   it('fornecedor inativo sem compras abre vazio; conta sem vencimento não conta como vencida', () => {

@@ -223,7 +223,7 @@ export function vidaDoCliente(banco: Banco, id: string): VidaDaPessoa {
   const contas = colecao(banco, 'contasAReceber').filter((c) => c.pessoaId === cliente.id || (c.origem === 'pedido_venda' && idsDosPedidos.has(String(c.origemId))))
   const fin = resumoDasContas(contas)
   const creditos = colecao(banco, 'contasAPagar').filter((c) => c.creditoCliente && ((c.pessoa as { id?: string } | undefined)?.id === cliente.id || c.pessoaId === cliente.id))
-  const creditoAberto = dinheiro(creditos.filter((c) => c.status === 'aberto').reduce((s, c) => s + num(c.saldoDevedor), 0))
+  const creditoAberto = dinheiro(creditos.filter((c) => c.status === 'aberto' || c.status === 'parcial').reduce((s, c) => s + num(c.saldoDevedor), 0))
 
   const notas = colecao(banco, 'notasFiscais')
     .filter((n) => idsDosPedidos.has(String(n.pedidoId)) || (!!doc && soDigitos((n.destinatario as { documento?: string } | undefined)?.documento) === doc))
@@ -349,7 +349,7 @@ export function vidaDoFornecedor(banco: Banco, id: string): VidaDaPessoa {
   const validos = pedidos.filter((p) => !PEDIDO_COMPRA_FORA.includes(String(p.status)))
   const totalComprado = dinheiro(validos.reduce((s, p) => s + totalDoPedidoCompra(p), 0))
   const entradas = entradasDoFornecedor(banco, f).sort((a, b) => porDataDesc(dia(a.emitidaEm) ?? dia(a.createdAt), dia(b.emitidaEm) ?? dia(b.createdAt)))
-  const totalEntradas = dinheiro(entradas.filter((r) => r.status !== 'cancelada').reduce((s, r) => s + num(r.valorTotal), 0))
+  const totalEntradas = dinheiro(entradas.filter((r) => r.status !== 'cancelado').reduce((s, r) => s + num(r.valorTotal), 0))
 
   const colunasItensPedido = [col('codigo', 'Código'), col('descricao', 'Produto'), col('quantidade', 'Qtd.', 'numero'), col('unitario', 'Preço unit.', 'moeda'), col('total', 'Total', 'moeda')]
   const colunasItensEntrada = [col('codigo', 'Código do fornecedor'), col('descricao', 'Descrição na nota'), col('quantidade', 'Qtd.', 'numero'), col('unitario', 'Valor unit.', 'moeda'), col('total', 'Total', 'moeda')]
