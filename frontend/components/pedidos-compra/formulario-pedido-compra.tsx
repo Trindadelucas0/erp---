@@ -87,6 +87,7 @@ import {
   aplicarPrazosFornecedorNoForm,
   aplicarModalidadeTransportePadraoNoForm,
   parseNum,
+  pedidoCancelavel,
   pedidoEditavel,
   pedidoExibeAbaAvaliacao,
   pendenciaVazia,
@@ -191,7 +192,7 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
   produtosRef.current = produtos
 
   const modoEdicao = modo !== 'novo'
-  const pedidoBloqueado = modoEdicao && ['cancelado', 'recebido', 'aprovado'].includes(form.status)
+  const pedidoBloqueado = modoEdicao && !pedidoEditavel(form.status)
   const modoVisualizacao =
     modo === 'visualizar' || (modo === 'editar' && (!pedidoEditavel(form.status) || !podeEditar))
   const somenteLeitura = modoVisualizacao || pedidoBloqueado
@@ -200,7 +201,7 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
   const podeSalvar = modoEdicao ? podeEditar : podeCriar
   // Registrar pendência ou crédito do fornecedor é gravação: o servidor pede a permissão de editar compras.
   const podeGerenciarCreditoPendencia = podeEditar
-  const podeCancelarPedido = modoEdicao && podeCancelar && pedidoEditavel(form.status)
+  const podeCancelarPedido = modoEdicao && podeCancelar && pedidoCancelavel(form.status)
   const statusExibido = modoEdicao ? form.status : 'rascunho'
   const idAtual = pedidoId ?? ''
   const exibeAbaAvaliacao = modoEdicao && pedidoExibeAbaAvaliacao(form.status)

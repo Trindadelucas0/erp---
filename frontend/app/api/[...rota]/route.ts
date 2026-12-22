@@ -214,6 +214,7 @@ import {
 import { limparRegraPremiacao, validarRegraPremiacao } from '@/lib/rh/premiacoes'
 import { prepararCodigoNovo, prepararTrocaDeCodigo, proximoSku } from '@/lib/servidor/codigo-produto'
 import { comSimilares } from '@/lib/servidor/produto-similares'
+import { FILTROS_DE_PEDIDO_COMPRA, filtrarPedidosCompra } from '@/lib/servidor/filtros-pedido-compra'
 import { ErroNcm, conferirNcmDoProduto, garantirNcmsDosProdutos, tratarNcms } from '@/lib/servidor/ncms'
 import { ACOES_DE_LEITURA_DA_SUGESTAO, ErroSugestao, tratarSugestaoCompras } from '@/lib/servidor/sugestao-compras'
 import { ErroCompras, STATUS_COMPROMETIDO, completarPedidoCompra, conferirAprovacaoPedido, tratarConfigCompras } from '@/lib/servidor/compras-gestao'
@@ -2492,6 +2493,13 @@ async function crud(
         const { lista, total } = listar(filtrarTitulos(itens, req.nextUrl.searchParams), genericos)
         const aReceber = recurso.colecao === 'contasAReceber'
         return json({ [recurso.plural]: limpar(lista.map((r) => (aReceber ? { ...paraTela(banco, r), formaRecebimento: formaDoTitulo(r) } : paraTela(banco, r)))), total })
+      }
+      // Pedidos de compra: fornecedor, vários status e período têm nome próprio na tela.
+      if (recurso.colecao === 'pedidosCompra') {
+        const genericos = new URLSearchParams(req.nextUrl.searchParams)
+        for (const chave of FILTROS_DE_PEDIDO_COMPRA) genericos.delete(chave)
+        const { lista, total } = listar(filtrarPedidosCompra(itens, req.nextUrl.searchParams), genericos)
+        return json({ [recurso.plural]: limpar(lista), total })
       }
       const { lista, total } = listar(itens, req.nextUrl.searchParams)
       return json({ [recurso.plural]: limpar(lista.map((r) => paraTela(banco, r))), total })

@@ -3,6 +3,7 @@ import {
   rotuloResumoStatusFiltro,
   STATUS_FILTRO_PADRAO,
   statusesIguais,
+  pedidoCancelavel,
   pedidoEditavel,
   pedidoExibeAbaAvaliacao,
 } from './pedido-compra-shared'
@@ -32,6 +33,12 @@ describe('filtro de status — pedido de compra', () => {
   it('pedidoEditavel bloqueia aprovado', () => {
     expect(pedidoEditavel('enviado')).toBe(true)
     expect(pedidoEditavel('aprovado')).toBe(false)
+    expect(pedidoEditavel('parcial')).toBe(false)
+  })
+
+  it('pedidoCancelavel aceita aprovado e recusa o que já recebeu mercadoria', () => {
+    expect(['rascunho', 'enviado', 'aprovado'].map(pedidoCancelavel)).toEqual([true, true, true])
+    expect(['parcial', 'recebido', 'cancelado'].map(pedidoCancelavel)).toEqual([false, false, false])
   })
 
   it('pedidoExibeAbaAvaliacao só para status pós-envio', () => {

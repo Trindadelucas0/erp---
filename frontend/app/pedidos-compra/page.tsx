@@ -30,6 +30,7 @@ import {
   filtrosDiferentesDoPadrao,
   formatarData,
   formatarMoeda,
+  pedidoCancelavel,
   pedidoEditavel,
   type PedidoCompra,
   type PessoaOpcao,
@@ -255,6 +256,9 @@ function ConteudoDaPagina() {
             }
           />
           <select
+            id="filtro-fornecedor"
+            name="filtro-fornecedor"
+            aria-label="Fornecedor"
             className={cn(classesCampoLista, 'sm:min-w-[12rem] sm:max-w-xs')}
             value={filtros.fornecedorId}
             onChange={(e) => setFiltros((f) => ({ ...f, fornecedorId: e.target.value }))}
@@ -271,6 +275,8 @@ function ConteudoDaPagina() {
             className={cn(classesCampoLista, 'sm:w-auto')}
             value={filtros.dataInicio}
             onChange={(e) => setFiltros((f) => ({ ...f, dataInicio: e.target.value }))}
+            name="filtro-data-inicial"
+            aria-label="Data inicial"
             title="Data inicial"
           />
           <input
@@ -278,6 +284,8 @@ function ConteudoDaPagina() {
             className={cn(classesCampoLista, 'sm:w-auto')}
             value={filtros.dataFim}
             onChange={(e) => setFiltros((f) => ({ ...f, dataFim: e.target.value }))}
+            name="filtro-data-final"
+            aria-label="Data final"
             title="Data final"
           />
           {filtrosAtivos && (
@@ -379,11 +387,12 @@ function ConteudoDaPagina() {
                             <Pencil className="size-4" />
                           </Button>
                         )}
-                        {podeCancelar && pedidoEditavel(p.status) && (
+                        {podeCancelar && pedidoCancelavel(p.status) && (
                           <Button
                             type="button"
                             variant="ghost"
                             size="sm"
+                            aria-label={`Cancelar ${formatarPedido(p.numero)}`}
                             onClick={() => abrirCancelamentoPedido(p.id)}
                           >
                             Cancelar

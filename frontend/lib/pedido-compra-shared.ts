@@ -395,8 +395,14 @@ export function pedidoExibeAbaAvaliacao(status: string): boolean {
   return (STATUS_COM_AVALIACAO_PEDIDO as readonly string[]).includes(status)
 }
 
+/** Recebido em parte também não se edita: apagaria o que a entrada da nota gravou (o servidor recusa). */
 export function pedidoEditavel(status: string) {
-  return !['cancelado', 'recebido', 'aprovado'].includes(status)
+  return !['cancelado', 'recebido', 'aprovado', 'parcial'].includes(status)
+}
+
+/** Aprovado ainda pode ser cancelado; depois que chegou mercadoria, não. */
+export function pedidoCancelavel(status: string) {
+  return !['cancelado', 'recebido', 'parcial'].includes(status)
 }
 
 export function montarCondicaoPagamentoDePrazos(prazos: number[]): string {
