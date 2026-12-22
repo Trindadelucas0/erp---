@@ -283,8 +283,22 @@ export function ReceberDivididoDoVendedor({ detalhe, total, cartoes, clienteTef,
     }
   }
 
+  /** Trava do duplo clique: a etapa só muda depois da conferência no servidor, e o cartão passaria duas vezes. */
+  const iniciando = useRef(false)
+  const [conferindo, setConferindo] = useState(false)
   async function comecar() {
-    if (problemas.length || etapa !== 'montando') return
+    if (iniciando.current || problemas.length || etapa !== 'montando') return
+    iniciando.current = true
+    setConferindo(true)
+    try {
+      await cobrarAsPartes()
+    } finally {
+      iniciando.current = false
+      setConferindo(false)
+    }
+  }
+
+  async function cobrarAsPartes() {
     setErro('')
     // Antes de cobrar qualquer cartão: o orçamento salvo ainda tem o valor mostrado aqui?
     if (partes.some((p) => p.forma !== 'pix')) {
@@ -401,7 +415,7 @@ export function ReceberDivididoDoVendedor({ detalhe, total, cartoes, clienteTef,
         último. Se uma parte falhar, os cartões já aprovados são desfeitos e o cliente não é cobrado. O cliente precisa estar presente.
       </p>
 
-      <fieldset className={ocupado ? 'hidden' : 'space-y-3'} disabled={ocupado}>
+      <fieldset className={ocupado ? 'hidden' : 'space-y-3'} disabled={ocupado || conferindo}>
         <legend className="text-sm font-medium">Partes do pagamento</legend>
         {partes.map((parte, i) => {
           const n = i + 1
@@ -513,7 +527,7 @@ export function ReceberDivididoDoVendedor({ detalhe, total, cartoes, clienteTef,
       ) : null}
 
       {etapa === 'montando' ? (
-        <BotaoPrimario type="button" name="dividido-receber" className="min-h-11" disabled={problemas.length > 0} onClick={() => void comecar()}>
+        <BotaoPrimario type="button" name="dividido-receber" className="min-h-11" disabled={problemas.length > 0 || conferindo} onClick={() => void comecar()}>
           <CreditCard className="mr-1 size-4" aria-hidden />
           Receber {formatarMoeda(total)} em {partes.length} partes
         </BotaoPrimario>

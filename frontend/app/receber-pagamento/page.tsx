@@ -523,7 +523,13 @@ function ConteudoDaPagina() {
   })()
   const podeReceber = !!detalhe && !motivoBloqueio
 
+  // Orçamento pedido por último: a resposta atrasada de outro não pode trocar o que está na tela.
+  const pedidoDeDetalhe = useRef(0)
   async function carregarDetalhe(id: string, condicao: string) {
+    const pedido = ++pedidoDeDetalhe.current
+    const passou = () => pedido !== pedidoDeDetalhe.current
+    // Enquanto o novo carrega, o anterior não fica na tela para ser recebido por engano.
+    setDetalhe(null)
     setCarregandoDetalhe(true)
     setErroReceber('')
     setSelecionadoId(id)
@@ -533,6 +539,7 @@ function ConteudoDaPagina() {
     zerarTef()
     try {
       const { data } = await clienteHttp.get<{ orcamento: OrcamentoRecebimento }>(`/receber-pagamento/orcamentos/${id}`)
+      if (passou()) return
       const orc = data.orcamento
       setDetalhe(orc)
       const cond = condicao || orc.condicaoPagamento
@@ -562,6 +569,7 @@ function ConteudoDaPagina() {
         .get<{ pix: { valor: number } | null }>(`/receber-pagamento/pix/orcamento/${id}`)
         .then((r) => r.data.pix)
         .catch(() => null)
+      if (passou()) return
       if (doOrcamento) {
         const valorDoPix = arred2(Number(doOrcamento.valor) || 0)
         if (Math.round(valorDoPix * 100) === Math.round(orc.total * 100)) {
@@ -578,10 +586,11 @@ function ConteudoDaPagina() {
         }
       }
     } catch (falha: unknown) {
+      if (passou()) return
       setDetalhe(null)
       setErroReceber(extrairMensagemApi(falha, 'Não foi possível abrir o orçamento.'))
     } finally {
-      setCarregandoDetalhe(false)
+      if (!passou()) setCarregandoDetalhe(false)
     }
   }
 

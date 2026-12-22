@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Lock } from 'lucide-react'
 import { clienteHttp } from '@/services/api'
 import { salvarTokenReauth } from '@/lib/reauth-assinatura'
@@ -35,13 +35,17 @@ export function ConfirmacaoComSenha({
   const [erro, setErro] = useState('')
   const [verificando, setVerificando] = useState(false)
   const campoSenha = useCampoSenhaSemSalvar()
+  // Trava imediata: dois Enter seguidos chegam antes de "verificando" desligar o botão.
+  const emAndamento = useRef(false)
 
   async function aoConfirmar() {
+    if (emAndamento.current || carregandoExterno) return
     if (!senha) {
       setErro('Digite sua senha para confirmar')
       return
     }
 
+    emAndamento.current = true
     setVerificando(true)
     setErro('')
 
@@ -58,6 +62,7 @@ export function ConfirmacaoComSenha({
         (e as { response?: { data?: { mensagem?: string } } })?.response?.data
           ?.mensagem ?? 'Senha incorreta'
       setErro(mensagemErro)
+      emAndamento.current = false
       setVerificando(false)
       return
     }
@@ -73,6 +78,7 @@ export function ConfirmacaoComSenha({
           ?.mensagem ?? (e instanceof Error && e.message ? e.message : 'Não foi possível concluir a ação.')
       setErro(mensagemErro)
     } finally {
+      emAndamento.current = false
       setVerificando(false)
     }
   }
