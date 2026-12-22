@@ -8,7 +8,7 @@
  * Ordem: código exato (SKU ou código de barras) → nome que começa com uma das palavras →
  * todas as palavras no início de palavras → o resto; empate em ordem alfabética.
  *
- * Cada linha sai com o estoque disponível (físico − reservado − avaria/quarentena) e o preço
+ * Cada linha sai com o estoque disponível (físico − reservado − o que não pode ser vendido) e o preço
  * de venda (o promocional, se houver). Custo e margem nunca saem daqui.
  */
 import { normalizarTermoBusca, tokensBusca } from '@/lib/normalizar-busca'

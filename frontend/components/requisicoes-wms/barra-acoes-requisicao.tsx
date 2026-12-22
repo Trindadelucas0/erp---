@@ -46,6 +46,21 @@ export function BarraAcoesRequisicao({
 
   return (
     <div className="space-y-3">
+      {item.defeitoSemGuarda ? (
+        <div role="status" className="space-y-2 rounded-md border border-amber-500/60 bg-amber-500/10 px-3 py-2 text-sm">
+          <p>
+            A guarda foi cancelada, mas a mercadoria tem defeito: {item.quantidade} {item.produtoUnidade ?? 'UN'} continuam fora do disponível para venda.
+            Para dar um lugar a ela (ou voltar a vender, se estiver perfeita), reabra a guarda e confira de novo.
+          </p>
+          {podeEditar ? (
+            <Button type="button" size="sm" name="reabrir-guarda" disabled={busy} onClick={() => onAcao('reabrir')}>
+              Reabrir a guarda
+            </Button>
+          ) : (
+            <p>Quem altera o estoque pode reabrir a guarda.</p>
+          )}
+        </div>
+      ) : null}
       {ordemDeOutro ? (
         <p className="text-sm text-muted-foreground">
           Iniciar só aparece para o responsável ({nomeResponsavel}).

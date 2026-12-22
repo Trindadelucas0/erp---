@@ -13,6 +13,7 @@
  *
  * As contas bancárias e o Pix já são únicos por documento (lib/servidor/contas-pessoa.ts).
  */
+import { CAMPOS_COMUNS } from '@/lib/campos-da-pessoa'
 import { colecao, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { documentoDaPessoa } from '@/lib/servidor/contas-pessoa'
 
@@ -25,36 +26,6 @@ export const ROTULO_DO_PAPEL: Record<ColecaoDePessoa, string> = {
   transportadoras: 'transportadora',
   funcionarios: 'funcionário',
 }
-
-/** Dados que são da pessoa, e não do papel. */
-const CAMPOS_COMUNS = [
-  'tipo',
-  'nome',
-  'nomeFantasia',
-  'rg',
-  'dataNascimento',
-  'dataFundacao',
-  'ie',
-  'im',
-  'indicadorIe',
-  'cnaes',
-  'cnae',
-  'simplesNacional',
-  'email',
-  'telefone',
-  'celular',
-  'celularWhatsapp',
-  'contatos',
-  'cep',
-  'logradouro',
-  'numero',
-  'complemento',
-  'bairro',
-  'cidade',
-  'estado',
-  'codigoIbge',
-  'enderecos',
-] as const
 
 /**
  * O que cada cadastro compartilha. No funcionário, só o nome e o e-mail: os outros campos

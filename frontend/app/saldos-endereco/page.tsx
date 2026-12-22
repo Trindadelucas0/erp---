@@ -298,7 +298,9 @@ function ConteudoSaldos() {
                               {e.minimo ? formatarQtd(e.minimo) : '—'} / {e.capacidade ? formatarQtd(e.capacidade) : '—'}
                             </td>
                             <td className="px-2 py-1">
-                              {e.bloqueadoAteContagem ? (
+                              {e.foraDeUso ? (
+                                <span className="font-semibold text-destructive">Endereço bloqueado ou inativo (não vende)</span>
+                              ) : e.bloqueadoAteContagem ? (
                                 <span className="font-semibold text-destructive">Bloqueado até contagem</span>
                               ) : abaixo ? (
                                 <span className="font-semibold text-amber-700">Abaixo do mínimo</span>

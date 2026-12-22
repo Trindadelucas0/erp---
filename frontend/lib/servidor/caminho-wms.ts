@@ -7,7 +7,8 @@
  *    vazio ao começo. Endereço fora da árvore cai na ordem do código, depois dos demais.
  *  - Tipo do endereço: armazenagem (padrão) ou área especial — recebimento, expedição,
  *    avaria e quarentena. Área especial não entra na separação nem na guarda dirigida;
- *    avaria e quarentena também não contam como disponível para venda.
+ *    avaria e quarentena também não contam como disponível para venda, nem o que está em
+ *    endereço bloqueado ou inativo.
  */
 import { compararEnderecos } from '@/lib/missoes-separacao'
 import { normalizarCodigo } from '@/lib/logistica'
@@ -73,37 +74,61 @@ const FORA_DA_VENDA = ['avaria', 'quarentena']
 export const areaForaDaVenda = (tipo: TipoEndereco | undefined) => !!tipo && FORA_DA_VENDA.includes(tipo)
 
 /**
- * Mercadoria devolvida com problema que já entrou no estoque e ainda espera a guarda (por
- * produto): ainda não está na área de avaria, mas também não volta à venda.
+ * Guarda de devolução com problema que foi cancelada: a mercadoria continua na loja, sem lugar, e
+ * não volta à venda. Sai desta conta quando a guarda é reaberta e termina (na avaria ou como perfeita).
+ */
+export function defeitoComGuardaCancelada(banco: Banco, r: Registro): boolean {
+  if (r.status !== 'cancelada' || r.tipoOperacao !== 'armazenagem' || !r.devolucaoId || !r.produtoId) return false
+  const condicao = condicaoDaDevolvida(banco, r)
+  return !!condicao && condicao !== 'perfeita'
+}
+
+/**
+ * Mercadoria devolvida com problema que já entrou no estoque e ainda não foi guardada (por
+ * produto): não está na área de avaria, mas também não volta à venda. Cancelar a guarda não muda isso.
  */
 export function comProblemaAGuardar(banco: Banco): Map<string, number> {
   const total = new Map<string, number>()
   for (const r of colecao(banco, 'requisicoes')) {
-    if (!r.devolucaoId || !r.produtoId || r.tipoOperacao !== 'armazenagem' || ['concluida', 'cancelada'].includes(String(r.status))) continue
+    if (!r.devolucaoId || !r.produtoId || r.tipoOperacao !== 'armazenagem' || r.status === 'concluida') continue
     const condicao = condicaoDaDevolvida(banco, r)
     if (condicao && condicao !== 'perfeita') total.set(String(r.produtoId), (total.get(String(r.produtoId)) ?? 0) + (Number(r.quantidade) || 0))
   }
   return total
 }
 
-/** Condição da mercadoria de uma guarda de devolução: a de quem guarda ou, antes dela, a da baixa. */
+/** Condição da mercadoria de uma guarda de devolução: a de quem guarda (nesta vez ou antes de reabrir) ou a da baixa. */
 export function condicaoDaDevolvida(banco: Banco, r: Registro): string | null {
   type Conferencia = Record<string, { qualidade?: { condicao?: string } | null } | undefined>
-  const deQuemGuarda = (r.qualidade as { condicao?: string } | null | undefined)?.condicao
+  const condicao = (q: unknown) => (q as { condicao?: string } | null | undefined)?.condicao
+  const deQuemGuarda = condicao(r.qualidade) ?? condicao(r.qualidadeAnterior)
   if (deQuemGuarda) return deQuemGuarda
   const d = colecao(banco, 'devolucoesVenda').find((x) => x.id === r.devolucaoId)
   return (d?.conferencia as Conferencia | undefined)?.[String(r.devolucaoItemId)]?.qualidade?.condicao ?? null
 }
 
-/** Quanto do produto está parado em avaria ou quarentena, ou devolvido com problema (não pode ser vendido). */
-export function bloqueadoEmAreas(banco: Banco, produtoId: string): number {
+/**
+ * Quanto de cada produto está na loja mas não pode ser vendido: em avaria ou quarentena, em endereço
+ * bloqueado ou inativo, ou devolvido com problema. Única conta do "bloqueado" do disponível.
+ */
+export function foraDaVendaPorProduto(banco: Banco): Map<string, number> {
+  const total = comProblemaAGuardar(banco)
   const areas = areasEspeciais(banco)
-  let total = comProblemaAGuardar(banco).get(produtoId) ?? 0
-  for (const s of colecao(banco, 'saldosEndereco')) {
-    if (s.produtoId !== produtoId) continue
-    if (areaForaDaVenda(areas.get(normalizarCodigo(s.endereco)))) total += Number(s.quantidade) || 0
+  const foraDeUso = enderecosForaDeUso(banco)
+  if (areas.size || foraDeUso.size) {
+    for (const s of colecao(banco, 'saldosEndereco')) {
+      const codigo = normalizarCodigo(s.endereco)
+      if (!foraDeUso.has(codigo) && !areaForaDaVenda(areas.get(codigo))) continue
+      const id = String(s.produtoId)
+      total.set(id, (total.get(id) ?? 0) + (Number(s.quantidade) || 0))
+    }
   }
-  return Math.round(total * 1000) / 1000
+  return total
+}
+
+/** O mesmo, de um produto só. */
+export function bloqueadoEmAreas(banco: Banco, produtoId: string): number {
+  return Math.round((foraDaVendaPorProduto(banco).get(produtoId) ?? 0) * 1000) / 1000
 }
 
 // ─── Caminho ─────────────────────────────────────────────────────────────────

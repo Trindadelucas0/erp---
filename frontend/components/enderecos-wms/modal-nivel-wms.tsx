@@ -121,6 +121,11 @@ export function ModalNivelWms({
           opcoes={STATUS_OPCOES}
           disabled={salvando}
         />
+        {ehAp && status !== 'ativo' ? (
+          <p role="status" className="rounded-md border border-amber-500/60 bg-amber-500/10 px-3 py-2 text-sm">
+            O que estiver guardado neste endereço sai do disponível para venda enquanto ele não voltar a ficar ativo.
+          </p>
+        ) : null}
         {ehAp && atributos && aoMudarAtributos ? (
           <>
             <SelectPadrao

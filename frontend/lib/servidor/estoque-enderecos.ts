@@ -545,6 +545,7 @@ export function linhaDoProduto(banco: Banco, p: Registro) {
   const lancados = saldosDoProdutoPorEndereco(banco, produtoId)
   const codigos = [...new Set([...config.map((c) => c.endereco.toUpperCase()), ...lancados.map((s) => String(s.endereco).toUpperCase())])].sort(compararEnderecos)
   const areas = areasEspeciais(banco)
+  const foraDeUso = enderecosForaDeUso(banco)
   const enderecos = codigos.map((codigo) => {
     const c = config.find((x) => mesmoEndereco(x.endereco, codigo))
     const s = lancados.find((x) => mesmoEndereco(x.endereco, codigo))
@@ -552,6 +553,8 @@ export function linhaDoProduto(banco: Banco, p: Registro) {
       endereco: codigo,
       /** Área especial (recebimento, expedição, avaria, quarentena) ou null se é armazenagem. */
       area: areas.get(normalizarCodigo(codigo)) ?? null,
+      /** Endereço bloqueado ou inativo no cadastro: o que está nele não é vendido nem separado. */
+      foraDeUso: foraDeUso.has(normalizarCodigo(codigo)),
       bloqueadoAteContagem: !!s?.bloqueadoAteContagem,
       tipo: c?.tipo ?? null,
       minimo: c?.minimo ?? 0,

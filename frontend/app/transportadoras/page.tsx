@@ -52,6 +52,8 @@ import {
   validarCpf,
   validarCnpj,
 } from '@/lib/documentos'
+import { AvisoDadosTravados, useDadosTravados } from '@/components/compartilhado/trava-cliente-aprovado'
+import { semDadosDaPessoa } from '@/lib/campos-da-pessoa'
 import { AvisoPessoaCompartilhada } from '@/components/compartilhado/aviso-pessoa-compartilhada'
 import { useConsultaDocumento } from '@/hooks/use-consulta-documento'
 import { ListaContatos, type ContatoForm } from '@/components/clientes/lista-contatos'
@@ -285,9 +287,9 @@ const CAMPOS_POR_ABA: Record<string, string[]> = {
   'dados-bancarios': ['dadosBancarios'],
 }
 
-function gerarPendenciasDaAba(abaId: string, form: FormTransportadora): string[] {
+function gerarPendenciasDaAba(abaId: string, form: FormTransportadora, dadosTravados: boolean): string[] {
   const rotulo = ROTULO_POR_ABA[abaId]
-  return Object.entries(validarFormTransportadora(form))
+  return Object.entries(validarFormTransportadora(form, dadosTravados))
     .filter(([campo]) => PREFIXO_ERRO_POR_CAMPO[campo] === rotulo)
     .map(([, mensagem]) => mensagem)
     .filter((m): m is string => !!m)
@@ -297,7 +299,10 @@ function emailValido(valor: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(valor.trim())
 }
 
-function validarFormTransportadora(form: FormTransportadora): ErrosDoForm {
+/** Campos da pessoa: com os dados travados (também é cliente aprovado), não são enviados nem conferidos. */
+const CAMPOS_TRAVAVEIS = ['nome', 'email', 'telefone', 'contatos', 'cep', 'logradouro', 'numero', 'bairro', 'cidade', 'estado', 'codigoIbge', 'enderecos']
+
+function validarFormTransportadora(form: FormTransportadora, dadosTravados = false): ErrosDoForm {
   const erros: ErrosDoForm = {}
 
   if (!form.nome.trim() || form.nome.trim().length < 2)
@@ -361,6 +366,7 @@ function validarFormTransportadora(form: FormTransportadora): ErrosDoForm {
   const erroDadosBancarios = erroDasContasBancarias(form.dadosBancarios)
   if (erroDadosBancarios) erros.dadosBancarios = erroDadosBancarios
 
+  if (dadosTravados) for (const campo of CAMPOS_TRAVAVEIS) delete erros[campo as keyof ErrosDoForm]
   return erros
 }
 
@@ -454,6 +460,9 @@ function ConteudoDaPaginaDeTransportadoras() {
   modoVisualizacaoRef.current = modoVisualizacao
 
   const somenteLeitura = modoVisualizacao
+  const dadosTravados = useDadosTravados('transportadoras', form.documento, modalAberto && !modoVisualizacao)
+  const dadosTravadosRef = useRef(dadosTravados)
+  dadosTravadosRef.current = dadosTravados
 
   const [avisoDuplicidade, setAvisoDuplicidade] = useState<{
     tipo: 'transportadora_existente' | 'pessoa_sem_papel'; transportadoraId?: string; mensagem: string
@@ -481,7 +490,7 @@ function ConteudoDaPaginaDeTransportadoras() {
       id: 'identificacao',
       validar: () => {
         const f = formRef.current
-        if (!f.nome.trim() || f.nome.trim().length < 2) return false
+        if (!dadosTravadosRef.current && f.nome.trim().length < 2) return false
         const nums =
           f.tipo === 'PF' ? normalizarCpf(f.documento) : normalizarCnpj(f.documento)
         return f.tipo === 'PF' ? validarCpf(nums) : validarCnpj(nums)
@@ -490,6 +499,7 @@ function ConteudoDaPaginaDeTransportadoras() {
     {
       id: 'contato',
       validar: () => {
+        if (dadosTravadosRef.current) return true
         const f = formRef.current
         // E-mail opcional: a aba só exige telefone; e-mail preenchido precisa ser válido.
         if (f.contatos.length > 0) {
@@ -505,6 +515,7 @@ function ConteudoDaPaginaDeTransportadoras() {
     {
       id: 'endereco',
       validar: () => {
+        if (dadosTravadosRef.current) return true
         const f = formRef.current
         let cep = f.cep, logradouro = f.logradouro, numero = f.numero, bairro = f.bairro, cidade = f.cidade, estado = f.estado
         if (f.enderecos.length > 0) {
@@ -533,14 +544,14 @@ function ConteudoDaPaginaDeTransportadoras() {
 
   const etapasModalTransportadora = abasComStatus.map(({ id, rotulo }) => ({ id, rotulo }))
 
-  const errosForm = useMemo(() => validarFormTransportadora(form), [form])
+  const errosForm = useMemo(() => validarFormTransportadora(form, dadosTravados), [form, dadosTravados])
   const documentoDuplicado = avisoDuplicidade?.tipo === 'transportadora_existente'
   const formularioValido = Object.keys(errosForm).length === 0 && !documentoDuplicado
 
   const etapaAtualLiberada =
     abaLiberada(abaAtiva) && !(abaAtiva === 'identificacao' && documentoDuplicado)
 
-  useEffect(() => { if (modalAberto) validarTodasAsAbas() }, [form, modalAberto, validarTodasAsAbas])
+  useEffect(() => { if (modalAberto) validarTodasAsAbas() }, [form, modalAberto, dadosTravados, validarTodasAsAbas])
 
   const tocarCampo = useCallback((id: string) => {
     setCamposTocados((anterior) => {
@@ -663,7 +674,7 @@ function ConteudoDaPaginaDeTransportadoras() {
     const ok = validarAba(abaAtiva)
     if (!ok) {
       tocarCamposDaAba(abaAtiva)
-      setErrosDaAbaAtual(gerarPendenciasDaAba(abaAtiva, form))
+      setErrosDaAbaAtual(gerarPendenciasDaAba(abaAtiva, form, dadosTravados))
       return
     }
 
@@ -891,7 +902,7 @@ function ConteudoDaPaginaDeTransportadoras() {
     }
     setSalvando(true)
     try {
-      const corpo = montarCorpo()
+      const corpo = dadosTravados ? semDadosDaPessoa(montarCorpo()) : montarCorpo()
       if (modoEdicao) {
         await clienteHttp.put(`/transportadoras/${idEmEdicao}`, corpo)
         setMensagemDeSucesso('Transportadora atualizada!')
@@ -1058,7 +1069,11 @@ function ConteudoDaPaginaDeTransportadoras() {
           )
         }
       >
-        {modoEdicao || modoVisualizacao ? <AvisoPessoaCompartilhada documento={form.documento} papelAtual="transportadora" /> : null}
+        {dadosTravados ? (
+          <AvisoDadosTravados papel="transportadora" novo={!modoEdicao} />
+        ) : modoEdicao || modoVisualizacao ? (
+          <AvisoPessoaCompartilhada documento={form.documento} papelAtual="transportadora" />
+        ) : null}
         {!modoVisualizacao && avisoDuplicidade && (
           <div className={`mb-4 rounded-md px-3 py-2 text-sm ${avisoDuplicidade.tipo === 'transportadora_existente' ? 'bg-destructive/10 text-destructive' : 'bg-amber-50 text-amber-800 dark:bg-amber-900/20 dark:text-amber-400'}`}>
             {avisoDuplicidade.mensagem}
@@ -1104,7 +1119,7 @@ function ConteudoDaPaginaDeTransportadoras() {
         <div className="relative">
           {salvando && <div className="absolute inset-0 z-10 rounded-md bg-background/60 backdrop-blur-[1px]" />}
           <form id="form-transportadora" onSubmit={aoSalvar}>
-            <fieldset disabled={somenteLeitura} className="m-0 min-w-0 border-0 p-0">
+            <fieldset disabled={somenteLeitura || (dadosTravados && (abaAtiva === 'contato' || abaAtiva === 'endereco'))} className="m-0 min-w-0 border-0 p-0">
             <div key={abaAtiva} className="transition-opacity duration-150">
 
             {abaAtiva === 'identificacao' && (
@@ -1143,9 +1158,9 @@ function ConteudoDaPaginaDeTransportadoras() {
                       {erroDocumentoVisivel() && <p className="text-sm text-destructive">{erroDocumentoVisivel()}</p>}
                       {modoEdicao && !erroDocumentoVisivel() && <p className="text-xs text-muted-foreground">CNPJ não pode ser alterado após o cadastro.</p>}
                     </div>
-                    <div className="flex items-end pb-1">
+                    <fieldset disabled={dadosTravados} className="m-0 flex min-w-0 items-end border-0 p-0 pb-1">
                       <CampoCheckbox rotulo="Simples Nacional" valor={form.simplesNacional} aoMudar={(v) => set('simplesNacional', v)} />
-                    </div>
+                    </fieldset>
                   </div>
                 ) : (
                   <div className="space-y-1.5">
@@ -1167,17 +1182,19 @@ function ConteudoDaPaginaDeTransportadoras() {
 
                 {form.tipo === 'PF' && (
                   <div className="space-y-4">
+                    <fieldset disabled={dadosTravados} className="m-0 min-w-0 space-y-4 border-0 p-0">
                     <CampoInput rotulo="Nome completo" valor={form.nome} aoMudar={(v) => { tocarCampo('nome'); set('nome', v) }} placeholder="Nome como no documento" obrigatorio mensagemDeErro={erroVisivel('nome')} />
                     <div className="grid gap-4 sm:grid-cols-2">
                       <CampoInput rotulo="RG" valor={form.rg} aoMudar={(v) => set('rg', v)} placeholder="Número do RG" maxLength={20} />
                       <CampoInput rotulo="Data de nascimento" valor={form.dataNascimento} aoMudar={(v) => set('dataNascimento', v)} tipo="date" />
                     </div>
+                    </fieldset>
                     <CampoCheckbox rotulo="Exige NF-e modelo 55" valor={form.aceitaNFe55} aoMudar={(v) => set('aceitaNFe55', v)} />
                   </div>
                 )}
 
                 {form.tipo === 'PJ' && (
-                  <div className="space-y-4">
+                  <fieldset disabled={dadosTravados} className="m-0 min-w-0 space-y-4 border-0 p-0">
                     <CampoInput rotulo="Razão social" valor={form.nome} aoMudar={(v) => { tocarCampo('nome'); set('nome', v) }} placeholder="Razão social completa" obrigatorio mensagemDeErro={erroVisivel('nome')} />
                     <CampoInput rotulo="Nome fantasia" valor={form.nomeFantasia} aoMudar={(v) => set('nomeFantasia', v)} placeholder="Nome comercial (opcional)" />
                     <div className="grid gap-4 sm:grid-cols-2">
@@ -1201,7 +1218,7 @@ function ConteudoDaPaginaDeTransportadoras() {
                       <CampoInput rotulo="CNAE" valor={form.cnae} aoMudar={(v) => set('cnae', v)} placeholder="Código CNAE" maxLength={10} />
                       <CampoInput rotulo="Data de fundação" valor={form.dataFundacao} aoMudar={(v) => set('dataFundacao', v)} tipo="date" />
                     </div>
-                  </div>
+                  </fieldset>
                 )}
 
                 <Separator />
@@ -1225,7 +1242,7 @@ function ConteudoDaPaginaDeTransportadoras() {
             {abaAtiva === 'contato' && (
               <div className="space-y-4">
                 {form.contatos.length > 0 ? (
-                  <ListaContatos contatos={form.contatos} aoMudar={(v) => { tocarCampo('contatos'); set('contatos', v) }} mensagemDeErro={erroVisivel('contatos')} disabled={somenteLeitura} />
+                  <ListaContatos contatos={form.contatos} aoMudar={(v) => { tocarCampo('contatos'); set('contatos', v) }} mensagemDeErro={erroVisivel('contatos')} disabled={somenteLeitura || dadosTravados} />
                 ) : (
                   <>
                     <InputPadrao rotulo="Email" type="email" value={form.email} onChange={(e) => { tocarCampo('email'); set('email', e.target.value) }} onBlur={() => tocarCampo('email')} placeholder="transportadora@email.com.br" mensagemDeErro={erroVisivel('email')} />
@@ -1269,7 +1286,7 @@ function ConteudoDaPaginaDeTransportadoras() {
             {abaAtiva === 'endereco' && (
               <div className="space-y-4">
                 {form.enderecos.length > 0 ? (
-                  <ListaEnderecos enderecos={form.enderecos} aoMudar={(v) => { tocarCampo('enderecos'); set('enderecos', v) }} mensagemDeErro={erroVisivel('enderecos')} disabled={somenteLeitura} />
+                  <ListaEnderecos enderecos={form.enderecos} aoMudar={(v) => { tocarCampo('enderecos'); set('enderecos', v) }} mensagemDeErro={erroVisivel('enderecos')} disabled={somenteLeitura || dadosTravados} />
                 ) : (
                   <>
                     <div className="grid gap-4 sm:grid-cols-3">

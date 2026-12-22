@@ -24,7 +24,7 @@ import { normalizarCodigo } from '@/lib/logistica'
 import { numeroRecebido } from '@/lib/numero-brasileiro'
 import { colecao, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
-import { cadastroDoEndereco, comparadorDoCaminho, enderecosNoCaminho, parametrosCaminho, tipoEnderecoValido } from '@/lib/servidor/caminho-wms'
+import { cadastroDoEndereco, comparadorDoCaminho, defeitoComGuardaCancelada, enderecosNoCaminho, parametrosCaminho, tipoEnderecoValido } from '@/lib/servidor/caminho-wms'
 import {
   ErroEndereco,
   configEnderecos,
@@ -177,7 +177,8 @@ export function pendenteDeGuarda(banco: Banco, produto: Registro): number {
   for (const r of colecao(banco, 'requisicoes')) {
     // Vale também a volta de separação cancelada ou reduzida: o que ela leva já não conta como "em expedição".
     if (r.tipoOperacao !== 'armazenagem' || r.produtoId !== produto.id) continue
-    if (REQ_ATIVAS.includes(String(r.status)) || r.status === 'bloqueada') emGuarda += Number(r.quantidade) || 0
+    // Devolvido com problema e guarda cancelada: não vira guarda comum, no meio da mercadoria de venda.
+    if (REQ_ATIVAS.includes(String(r.status)) || r.status === 'bloqueada' || defeitoComGuardaCancelada(banco, r)) emGuarda += Number(r.quantidade) || 0
   }
   return arredQtd(Math.max(0, linha.semEndereco - emGuarda))
 }

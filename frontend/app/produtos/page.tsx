@@ -376,6 +376,8 @@ function ConteudoDaPagina() {
   const [mensagemEnderecosProduto, setMensagemEnderecosProduto] = useState('')
   const [mensagem, setMensagem] = useState('')
   const [erro, setErro] = useState('')
+  /** Produto recém-criado cuja foto falhou: quem cadastra mas não edita ainda pode mandá-la. */
+  const [fotoPendenteDe, setFotoPendenteDe] = useState('')
   const [fotoComprimida, setFotoComprimida] = useState<ResultadoCompressaoProduto | null>(null)
   const [removerFoto, setRemoverFoto] = useState(false)
   const [urlFotoAtual, setUrlFotoAtual] = useState<string | null>(null)
@@ -960,6 +962,14 @@ function ConteudoDaPagina() {
     })
   }
 
+  /** A foto escolhida na tela ou, em produto duplicado, a do produto de origem. */
+  async function gravarFoto(produtoId: string) {
+    if (fotoComprimida || (removerFoto && modoEdicao)) await enviarFoto(produtoId)
+    else if (veioDeDuplicacao && produtoIdFotoOrigem && urlFotoAtual) {
+      await clienteHttp.post(`/produtos/${produtoId}/foto/copiar-de/${produtoIdFotoOrigem}`)
+    }
+  }
+
   /** Trocar de aba ou salvar com o recorte aberto perderia a foto: avisa e fica onde está. */
   function haFotoSemConfirmar(): boolean {
     if (!recorteAberto) return false
@@ -1013,32 +1023,48 @@ function ConteudoDaPagina() {
       }
 
       try {
-        if (fotoComprimida || removerFoto) {
-          await enviarFoto(produtoId)
-        } else if (veioDeDuplicacao && produtoIdFotoOrigem && urlFotoAtual) {
-          await clienteHttp.post(
-            `/produtos/${produtoId}/foto/copiar-de/${produtoIdFotoOrigem}`
-          )
-        }
+        await gravarFoto(produtoId)
       } catch (err: unknown) {
         setMensagem('')
+        if (!podeEditar) setFotoPendenteDe(produtoId)
         await carregar()
         setErro(
           `O produto foi salvo${codigo ? ` (código ${codigo})` : ''}, mas a foto não: ${extrairMensagemApi(err, 'erro ao enviar a foto')} ` +
             (podeEditar
               ? 'Clique em Salvar para tentar a foto de novo.'
-              : 'Quem tem permissão para editar produtos pode incluir a foto depois.')
+              : 'Clique em “Tentar a foto de novo”.')
         )
         return
       }
 
-      setModalAberto(false)
-      setModoVisualizacao(false)
-      setVeioDeDuplicacao(false)
-      setProdutoIdFotoOrigem('')
-      await carregar()
+      await fecharDepoisDeSalvar()
     } catch (err: unknown) {
       setErro(extrairMensagemApi(err, 'Erro ao salvar produto'))
+    } finally {
+      setSalvando(false)
+    }
+  }
+
+  async function fecharDepoisDeSalvar() {
+    setFotoPendenteDe('')
+    setModalAberto(false)
+    setModoVisualizacao(false)
+    setVeioDeDuplicacao(false)
+    setProdutoIdFotoOrigem('')
+    await carregar()
+  }
+
+  /** Só a foto do produto que a pessoa acabou de criar: os outros campos seguem fechados para ela. */
+  async function tentarFotoDeNovo() {
+    if (haFotoSemConfirmar()) return
+    setSalvando(true)
+    setErro('')
+    try {
+      await gravarFoto(fotoPendenteDe)
+      setMensagem('Produto criado, com a foto.')
+      await fecharDepoisDeSalvar()
+    } catch (err: unknown) {
+      setErro(`A foto não foi gravada: ${extrairMensagemApi(err, 'erro ao enviar a foto')}`)
     } finally {
       setSalvando(false)
     }
@@ -1102,6 +1128,7 @@ function ConteudoDaPagina() {
   const somenteLeitura = modoVisualizacao
   const podeSalvar = !somenteLeitura && (modoEdicao ? podeEditar : podeCriar)
   const camposDesabilitados = somenteLeitura || !podeSalvar
+  const fotoPendente = !!fotoPendenteDe && fotoPendenteDe === idEmEdicao && !somenteLeitura
 
   const indiceAba = ORDEM_ABAS.indexOf(abaAtiva as (typeof ORDEM_ABAS)[number])
   const ehPrimeiraAba = indiceAba <= 0
@@ -1464,6 +1491,18 @@ function ConteudoDaPagina() {
           </div>
         )}
 
+        {fotoPendente ? (
+          <div role="status" className="mb-4 space-y-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
+            <p>
+              O produto já está cadastrado; falta a foto. Você pode incluí-la até uma hora depois de criar o produto (dá para trocar a
+              imagem na aba Principal). Os outros campos só mudam com quem edita produtos.
+            </p>
+            <Button type="button" name="tentar-foto-de-novo" className="min-h-11" disabled={salvando || (!fotoComprimida && !(veioDeDuplicacao && urlFotoAtual))} onClick={() => void tentarFotoDeNovo()}>
+              Tentar a foto de novo
+            </Button>
+          </div>
+        ) : null}
+
         {!modoVisualizacao &&
           !etapaAtualLiberada &&
           !ehUltimaAba &&
@@ -1505,14 +1544,14 @@ function ConteudoDaPagina() {
                 <CampoFotoProduto
                   urlAtual={removerFoto ? null : (fotoComprimida?.principal.dataUrl ?? urlFotoAtual)}
                   aoMudarRecorte={setRecorteAberto}
-                  disabled={camposDesabilitados}
+                  disabled={camposDesabilitados && !fotoPendente}
                   aoComprimir={(r) => {
                     setFotoComprimida(r)
                     setRemoverFoto(false)
                   }}
                   aoRemover={() => {
                     setFotoComprimida(null)
-                    setRemoverFoto(true)
+                    setRemoverFoto(!fotoPendente)
                     setUrlFotoAtual(null)
                   }}
                 />

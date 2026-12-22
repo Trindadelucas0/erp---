@@ -33,7 +33,8 @@ import { ATIVIDADES_DO_DEPOSITO, rotuloAtividade, type AtividadeLogistica } from
 import { atividadesDaPessoa, atividadesDoCargo } from '@/lib/servidor/funcoes-logistica'
 import { faltaDeEstoque, itensQueSaem, produtoDoItem, saldosDoProduto } from '@/lib/servidor/estoque'
 import { itensPorSeparar, textoPorSeparar } from '@/lib/servidor/cobertura-separacao'
-import { aoCancelarGuardaDaDevolucao, aoGuardarDevolucao, pendenciaDaGuardaComProblema, reencaminharGuardaDaDevolucao } from '@/lib/servidor/devolucoes'
+import { defeitoComGuardaCancelada } from '@/lib/servidor/caminho-wms'
+import { aoCancelarGuardaDaDevolucao, aoGuardarDevolucao, aoReabrirGuardaDaDevolucao, pendenciaDaGuardaComProblema, reencaminharGuardaDaDevolucao } from '@/lib/servidor/devolucoes'
 import { validarQualidade } from '@/lib/devolucoes'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { acharPedidoDaLogistica, pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
@@ -73,6 +74,8 @@ const ATIVAS = ['pendente', 'disponivel', 'atribuida', 'em_execucao', 'pausada']
 const OCUPANDO = ['atribuida', 'em_execucao', 'pausada']
 /** Ordem parada esperando alguém decidir (falta) ou liberar (bloqueada): segura o pedido. */
 const PARADAS = ['falta', 'bloqueada']
+
+const CONFERENCIAS = ['Origem', 'Produto', 'Destino', 'Quantidade'].flatMap((e) => [`conferido${e}Em`, `conferido${e}Valor`])
 
 const agora = () => new Date().toISOString()
 const digitos = (t: unknown) => String(t ?? '').replace(/\D/g, '')
@@ -174,6 +177,9 @@ function paraTela(banco: Banco, r: Registro) {
     passosExigidos: passos,
     conferenciaOk: separacao ? qtdOk && (!r.origemCodigo || !!r.conferidoOrigemEm) : outrasOk,
     eventos: r.eventos ?? [],
+    /** Guarda cancelada de devolução com problema: segue fora da venda e pode ser reaberta. */
+    defeitoSemGuarda: defeitoComGuardaCancelada(banco, r),
+    qualidadeAnterior: undefined,
     // A foto da conferência de qualidade não vai nas listas (pesa); só a marca de que existe.
     qualidade: r.qualidade ? { ...(r.qualidade as object), foto: undefined, temFoto: !!(r.qualidade as { foto?: string }).foto } : null,
   }
@@ -984,6 +990,17 @@ export function tratarRequisicoes(
       }
       if (r.devolucaoId) aoCancelarGuardaDaDevolucao(banco, r, usuario, motivo)
       distribuirSeparacoes(banco)
+      break
+    }
+    case 'reabrir': {
+      // Só a guarda de devolução com problema: cancelada, a mercadoria fica fora da venda até ser guardada.
+      if (!defeitoComGuardaCancelada(banco, r)) throw new ErroLogistica('Só reabre a guarda cancelada de uma devolução com problema.', 409)
+      // Confere tudo de novo; até lá vale a condição que já se sabia.
+      r.qualidadeAnterior = r.qualidade ?? r.qualidadeAnterior ?? null
+      for (const campo of ['qualidade', 'responsavelId', 'responsavelNome', 'iniciadoEm', 'pausadoEm', ...CONFERENCIAS]) r[campo] = null
+      r.qtdExecutada = 0
+      evento(r, 'reabrir', 'disponivel', usuario)
+      aoReabrirGuardaDaDevolucao(banco, r, usuario)
       break
     }
     default:

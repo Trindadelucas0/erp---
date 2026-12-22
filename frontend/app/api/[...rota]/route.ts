@@ -56,6 +56,7 @@ import { tratarContratacao, tratarPortalContratado } from '@/lib/servidor/contra
 import { COLECOES_COM_CONTAS, comContas, documentoDaPessoa, gravarContasDaPessoa, migrarContasParaPessoa } from '@/lib/servidor/contas-pessoa'
 import { prepararContatoEEndereco } from '@/lib/servidor/contato-endereco-pessoa'
 import { ehColecaoDePessoa, gravarPessoaDoRegistro, mensagemDeRepetido, migrarParaPessoaUnica, removerPessoaSemPapel, repetidoNoMesmoPapel } from '@/lib/servidor/pessoa-unica'
+import { clienteJaAprovado, editaClienteAprovado, ehClienteAprovado, ErroClienteAprovado, vigiarClienteAprovado } from '@/lib/servidor/trava-cliente-aprovado'
 import { ehVendedorRestrito, tratarVendasGestao, vendedorDoPedido } from '@/lib/servidor/vendas-gestao'
 import { aplicarCondicaoNoOrcamento, tratarCondicoesPagamento } from '@/lib/servidor/condicoes-pagamento'
 import { precoNaCondicao } from '@/lib/financeiro/condicoes-pagamento'
@@ -832,6 +833,8 @@ function consultarPorDocumento(banco: Banco, rotaAtual: string, documento: strin
     ...resposta,
     encontrado: true,
     papeis,
+    // Também é cliente aprovado e o cargo não edita cliente aprovado: a tela trava os dados da pessoa.
+    dadosTravados: COM_DADOS_DO_CLIENTE.has(rotaAtual) && !editaClienteAprovado(perfil) && ehClienteAprovado(banco, doc),
     // Já cadastrado nesta entidade → devolve o próprio registro (aviso de duplicidade).
     // As contas bancárias vêm do cadastro único da pessoa: só para quem vê todos os cadastros dela.
     pessoa: ficha
@@ -839,6 +842,9 @@ function consultarPorDocumento(banco: Banco, rotaAtual: string, documento: strin
       : { id: resumo.id, nome: resumo.nome ?? resumo.razaoSocial ?? resumo.nomeFantasia ?? '' },
   }
 }
+
+/** Cadastros que repassam ao cliente nome, IE, contato e endereço (lib/servidor/trava-cliente-aprovado). */
+const COM_DADOS_DO_CLIENTE = new Set(['fornecedores', 'transportadoras'])
 
 const MENSAGEM_CPF_DE_FUNCIONARIO = 'CPF já cadastrado como funcionário, com o vínculo em vigor.'
 
@@ -869,11 +875,6 @@ const RECURSOS_QUE_DEVOLVEM_POR_PRAZO = new Set([
   'credito-cliente',
 ])
 
-/** Cliente já aprovado: só pendente, reprovado ou sem status se edita sem a liberação própria. */
-function clienteJaAprovado(status: unknown): boolean {
-  return !!status && status !== 'pendente_aprovacao' && status !== 'reprovado'
-}
-
 /** Perfil da pessoa no formato que lib/autorizacao confere. */
 function perfilParaAutorizar(perfil: ReturnType<typeof montarPerfilPessoa>): PerfilAutorizacao {
   return {
@@ -882,6 +883,21 @@ function perfilParaAutorizar(perfil: ReturnType<typeof montarPerfilPessoa>): Per
     permissoes: perfil.permissoesEfetivas,
     bloqueios: perfil.bloqueiosEfetivos,
   }
+}
+
+const PRAZO_FOTO_DO_PRODUTO_NOVO_MS = 60 * 60 * 1000
+
+/**
+ * Quem cadastra produto mas não edita: põe a foto no produto que acabou de criar (até uma hora depois,
+ * enquanto ele está sem foto). Trocar ou tirar a foto e mexer em outro produto continuam sendo editar.
+ */
+function fotoDoProdutoQueCriou(banco: Banco, usuario: Registro, perfil: PerfilAutorizacao, metodo: string, segmentos: string[]): boolean {
+  const [recurso, id, oQue, copiar] = segmentos
+  if (recurso !== 'produtos' || metodo !== 'POST' || oQue !== 'foto' || (copiar && copiar !== 'copiar-de')) return false
+  if (autorizarRota(perfil, 'POST', ['produtos'])) return false
+  const produto = colecao(banco, 'produtos').find((p) => p.id === id)
+  const idade = Date.now() - Date.parse(String(produto?.createdAt ?? ''))
+  return !!produto && produto.criadoPorId === String(usuario.id) && !produto.urlFotoPrincipal && idade >= 0 && idade <= PRAZO_FOTO_DO_PRODUTO_NOVO_MS
 }
 
 /** Quem pode gerar e cancelar Pix: o caixa (ou Administrador) e o vendedor com a liberação de receber no orçamento. */
@@ -2580,7 +2596,15 @@ async function crud(
     return repetido ? mensagemDeRepetido(recurso.colecao, documento, repetido) : ''
   }
 
+  // Fornecedor ou transportadora que também é cliente aprovado: sem a liberação, os dados dele não mudam.
+  const vigiarCliente = (banco: Banco, depois: Record<string, unknown>): (() => void) =>
+    COM_DADOS_DO_CLIENTE.has(recurso.colecao) && !editaClienteAprovado(perfilParaAutorizar(montarPerfilPessoa(banco, usuario)))
+      ? vigiarClienteAprovado(banco, documentoDaPessoa(depois as Registro))
+      : () => undefined
+
   if (metodo === 'POST' && !id) {
+    // Quem criou o produto pode pôr a foto nele em seguida; o que vier no corpo não vale.
+    if (recurso.colecao === 'produtos') corpo.criadoPorId = String(usuario.id)
     if (CRIACAO_PELO_FLUXO[recurso.colecao]) return erro(CRIACAO_PELO_FLUXO[recurso.colecao], 409)
     // Situação, número e liberação de desconto são do sistema: o que vier no corpo não vale.
     if (recurso.colecao === 'orcamentos') for (const campo of CAMPOS_DE_FLUXO.orcamentos) delete corpo[campo]
@@ -2588,6 +2612,7 @@ async function crud(
     const item = await alterarBanco((banco) => {
       documentoRepetido = conferirDocumentoRepetido(banco)
       if (documentoRepetido) return null
+      const conferirCliente = vigiarCliente(banco, corpo)
       const itens = colecao(banco, recurso.colecao)
       // Produto: código único; sem código na tela, o sistema dá o próximo.
       if (recurso.colecao === 'produtos') recusadoNaCriacao = prepararCodigoNovo(banco, corpo)
@@ -2633,7 +2658,9 @@ async function crud(
       itens.push(novo)
       // Pessoa que já existe em outro papel: o cadastro novo e os antigos ficam com os mesmos dados.
       if (ehColecaoDePessoa(recurso.colecao)) gravarPessoaDoRegistro(banco, recurso.colecao, novo, corpo)
-      if (contasEnviadas !== undefined) gravarContasDaPessoa(banco, documentoDaPessoa(novo), contasEnviadas)
+      conferirCliente()
+      // Cadastro novo sem contas não apaga as que a pessoa já tem em outro cadastro.
+      if (Array.isArray(contasEnviadas) && contasEnviadas.length) gravarContasDaPessoa(banco, documentoDaPessoa(novo), contasEnviadas)
       return paraTela(banco, novo)
     })
     if (!item) return erro(documentoRepetido || recusadoNaCriacao, 409)
@@ -2715,6 +2742,7 @@ async function crud(
 
   // PUT / PATCH / POST com ação (ex.: /clientes/:id/ativo, /pedidos-compra/:id/aprovar)
   let travadoNaEdicao = ''
+  if (recurso.colecao === 'produtos') delete corpo.criadoPorId
   const atualizado = await alterarBanco((banco) => {
     const item = colecao(banco, recurso.colecao).find((i) => i.id === id)
     if (!item) return null
@@ -2723,6 +2751,7 @@ async function crud(
     if (travadoNaEdicao) return null
     const liquidoAntes = ehTitulo ? liquidoDoTitulo(item) : 0
     const documentoAntes = ehColecaoDePessoa(recurso.colecao) ? documentoDaPessoa(item) : ''
+    const conferirCliente = vigiarCliente(banco, acao ? item : { ...item, ...corpo })
     if (acao === 'ativo') {
       const valor = corpo.ativo ?? corpo.active
       if ('active' in item) item.active = valor ?? !item.active
@@ -2780,6 +2809,7 @@ async function crud(
     if (ehColecaoDePessoa(recurso.colecao)) {
       gravarPessoaDoRegistro(banco, recurso.colecao, item, corpo)
       if (documentoAntes !== documentoDaPessoa(item)) removerPessoaSemPapel(banco, documentoAntes)
+      conferirCliente()
     }
     if (contasEnviadas !== undefined) gravarContasDaPessoa(banco, documentoDaPessoa(item), contasEnviadas)
     return paraTela(banco, item)
@@ -2977,7 +3007,7 @@ async function tratarRequisicao(req: NextRequest, contexto: { params: Promise<{ 
   // Autorização: a tela esconde, mas quem decide é o servidor.
   const perfil = montarPerfilPessoa(banco, usuario)
   const recusa = autorizarRota(perfilParaAutorizar(perfil), req.method, segmentos, corpo)
-  if (recusa) return erro(recusa, 403)
+  if (recusa && !fotoDoProdutoQueCriou(banco, usuario, perfilParaAutorizar(perfil), req.method, segmentos)) return erro(recusa, 403)
   // Campos que a pessoa não pode alterar (detalhe por tela): fica o valor já gravado.
   if (
     !perfil.ehAdmin &&
@@ -3000,9 +3030,7 @@ async function tratarRequisicao(req: NextRequest, contexto: { params: Promise<{ 
     espelharEnderecoPrincipal(corpo)
     if (segmentos[1] && req.method !== 'POST' && !perfil.ehAdmin) {
       const gravado = colecao(banco, 'clientes').find((c) => c.id === segmentos[1])
-      const podeEditarAprovado =
-        perfil.paginasPermitidas.some((p) => p.chave === 'clientes') && !perfil.bloqueiosEfetivos.includes('clientes/editar-aprovado')
-      if (gravado && clienteJaAprovado(gravado.statusAprovacao) && !podeEditarAprovado) {
+      if (gravado && clienteJaAprovado(gravado.statusAprovacao) && !editaClienteAprovado(perfilParaAutorizar(perfil))) {
         return erro('Seu cargo não edita cliente já aprovado (Pessoas › Cargos › Clientes: “Editar cliente já aprovado”).', 403)
       }
     }
@@ -3495,7 +3523,13 @@ async function rotear(
 
   const encontrado = encontrarRecurso(segmentos)
   if (encontrado) {
-    const resposta = await crud(req, encontrado.recurso, encontrado.resto, corpo, usuario)
+    let resposta: NextResponse
+    try {
+      resposta = await crud(req, encontrado.recurso, encontrado.resto, corpo, usuario)
+    } catch (falha) {
+      if (falha instanceof ErroClienteAprovado) return erro(falha.message, falha.status)
+      throw falha
+    }
     if (req.method === 'DELETE' && resposta.status < 400) await apagarAnexosDoRegistro(segmentos)
     return resposta
   }

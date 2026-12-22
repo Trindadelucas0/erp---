@@ -57,6 +57,8 @@ import {
   validarCpf,
   validarCnpj,
 } from '@/lib/documentos'
+import { AvisoDadosTravados, useDadosTravados } from '@/components/compartilhado/trava-cliente-aprovado'
+import { semDadosDaPessoa } from '@/lib/campos-da-pessoa'
 import { AvisoPessoaCompartilhada } from '@/components/compartilhado/aviso-pessoa-compartilhada'
 import { useConsultaDocumento } from '@/hooks/use-consulta-documento'
 import {
@@ -446,7 +448,10 @@ function fornecedorSomentePrestador(form: FormFornecedor): boolean {
   return form.tipoPrestadorServico && !form.tipoRevenda && !form.tipoConsumo
 }
 
-function validarFormFornecedor(form: FormFornecedor): ErrosDoForm {
+/** Campos da pessoa: com os dados travados (também é cliente aprovado), não são enviados nem conferidos. */
+const CAMPOS_TRAVAVEIS = ['nome', 'email', 'telefone', 'contatos', 'cep', 'logradouro', 'numero', 'bairro', 'cidade', 'estado', 'codigoIbge', 'enderecos']
+
+function validarFormFornecedor(form: FormFornecedor, dadosTravados = false): ErrosDoForm {
   const erros: ErrosDoForm = {}
 
   if (!form.nome.trim() || form.nome.trim().length < 2)
@@ -524,6 +529,7 @@ function validarFormFornecedor(form: FormFornecedor): ErrosDoForm {
   const erroPlanos = validarPlanosFinanceirosFornecedor(form)
   if (erroPlanos) erros.planosFinanceiros = erroPlanos
 
+  if (dadosTravados) for (const campo of CAMPOS_TRAVAVEIS) delete erros[campo as keyof ErrosDoForm]
   return erros
 }
 
@@ -549,9 +555,9 @@ const CAMPOS_POR_ABA: Record<string, string[]> = {
   outros: ['tipoFornecedor', 'planosFinanceiros'],
 }
 
-function gerarPendenciasDaAba(abaId: string, form: FormFornecedor): string[] {
+function gerarPendenciasDaAba(abaId: string, form: FormFornecedor, dadosTravados: boolean): string[] {
   const rotulo = ROTULO_POR_ABA[abaId]
-  return Object.entries(validarFormFornecedor(form))
+  return Object.entries(validarFormFornecedor(form, dadosTravados))
     .filter(([campo]) => PREFIXO_ERRO_POR_CAMPO[campo] === rotulo)
     .map(([, mensagem]) => mensagem)
     .filter((m): m is string => !!m)
@@ -687,6 +693,9 @@ function ConteudoDaPaginaDeFornecedores() {
   modoVisualizacaoRef.current = modoVisualizacao
 
   const somenteLeitura = modoVisualizacao
+  const dadosTravados = useDadosTravados('fornecedores', form.documento, modalAberto && !modoVisualizacao)
+  const dadosTravadosRef = useRef(dadosTravados)
+  dadosTravadosRef.current = dadosTravados
 
   const [avisoDuplicidade, setAvisoDuplicidade] = useState<{
     tipo: 'fornecedor_existente' | 'pessoa_sem_papel'
@@ -708,7 +717,7 @@ function ConteudoDaPaginaDeFornecedores() {
         id: 'identificacao',
         validar: () => {
           const f = formRef.current
-          if (!f.nome.trim() || f.nome.trim().length < 2) return false
+          if (!dadosTravadosRef.current && f.nome.trim().length < 2) return false
           const nums =
             f.tipo === 'PF' ? normalizarCpf(f.documento) : normalizarCnpj(f.documento)
           if (f.tipo === 'PF') { if (!validarCpf(nums)) return false }
@@ -720,6 +729,7 @@ function ConteudoDaPaginaDeFornecedores() {
       {
         id: 'contato',
         validar: () => {
+          if (dadosTravadosRef.current) return true
           const f = formRef.current
           if (f.contatos.length > 0) return !validarContatosArray(f.contatos)
           return contatoSimplesValido(f.email, f.telefone)
@@ -728,6 +738,7 @@ function ConteudoDaPaginaDeFornecedores() {
       {
         id: 'endereco',
         validar: () => {
+          if (dadosTravadosRef.current) return true
           const f = formRef.current
           let cep = f.cep; let logradouro = f.logradouro; let numero = f.numero
           let bairro = f.bairro; let cidade = f.cidade; let estado = f.estado
@@ -782,7 +793,7 @@ function ConteudoDaPaginaDeFornecedores() {
 
   const etapasModalFornecedor = abasComStatus.map(({ id, rotulo }) => ({ id, rotulo }))
 
-  const errosForm = useMemo(() => validarFormFornecedor(form), [form])
+  const errosForm = useMemo(() => validarFormFornecedor(form, dadosTravados), [form, dadosTravados])
   const documentoDuplicado = avisoDuplicidade?.tipo === 'fornecedor_existente'
   const formularioValido = Object.keys(errosForm).length === 0 && !documentoDuplicado
 
@@ -791,7 +802,7 @@ function ConteudoDaPaginaDeFornecedores() {
 
   useEffect(() => {
     if (modalAberto) validarTodasAsAbas()
-  }, [form, modalAberto, validarTodasAsAbas])
+  }, [form, modalAberto, dadosTravados, validarTodasAsAbas])
 
   const tocarCampo = useCallback((id: string) => {
     setCamposTocados((anterior) => {
@@ -928,7 +939,7 @@ function ConteudoDaPaginaDeFornecedores() {
     const ok = validarAba(abaAtiva)
     if (!ok) {
       tocarCamposDaAba(abaAtiva)
-      setErrosDaAbaAtual(gerarPendenciasDaAba(abaAtiva, form))
+      setErrosDaAbaAtual(gerarPendenciasDaAba(abaAtiva, form, dadosTravados))
       return
     }
 
@@ -1318,7 +1329,7 @@ function ConteudoDaPaginaDeFornecedores() {
 
     setSalvando(true)
     try {
-      const corpo = montarCorpo()
+      const corpo = dadosTravados ? semDadosDaPessoa(montarCorpo()) : montarCorpo()
       if (modoEdicao) {
         await clienteHttp.put(`/fornecedores/${idEmEdicao}`, corpo)
         setMensagemDeSucesso('Fornecedor atualizado!')
@@ -1494,7 +1505,11 @@ function ConteudoDaPaginaDeFornecedores() {
           )
         }
       >
-        {modoEdicao || modoVisualizacao ? <AvisoPessoaCompartilhada documento={form.documento} papelAtual="fornecedor" /> : null}
+        {dadosTravados ? (
+          <AvisoDadosTravados papel="fornecedor" novo={!modoEdicao} />
+        ) : modoEdicao || modoVisualizacao ? (
+          <AvisoPessoaCompartilhada documento={form.documento} papelAtual="fornecedor" />
+        ) : null}
         {!modoVisualizacao && avisoDuplicidade && (
           <div className={`mb-4 rounded-md px-3 py-2 text-sm ${
             avisoDuplicidade.tipo === 'fornecedor_existente'
@@ -1546,7 +1561,7 @@ function ConteudoDaPaginaDeFornecedores() {
             <div className="absolute inset-0 z-10 rounded-md bg-background/60 backdrop-blur-[1px]" />
           )}
           <form id="form-fornecedor" onSubmit={aoSalvar}>
-            <fieldset disabled={somenteLeitura} className="m-0 min-w-0 border-0 p-0">
+            <fieldset disabled={somenteLeitura || (dadosTravados && (abaAtiva === 'contato' || abaAtiva === 'endereco'))} className="m-0 min-w-0 border-0 p-0">
             <div key={abaAtiva} className="transition-opacity duration-150">
             {/* ── Aba 1: Identificação ─────────────────────────────────── */}
             {abaAtiva === 'identificacao' && (
@@ -1601,13 +1616,13 @@ function ConteudoDaPaginaDeFornecedores() {
                         <p className="text-xs text-muted-foreground">CPF/CNPJ não pode ser alterado após o cadastro.</p>
                       )}
                     </div>
-                    <div className="flex items-end pb-1">
+                    <fieldset disabled={dadosTravados} className="m-0 flex min-w-0 items-end border-0 p-0 pb-1">
                       <CampoCheckbox
                         rotulo="Simples Nacional"
                         valor={form.simplesNacional}
                         aoMudar={(v) => set('simplesNacional', v)}
                       />
-                    </div>
+                    </fieldset>
                   </div>
                 ) : (
                   <div className="space-y-1.5">
@@ -1643,6 +1658,7 @@ function ConteudoDaPaginaDeFornecedores() {
                   </div>
                 )}
 
+                <fieldset disabled={dadosTravados} className="m-0 min-w-0 border-0 p-0">
                 {form.tipo === 'PF' && (
                   <div className="space-y-4">
                     <CampoInput rotulo="Nome completo" valor={form.nome}
@@ -1682,6 +1698,7 @@ function ConteudoDaPaginaDeFornecedores() {
                     <ListaCnaes cnaes={form.cnaes} />
                   </div>
                 )}
+                </fieldset>
 
                 <Separator />
 
@@ -1707,7 +1724,7 @@ function ConteudoDaPaginaDeFornecedores() {
                     contatos={form.contatos}
                     aoMudar={(v) => { tocarCampo('contatos'); set('contatos', v) }}
                     mensagemDeErro={erroVisivel('contatos')}
-                    disabled={somenteLeitura}
+                    disabled={somenteLeitura || dadosTravados}
                   />
                 ) : (
                   <>
@@ -1755,7 +1772,7 @@ function ConteudoDaPaginaDeFornecedores() {
                     enderecos={form.enderecos}
                     aoMudar={(v) => { tocarCampo('enderecos'); set('enderecos', v) }}
                     mensagemDeErro={erroVisivel('enderecos')}
-                    disabled={somenteLeitura}
+                    disabled={somenteLeitura || dadosTravados}
                   />
                 ) : (
                   <>

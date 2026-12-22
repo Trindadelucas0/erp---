@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import type { RequisicaoWms } from '@/lib/requisicoes-wms'
 import type { Banco, Registro } from '@/lib/servidor/banco-json'
-import { disponiveisDosProdutos, saldosDoProduto } from './estoque'
+import { disponiveisDosProdutos, faltaDeEstoque, saldosDoProduto } from './estoque'
 import { alocarSeparacao, controlaEndereco, saldoNoEndereco, talvezRepor } from './estoque-enderecos'
 import { criarOrdensDoItem, tratarRequisicoes } from './logistica'
 import { moverSaldo } from './estoque-enderecos'
@@ -97,6 +97,46 @@ describe('devolvido com problema (item 64)', () => {
     expect(saldosDoProduto(b, 'pa').qtdDisponivel).toBe(8)
   })
 
+  it('guarda cancelada: continua fora da venda; reaberta e guardada na avaria, conta uma vez só', () => {
+    const b = banco({ enderecosWms: [AVARIA], requisicoes: [guarda()], devolucoesVenda: [devolucao('avariada')] })
+    const cancelada = chamar(b, ['g1', 'cancelar'], { motivo: 'erro' }).requisicao
+    expect(cancelada).toMatchObject({ status: 'cancelada', defeitoSemGuarda: true })
+    expect((b.devolucoesVenda as Registro[])[0].status).toBe('concluida')
+    expect([saldosDoProduto(b, 'pa').qtdDisponivel, disponiveisDosProdutos(b, ['pa']).get('pa')]).toEqual([8, 8])
+
+    expect(chamar(b, ['g1', 'reabrir']).requisicao).toMatchObject({ status: 'disponivel', defeitoSemGuarda: false, responsavelId: null })
+    expect((b.devolucoesVenda as Registro[])[0].status).toBe('recebida')
+    expect(saldosDoProduto(b, 'pa').qtdDisponivel).toBe(8)
+    chamar(b, ['g1', 'iniciar'])
+    conferir(b, 'g1', 'produto', '7890001')
+    conferir(b, 'g1', 'quantidade', '2')
+    chamar(b, ['g1', 'qualidade'], { condicao: 'avariada', observacao: 'lata amassada', foto })
+    conferir(b, 'g1', 'destino', 'Z-01')
+    chamar(b, ['g1', 'concluir'])
+    expect(saldoNoEndereco(b, 'pa', 'Z-01')).toBe(2)
+    expect(saldosDoProduto(b, 'pa').qtdDisponivel).toBe(8)
+    expect((b.devolucoesVenda as Registro[])[0].status).toBe('concluida')
+  })
+
+  it('defeito achado por quem guardava vale depois de cancelar e de reabrir; perfeita na nova conferência libera', () => {
+    const b = banco({ requisicoes: [guarda({ destinoCodigo: 'A-01', status: 'em_execucao', responsavelId: 'u1', qualidade: { condicao: 'avariada' } })], devolucoesVenda: [devolucao('perfeita')] })
+    chamar(b, ['g1', 'cancelar'], { motivo: 'erro' })
+    expect(saldosDoProduto(b, 'pa').qtdDisponivel).toBe(8)
+    chamar(b, ['g1', 'reabrir'])
+    expect(saldosDoProduto(b, 'pa').qtdDisponivel).toBe(8)
+    chamar(b, ['g1', 'iniciar'])
+    chamar(b, ['g1', 'qualidade'], { condicao: 'perfeita', observacao: 'só a caixa', foto })
+    expect(saldosDoProduto(b, 'pa').qtdDisponivel).toBe(10)
+  })
+
+  it('cancelada com a mercadoria perfeita volta à venda e não se reabre; a com defeito não vira guarda comum', () => {
+    const boa = banco({ requisicoes: [guarda({ status: 'cancelada' })], devolucoesVenda: [devolucao('perfeita')] })
+    expect(saldosDoProduto(boa, 'pa').qtdDisponivel).toBe(10)
+    expect(() => chamar(boa, ['g1', 'reabrir'])).toThrow(/Só reabre/)
+    const ruim = banco({ requisicoes: [guarda({ status: 'cancelada' })], devolucoesVenda: [devolucao('avariada')] })
+    expect(pendenteDeGuarda(ruim, produto(ruim))).toBe(8)
+  })
+
   it('peça só na avaria não liga o controle por endereço do produto', () => {
     const b = banco({ enderecosWms: [AVARIA], saldosEndereco: [{ id: 's9', produtoId: 'pa', endereco: 'Z-01', quantidade: 1 }] })
     expect(controlaEndereco(b, 'pa')).toBe(false)
@@ -115,5 +155,24 @@ describe('endereço bloqueado ou inativo (item 107)', () => {
     const ordens = criarOrdensDoItem(b, { id: 'p1', numero: 7, prazoEntrega: 'no_ato' } as unknown as Registro, {}, produto(b), 5, null)
     expect(ordens.map((r) => [r.origemCodigo, r.quantidade])).toEqual([['A-01', 2], [null, 3]])
     expect(String(ordens[1].observacao)).toContain('8 em B-01')
+  })
+
+  it('o que está em endereço bloqueado ou inativo sai do disponível em todas as contas, uma vez só', () => {
+    const b = banco({
+      enderecosWms: [
+        { id: 'e1', codigoCompleto: 'A-01', status: 'ativo' },
+        { id: 'e2', codigoCompleto: 'B-01', status: 'bloqueado' },
+        { id: 'e3', codigoCompleto: 'C-01', status: 'inativo' },
+        { id: 'e4', codigoCompleto: 'Z-01', status: 'bloqueado', tipoEndereco: 'avaria' },
+      ],
+      saldosEndereco: [['A-01', 2], ['b-01', 3], ['C-01', 1], ['Z-01', 1]].map(([endereco, quantidade], i) => ({ id: `s${i}`, produtoId: 'pa', endereco, quantidade })),
+    })
+    expect(saldosDoProduto(b, 'pa')).toMatchObject({ qtdFisica: 10, qtdBloqueada: 5, qtdDisponivel: 5 })
+    expect(disponiveisDosProdutos(b, ['pa']).get('pa')).toBe(5)
+    expect(faltaDeEstoque(b, [{ produtoId: 'pa', quantidade: 5 }], { disponivel: true })).toEqual([])
+    expect(faltaDeEstoque(b, [{ produtoId: 'pa', quantidade: 6 }], { disponivel: true })).toHaveLength(1)
+    // Reativado o endereço, volta a contar.
+    ;(b.enderecosWms as Registro[])[1].status = 'ativo'
+    expect(saldosDoProduto(b, 'pa').qtdDisponivel).toBe(8)
   })
 })

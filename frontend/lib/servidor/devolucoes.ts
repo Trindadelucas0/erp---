@@ -342,6 +342,14 @@ export function aoCancelarGuardaDaDevolucao(banco: Banco, requisicao: Registro, 
   concluirSemGuardaAberta(banco, d)
 }
 
+/** Guarda cancelada que foi reaberta: a devolução volta a esperar a guarda. */
+export function aoReabrirGuardaDaDevolucao(banco: Banco, requisicao: Registro, usuario: Registro) {
+  const d = (colecao(banco, 'devolucoesVenda') as unknown as DevolucaoVenda[]).find((x) => x.id === requisicao.devolucaoId)
+  if (!d) return
+  registrar(d, usuario, 'guarda-reaberta', `Guarda nº ${requisicao.numero} de ${requisicao.produtoNome} reaberta.`)
+  if (statusDaDevolucao(d) === 'concluida') d.status = 'recebida'
+}
+
 function concluirSemGuardaAberta(banco: Banco, d: DevolucaoVenda) {
   const abertas = colecao(banco, 'requisicoes').filter(
     (r) => r.devolucaoId === d.id && !['concluida', 'cancelada'].includes(String(r.status))

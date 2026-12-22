@@ -139,6 +139,8 @@ export type RequisicaoWms = {
   bloqueadoParaId?: string | null
   bloqueadoParaNome?: string | null
   qualidade?: import('@/lib/devolucoes').ConferenciaQualidade | null
+  /** Guarda cancelada de devolução com problema: a mercadoria segue fora da venda e a guarda pode ser reaberta. */
+  defeitoSemGuarda?: boolean
   /** Regra que escolheu o destino da guarda (picking, pulmao, livre, avaria, avaria_sem_area...). */
   destinoSugerido?: string | null
 }
