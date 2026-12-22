@@ -11,6 +11,20 @@ export type Resposta = { corpo: unknown; status?: number }
 export const falha = (mensagem: string, status = 400): Resposta => ({ corpo: { mensagem }, status })
 
 const MINUTO = 60_000
+const DIA = 86_400_000
+
+/** O que há de errado com um vencimento digitado ('' = nada). Pega ano trocado, como 0206 ou 2206. */
+export function erroDoVencimento(vencimento: string, emissao: unknown, diasAntes = 0): string {
+  if (!dataValida(vencimento)) return 'Informe a data de vencimento.'
+  const dia = String(emissao ?? '').slice(0, 10)
+  const base = dataValida(dia) ? dia : new Date().toISOString().slice(0, 10)
+  const distancia = (Date.parse(vencimento) - Date.parse(base)) / DIA
+  const escrito = vencimento.split('-').reverse().join('/')
+  if (distancia < -diasAntes) return `O vencimento ${escrito} é antigo demais para um documento emitido em ${base.split('-').reverse().join('/')}. Confira o ano.`
+  if (distancia > 730) return `O vencimento ${escrito} passa de dois anos da emissão. Confira o ano.`
+  return ''
+}
+
 const agora = () => new Date().toISOString()
 const soDigitos = (v: unknown) => String(v ?? '').replace(/\D/g, '')
 

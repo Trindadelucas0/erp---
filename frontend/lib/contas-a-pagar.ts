@@ -177,6 +177,11 @@ export function contaParaForm(conta: ContaPagarLista): FormContaPagar {
   }
 }
 
+/** Conta em aberto que se corrige pela tela: lançada à mão ou criada de um CT-e ou de uma NFS-e. */
+export function contaEditavel(conta: Pick<ContaPagarLista, 'status' | 'origem'>): boolean {
+  return conta.status === 'aberto' && ['manual', 'cte', 'nfse'].includes(conta.origem)
+}
+
 export function rotuloOrigemContaPagar(origem: string): string {
   if (origem === 'nfe') return 'NFe'
   if (origem === 'cte') return 'CT-e'
@@ -270,9 +275,10 @@ function parseDinheiro(texto: string): number {
   return numeroOpcional(texto) ?? 0
 }
 
-export function validarFormContaPagar(form: FormContaPagar): string | null {
+export function validarFormContaPagar(form: FormContaPagar, semCadastro = false): string | null {
   // Sem fornecedor e sem plano a despesa fica sem dono e fora do relatório por plano.
-  if (!form.pessoaId && form.tipo !== 'tributos') return 'Escolha o fornecedor'
+  // semCadastro: conta de CT-e ou NFS-e em nome de quem não está no cadastro, que já traz o nome do documento.
+  if (!form.pessoaId && form.tipo !== 'tributos' && !semCadastro) return 'Escolha o fornecedor'
   if (!form.planoFinanceiroId) return 'Escolha o plano financeiro'
   if (!form.vencimento) return 'Data de vencimento é obrigatória'
   if (form.tipo === 'tributos' && !form.tipoTributo) {

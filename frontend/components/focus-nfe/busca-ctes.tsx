@@ -3,10 +3,10 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import { classesCampoLista } from '@/components/ui/classes-campo'
+import { classesCampo, classesCampoLista } from '@/components/ui/classes-campo'
 import { QuadroBuscaFocus, type SituacaoDaBusca } from '@/components/focus-nfe/quadro-busca-focus'
 
-type SituacaoCte = 'vencimento' | 'conferir' | 'aguardando' | 'lendo' | 'vinculado' | 'ignorado'
+type SituacaoCte = 'vencimento' | 'conferir' | 'aguardando' | 'lendo' | 'vinculado' | 'resolvido' | 'ignorado'
 
 type Cte = {
   id: string
@@ -18,8 +18,16 @@ type Cte = {
   situacao: SituacaoCte
   explicacao: string
   notas: { id: string; numero: string; fornecedorNome: string; frete: string }[]
+  /** O custo ou a conta deste CT-e já foi lançado. */
+  lancado: boolean
+  /** Está em dúvida, mas pode ser lançado se a pessoa confirmar. */
+  podeLancar: boolean
+  /** Contas lançadas à mão que parecem ser deste frete. */
+  parecidas: string[]
   /** Códigos das contas a pagar criadas. */
   contas: string[]
+  contasExcluidas: string[]
+  contasAMao: string[]
   custos: { nota: string; valor: number; noCusto: number; foraDoCusto: number; motivoFora: string }[]
 }
 
@@ -36,6 +44,7 @@ const GRUPOS: { situacao: SituacaoCte; titulo: string }[] = [
   { situacao: 'aguardando', titulo: 'Esperando a NF-e chegar' },
   { situacao: 'lendo', titulo: 'Esperando o arquivo do CT-e' },
   { situacao: 'vinculado', titulo: 'Vinculados à NF-e' },
+  { situacao: 'resolvido', titulo: 'Resolvidos: não lançar ou já conferidos' },
   { situacao: 'ignorado', titulo: 'Fora: não são frete de compra pago pela empresa' },
 ]
 
@@ -44,15 +53,80 @@ const dia = (iso: string | null) => (iso ? iso.slice(0, 10).split('-').reverse()
 
 type Enviar = (caminho: string, corpo: object, falha: string) => Promise<boolean>
 
+/** Botões para resolver um CT-e: lançar mesmo em dúvida, não lançar (ou desfazer), deixar como está. */
+function Decisao({ cte, ocupado, agir }: { cte: Cte; ocupado: boolean; agir: (acao: string, corpo: object) => void }) {
+  const [motivo, setMotivo] = useState('')
+  const semMotivo = motivo.trim().length < 5
+  if (cte.situacao === 'resolvido') {
+    return (
+      <Button type="button" variant="outline" name={`reabrir-cte-${cte.numero}`} className="mt-1 min-h-10" disabled={ocupado} onClick={() => agir('reabrir', {})}>
+        Voltar para a lista
+      </Button>
+    )
+  }
+  const recusar = (
+    <div className="flex flex-wrap items-end gap-2">
+      <div className="min-w-0 flex-1 basis-56 space-y-1">
+        <Label htmlFor={`motivo-cte-${cte.id}`}>Motivo (CT-e {cte.numero})</Label>
+        <input
+          id={`motivo-cte-${cte.id}`}
+          name={`motivo-cte-${cte.numero}`}
+          type="text"
+          maxLength={300}
+          placeholder={cte.lancado ? 'Ex.: CT-e cancelado pela transportadora' : 'Ex.: frete já lançado à mão'}
+          value={motivo}
+          onChange={(e) => setMotivo(e.target.value)}
+          className={classesCampo}
+        />
+      </div>
+      <Button type="button" variant="outline" name={`nao-lancar-cte-${cte.numero}`} className="min-h-10" disabled={ocupado || semMotivo} onClick={() => agir('nao-lancar', { motivo })}>
+        {cte.lancado ? 'Não lançar: desfazer conta e custo' : 'Não lançar'}
+      </Button>
+      {cte.situacao === 'conferir' && cte.lancado && (
+        <Button type="button" variant="outline" name={`conferido-cte-${cte.numero}`} className="min-h-10" disabled={ocupado || semMotivo} onClick={() => agir('conferido', { motivo })}>
+          Já conferi, manter como está
+        </Button>
+      )}
+    </div>
+  )
+  if (cte.situacao !== 'conferir') {
+    return (
+      <details className="mt-1">
+        <summary className="inline-flex min-h-8 cursor-pointer items-center underline">{cte.lancado ? 'Desfazer este lançamento' : 'Não lançar este frete'}</summary>
+        {recusar}
+      </details>
+    )
+  }
+  return (
+    <div className="mt-2 space-y-2">
+      {cte.podeLancar && (
+        <div className="flex flex-wrap gap-2">
+          {cte.parecidas.length > 0 && (
+            <Button type="button" variant="outline" name={`so-custo-cte-${cte.numero}`} className="h-auto min-h-10 whitespace-normal" disabled={ocupado} onClick={() => agir('lancar', { soCusto: true })}>
+              É a mesma conta ({cte.parecidas.join(', ')}): lançar só no custo
+            </Button>
+          )}
+          <Button type="button" variant="outline" name={`lancar-cte-${cte.numero}`} className="h-auto min-h-10 whitespace-normal" disabled={ocupado} onClick={() => agir('lancar', {})}>
+            {cte.parecidas.length > 0 ? 'É outro frete: lançar custo e conta a pagar' : 'Está certo: lançar custo e conta a pagar'}
+          </Button>
+        </div>
+      )}
+      {recusar}
+    </div>
+  )
+}
+
 /** Busca de CT-e (frete) na Focus: liga, escolhe a data e mostra a que nota cada frete pertence. */
 export function BuscaDeCtes() {
   const [vencimentos, setVencimentos] = useState<Record<string, string>>({})
   const [lancando, setLancando] = useState('')
 
-  async function informarVencimento(cte: Cte, enviar: Enviar) {
+  async function agir(cte: Cte, enviar: Enviar, acao: string, corpo: object) {
     setLancando(cte.id)
-    await enviar(`/focus-nfe/recebidas/ctes/${cte.id}/vencimento`, { vencimento: vencimentos[cte.id] ?? '' }, 'Não foi possível criar a conta a pagar do frete.')
+    await enviar(`/focus-nfe/recebidas/ctes/${cte.id}/${acao}`, corpo, 'Não foi possível concluir.')
     setLancando('')
+    // O resultado aparece no alto do quadro, longe do CT-e.
+    document.getElementById('busca-ctes-situacao')?.scrollIntoView({ block: 'center' })
   }
 
   return (
@@ -64,8 +138,8 @@ export function BuscaDeCtes() {
       aviso={
         <>
           Com a busca ligada, depois da entrada da mercadoria o frete é <strong>lançado sozinho no custo dos produtos e no contas a
-          pagar</strong>, inclusive o de notas que já entraram, a partir da data abaixo. Se algum frete já foi lançado à mão, escolha
-          uma data depois dele para não duplicar. No painel da Focus, o recebimento de CT-e precisa estar ligado para o CNPJ; confira
+          pagar</strong>, inclusive o de notas que já entraram, a partir da data abaixo. Se já existir uma conta parecida da mesma transportadora, lançada
+          à mão, o CT-e para em “Para conferir” até alguém decidir. No painel da Focus, o recebimento de CT-e precisa estar ligado para o CNPJ; confira
           antes o preço, porque a Focus pode cobrar também pelos CT-e que ficam fora. A data inicial definida lá não pode ser mudada
           depois.
         </>
@@ -77,7 +151,7 @@ export function BuscaDeCtes() {
         {GRUPOS.filter((g) => dados.totais[g.situacao] > 0).map((g) => {
             const doGrupo = dados.ctes.filter((c) => c.situacao === g.situacao)
             return (
-              <details key={g.situacao} open={g.situacao !== 'ignorado'} className="rounded-md border border-border px-3 py-2 text-sm">
+              <details key={g.situacao} open={g.situacao !== 'ignorado' && g.situacao !== 'resolvido'} className="rounded-md border border-border px-3 py-2 text-sm">
                 <summary className="cursor-pointer py-1 font-medium">
                   {g.titulo}: {dados.totais[g.situacao]}
                 </summary>
@@ -98,6 +172,8 @@ export function BuscaDeCtes() {
                         </p>
                       ))}
                       {c.contas.length > 0 && <p>Conta a pagar criada: {c.contas.join(', ')}</p>}
+                      {c.contasExcluidas.length > 0 && <p>Conta a pagar excluída por alguém: {c.contasExcluidas.join(', ')}. O frete continua no custo.</p>}
+                      {c.contasAMao.length > 0 && <p>Conta a pagar lançada à mão: {c.contasAMao.join(', ')}</p>}
                       {c.custos.map((x) => (
                         <p key={x.nota}>
                           Custo na NF {x.nota}: frete de {reais(x.valor)}, {reais(x.noCusto)} no custo médio
@@ -117,11 +193,12 @@ export function BuscaDeCtes() {
                               className={classesCampoLista}
                             />
                           </div>
-                          <Button type="button" variant="outline" name={`criar-conta-cte-${c.numero}`} className="min-h-10" disabled={!vencimentos[c.id] || !!lancando} onClick={() => void informarVencimento(c, enviar)}>
+                          <Button type="button" variant="outline" name={`criar-conta-cte-${c.numero}`} className="min-h-10" disabled={!vencimentos[c.id] || !!lancando} onClick={() => void agir(c, enviar, 'vencimento', { vencimento: vencimentos[c.id] })}>
                             {lancando === c.id ? 'Criando…' : 'Criar conta a pagar'}
                           </Button>
                         </div>
                       )}
+                      {c.situacao !== 'ignorado' && <Decisao cte={c} ocupado={!!lancando} agir={(acao, corpo) => void agir(c, enviar, acao, corpo)} />}
                     </li>
                   ))}
                 </ul>

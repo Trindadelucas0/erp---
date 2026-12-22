@@ -17,12 +17,12 @@ const chaveNfe = (n: number, emitente = FORNECEDOR) => `352612${emitente}55001${
 const chaveCte = (n: number) => `352612${TRANSPORTADORA}57001${String(n).padStart(9, '0')}1000012345`.slice(0, 44)
 
 const DEST = '<toma3><toma>3</toma></toma3>'
-const xmlCte = (n: number, e: { toma?: string; notas?: string[]; tipo?: string; dup?: [string, string][] } = {}) => `<?xml version="1.0"?><cteProc><CTe><infCte Id="CTe${chaveCte(n)}" versao="4.00">
+const xmlCte = (n: number, e: { toma?: string; notas?: string[]; tipo?: string; dup?: [string, string][]; receber?: string; troca?: string } = {}) => `<?xml version="1.0"?><cteProc><CTe><infCte Id="CTe${chaveCte(n)}" versao="4.00">
 <ide><mod>57</mod><nCT>${n}</nCT><dhEmi>2026-12-11T10:00:00-03:00</dhEmi><tpCTe>${e.tipo ?? '0'}</tpCTe>${e.toma ?? DEST}</ide>
 <emit><CNPJ>${TRANSPORTADORA}</CNPJ><xNome>Rápido &amp; Cia</xNome></emit>
 <rem><CNPJ>${FORNECEDOR}</CNPJ><xNome>Cimentos</xNome></rem><dest><CNPJ>${CNPJ}</CNPJ><xNome>Empresa</xNome></dest>
-<vPrest><vTPrest>150.00</vTPrest><vRec>140.00</vRec></vPrest>
-<infCTeNorm><infDoc>${(e.notas ?? [chaveNfe(1)]).map((c) => `<infNFe><chave>${c}</chave></infNFe>`).join('')}</infDoc>${e.dup ? `<cobr>${e.dup.map(([d, v]) => `<dup><dVenc>${d}</dVenc><vDup>${v}</vDup></dup>`).join('')}</cobr>` : ''}</infCTeNorm></infCte></CTe></cteProc>`
+<vPrest><vTPrest>150.00</vTPrest><vRec>${e.receber ?? '140.00'}</vRec></vPrest>
+<infCTeNorm><infDoc>${(e.notas ?? [chaveNfe(1)]).map((c) => `<infNFe><chave>${c}</chave></infNFe>`).join('')}</infDoc>${e.dup ? `<cobr>${e.dup.map(([d, v]) => `<dup><dVenc>${d}</dVenc><vDup>${v}</vDup></dup>`).join('')}</cobr>` : ''}${e.troca ? `<infCteSub><chCte>${e.troca}</chCte></infCteSub>` : ''}</infCTeNorm></infCte></CTe></cteProc>`
 
 const nota = (n: number, modFrete: string, extra: Linha = {}) => ({
   id: `nf${n}`, numero: n, numeroNota: String(n), chaveAcesso: chaveNfe(n), status: 'vinculo', fornecedorNome: 'Cimentos',
@@ -442,6 +442,204 @@ describe('frete no custo e no contas a pagar', () => {
     await motor.buscarCtes()
     expect(await unico()).toMatchObject({ situacao: 'conferir', explicacao: expect.stringMatching(/Cancelado.*já tinha sido lançado/) })
     expect(banco().contasAPagar).toHaveLength(1)
+  })
+
+  // Uma nota de 10 unidades a R$ 10, já no estoque: o CT-e de R$ 140 leva o custo a R$ 24.
+  const umaNota = () => ({ recebimentosCompra: [entrada(1, [item('a', 'pa', 10, 100)])], produtos: [produto('pa', 10, 10)], movimentosEstoque: [compra('nf1', 'pa', 10)] })
+  const doCte = async (n: number) => (await tela()).ctes.find((c: Linha) => c.numero === String(n)) as Linha
+  const agir = async (n: number, acao: string, corpo: Linha = {}, token?: string) => chamar('POST', `${CAMINHO}/${(await doCte(n)).id}/${acao}`, corpo, token)
+  const pendentes = async (tipo: string) => (await import('./pendencias')).calcularPendencias(banco() as never).filter((p) => p.tipo === tipo)
+
+  it('CT-e substituído: só o novo é lançado, uma vez', async () => {
+    montar(umaNota())
+    naLista(1, xmlCte(1, { dup: DUP }))
+    naLista(2, xmlCte(2, { tipo: '3', troca: chaveCte(1), receber: '100.00', dup: [['2027-01-15', '100.00']] }))
+    await motor.buscarCtes()
+    expect(banco().contasAPagar.map((c: Linha) => [c.numeroDocumento, c.valorTotal])).toEqual([['CT-e 2', 100]])
+    expect(prod('pa').precoCusto).toBe(20)
+    expect(await doCte(1)).toMatchObject({ situacao: 'ignorado', explicacao: expect.stringContaining('Substituído pelo CT-e 2') })
+  })
+
+  it('substituto depois do original lançado: espera; desfazer o antigo lança o novo', async () => {
+    montar(umaNota())
+    naLista(1, xmlCte(1, { dup: DUP }))
+    await motor.buscarCtes()
+    naLista(2, xmlCte(2, { tipo: '3', troca: chaveCte(1), receber: '100.00', dup: [['2027-01-15', '100.00']] }))
+    await motor.buscarCtes()
+    expect(prod('pa').precoCusto).toBe(24)
+    expect(await doCte(1)).toMatchObject({ situacao: 'conferir', lancado: true })
+    expect(await doCte(2)).toMatchObject({ situacao: 'conferir', podeLancar: false })
+    expect(await pendentes('frete_conferir')).toHaveLength(2)
+    expect((await agir(1, 'nao-lancar', { motivo: 'x' })).status).toBe(400)
+    expect((await agir(1, 'nao-lancar', { motivo: 'substituído' }, 'tk-comp')).status).toBe(403)
+    expect((await agir(1, 'nao-lancar', { motivo: 'substituído' })).status).toBe(200)
+    expect(banco().contasAPagar.map((c: Linha) => [c.numeroDocumento, c.status, c.saldoDevedor])).toEqual([['CT-e 1', 'cancelado', 0], ['CT-e 2', 'aberto', 100]])
+    expect(prod('pa')).toMatchObject({ precoCusto: 20, ultimoCustoCompra: 20 })
+    expect(banco().recebimentosCompra[0].itens[0].freteCtePorUnidade).toBe(10)
+    expect(await pendentes('frete_conferir')).toHaveLength(0)
+  })
+
+  it('CT-e anulado: não é lançado', async () => {
+    montar(umaNota())
+    naLista(1, xmlCte(1, { dup: DUP }))
+    naLista(2, xmlCte(2, { tipo: '2', troca: chaveCte(1) }))
+    await motor.buscarCtes()
+    expect(banco().contasAPagar).toEqual([])
+    expect((await tela()).totais).toMatchObject({ ignorado: 2, conferir: 0 })
+    expect(prod('pa').precoCusto).toBe(10)
+  })
+
+  it('custo mexido depois do frete: desfaz a conta, não chuta o custo e diz qual produto conferir', async () => {
+    montar(umaNota())
+    naLista(1, xmlCte(1, { dup: DUP }))
+    await motor.buscarCtes()
+    montar({ produtos: [{ ...prod('pa'), precoCusto: 30 }] })
+    const r = await agir(1, 'nao-lancar', { motivo: 'transportadora cancelou' })
+    expect(r.mensagem).toContain('confira no cadastro: pa')
+    expect(prod('pa')).toMatchObject({ precoCusto: 30, ultimoCustoCompra: 10 })
+    expect(await doCte(1)).toMatchObject({ situacao: 'resolvido', lancado: false })
+    // Não volta sozinho; reaberto, lança de novo uma vez.
+    await motor.lancarFretesPendentes()
+    expect(banco().contasAPagar.filter((c: Linha) => c.status === 'aberto')).toEqual([])
+    expect((await agir(1, 'reabrir')).status).toBe(200)
+    expect(banco().contasAPagar.filter((c: Linha) => c.status === 'aberto')).toHaveLength(1)
+    expect(prod('pa').ultimoCustoCompra).toBe(24)
+  })
+
+  it('duas notas com o mesmo produto: desfazer volta o custo inteiro', async () => {
+    montar({
+      recebimentosCompra: [entrada(1, [item('a', 'pa', 10, 100)]), entrada(2, [item('b', 'pa', 10, 100)])],
+      produtos: [produto('pa', 20, 10)],
+      movimentosEstoque: [compra('nf1', 'pa', 10), compra('nf2', 'pa', 10)],
+    })
+    naLista(1, xmlCte(1, { notas: [chaveNfe(1), chaveNfe(2)], dup: DUP }))
+    await motor.buscarCtes()
+    expect(prod('pa').precoCusto).toBe(17)
+    await agir(1, 'nao-lancar', { motivo: 'frete errado' })
+    expect(prod('pa')).toMatchObject({ precoCusto: 10, ultimoCustoCompra: 10 })
+  })
+
+  it('frete já lançado à mão: para e pergunta; a pessoa escolhe só o custo ou outro frete', async () => {
+    const aMao = { id: 'mao', codigo: 'CP00001', origem: 'manual', status: 'pago', numeroDocumento: 'CTE 0001', valorTotal: 140, vencimento: '2026-12-20', pessoa: { documento: '98.765.432/0001-10' } }
+    montar({ ...umaNota(), contasAPagar: [aMao] })
+    naLista(1, xmlCte(1, { dup: DUP }))
+    await motor.buscarCtes()
+    expect(banco().contasAPagar).toHaveLength(1)
+    expect(prod('pa').precoCusto).toBe(10)
+    expect(await doCte(1)).toMatchObject({ situacao: 'conferir', podeLancar: true, parecidas: ['CP00001'] })
+    const antes = banco()
+    expect((await agir(1, 'lancar', { soCusto: true })).mensagem).toContain('CP00001')
+    expect(banco().contasAPagar).toHaveLength(1)
+    expect(prod('pa').precoCusto).toBe(24)
+    expect(await doCte(1)).toMatchObject({ situacao: 'vinculado', contas: [], contasAMao: ['CP00001'] })
+    salvarBanco(antes)
+    expect((await agir(1, 'lancar')).status).toBe(200)
+    expect(banco().contasAPagar).toHaveLength(2)
+    expect((await agir(1, 'lancar')).status).toBe(409)
+  })
+
+  it('conta lançada à mão enquanto o CT-e esperava o vencimento: pergunta antes de criar outra', async () => {
+    montar(umaNota())
+    naLista(1)
+    await motor.buscarCtes()
+    expect((await doCte(1)).situacao).toBe('vencimento')
+    montar({ contasAPagar: [{ id: 'mao', codigo: 'CP00001', origem: 'manual', status: 'aberto', numeroDocumento: 'frete', valorTotal: 140, vencimento: '2026-12-28', pessoa: { documento: TRANSPORTADORA } }] })
+    expect(await doCte(1)).toMatchObject({ situacao: 'conferir', podeLancar: true, parecidas: ['CP00001'] })
+    expect((await agir(1, 'vencimento', { vencimento: '2027-01-20' })).status).toBe(409)
+    expect((await agir(1, 'lancar', { soCusto: true })).status).toBe(200)
+    expect(await doCte(1)).toMatchObject({ situacao: 'vinculado', contasAMao: ['CP00001'] })
+    expect(banco().contasAPagar).toHaveLength(1)
+    expect(prod('pa').precoCusto).toBe(24)
+  })
+
+  it('conta lançada à mão de um CT-e não segura os outros do mesmo valor', async () => {
+    montar({ recebimentosCompra: [entrada(1, []), entrada(2, [])], contasAPagar: [{ id: 'mao', codigo: 'CP00001', origem: 'manual', status: 'aberto', numeroDocumento: 'CT-e 1', valorTotal: 140, vencimento: '2026-12-20', pessoa: { documento: TRANSPORTADORA } }] })
+    naLista(1, xmlCte(1, { dup: DUP }))
+    naLista(2, xmlCte(2, { notas: [chaveNfe(2)], dup: DUP }))
+    await motor.buscarCtes()
+    expect((await tela()).totais).toMatchObject({ conferir: 1, vinculado: 1 })
+    expect(banco().contasAPagar.map((c: Linha) => c.numeroDocumento)).toEqual(['CT-e 1', 'CT-e 2'])
+  })
+
+  it('conta de outra transportadora, ou antiga de mesmo valor, não é repetida', async () => {
+    montar({
+      ...umaNota(),
+      contasAPagar: [
+        { id: 'c1', codigo: 'CP1', origem: 'manual', status: 'aberto', numeroDocumento: 'CT-e 1', valorTotal: 140, vencimento: '2026-12-20', pessoa: { documento: FORNECEDOR } },
+        { id: 'c2', codigo: 'CP2', origem: 'manual', status: 'aberto', numeroDocumento: '777', valorTotal: 140, vencimento: '2026-06-20', pessoa: { documento: TRANSPORTADORA } },
+        { id: 'c3', codigo: 'CP3', origem: 'manual', status: 'cancelado', numeroDocumento: 'CT-e 1', valorTotal: 140, vencimento: '2026-12-20', pessoa: { documento: TRANSPORTADORA } },
+      ],
+    })
+    naLista(1, xmlCte(1, { dup: DUP }))
+    await motor.buscarCtes()
+    expect(banco().contasAPagar).toHaveLength(4)
+  })
+
+  it('cancelado depois de lançado: vira pendência; conta paga pede estorno ou fica como está', async () => {
+    montar(umaNota())
+    naLista(1, xmlCte(1, { dup: DUP }))
+    await motor.buscarCtes()
+    naFocus.push(resumo(1, { versao: 9, situacao: 'cancelado' }))
+    await motor.buscarCtes()
+    expect(await pendentes('frete_conferir')).toMatchObject([{ descricao: expect.stringContaining('Cancelado pela transportadora'), telas: [] }])
+    const b = banco()
+    montar({ contasAPagar: [{ ...b.contasAPagar[0], status: 'pago', valorPagoPrincipal: 140 }] })
+    expect(await agir(1, 'nao-lancar', { motivo: 'cancelado' })).toMatchObject({ status: 409, mensagem: expect.stringContaining('Estorne') })
+    expect(prod('pa').precoCusto).toBe(24)
+    expect((await agir(1, 'conferido', { motivo: 'vai devolver' })).status).toBe(200)
+    expect(await pendentes('frete_conferir')).toHaveLength(0)
+    expect(await doCte(1)).toMatchObject({ situacao: 'resolvido', lancado: true })
+    expect(prod('pa').precoCusto).toBe(24)
+  })
+
+  it('em dúvida: vira pendência, e confirmar lança; dúvida nova volta a perguntar', async () => {
+    montar({ recebimentosCompra: [entrada(1, [item('a', 'pa', 10, 100, { detalheCusto: { frete: 20 } })])], produtos: [produto('pa', 10, 10)], movimentosEstoque: [compra('nf1', 'pa', 10)] })
+    naLista(1)
+    await motor.buscarCtes()
+    expect(await pendentes('frete_conferir')).toHaveLength(1)
+    expect((await agir(1, 'lancar', { soCusto: true })).status).toBe(409)
+    expect((await agir(1, 'lancar')).mensagem).toContain('Falta informar o vencimento')
+    expect(prod('pa').precoCusto).toBe(24)
+    const b = banco()
+    b.recebimentosCompra[0].xml = '<nfeProc><transp><modFrete>0</modFrete></transp></nfeProc>'
+    salvarBanco(b)
+    expect(await doCte(1)).toMatchObject({ situacao: 'conferir', lancado: true })
+  })
+
+  it('NF-e que nunca chega vira pendência depois de 15 dias', async () => {
+    const dias = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString()
+    montar({ focusNfe: { ...banco().focusNfe, ctes: { ...LIGADA, desde: '2026-01-01' } } })
+    naLista(1, xmlCte(1), { data_emissao: dias(3) })
+    await motor.buscarCtes()
+    expect(await pendentes('frete_conferir')).toHaveLength(0)
+    montar({ ctesFocusRecebidos: [{ ...banco().ctesFocusRecebidos[0], dataEmissao: dias(20) }] })
+    expect(await pendentes('frete_conferir')).toHaveLength(1)
+    await agir(1, 'nao-lancar', { motivo: 'nota recusada na porta' })
+    expect(await pendentes('frete_conferir')).toHaveLength(0)
+  })
+
+  it('valor a receber zero: não cria conta', async () => {
+    montar(umaNota())
+    naLista(1, xmlCte(1, { receber: '0.00', dup: [['2027-01-15', '150.00']] }))
+    await motor.buscarCtes()
+    expect(banco().contasAPagar).toEqual([])
+    expect(await doCte(1)).toMatchObject({ situacao: 'conferir', valor: 0, podeLancar: false, explicacao: expect.stringContaining('zero') })
+  })
+
+  it('vencimento com o ano trocado é recusado; a conta criada pode ser corrigida e excluída', async () => {
+    montar(umaNota())
+    naLista(1)
+    await motor.buscarCtes()
+    for (const errado of ['0206-01-20', '2206-01-20', '2026-12-01']) expect((await agir(1, 'vencimento', { vencimento: errado })).status).toBe(400)
+    expect(banco().contasAPagar).toEqual([])
+    expect((await agir(1, 'vencimento', { vencimento: '2027-01-20' })).status).toBe(200)
+    const { contaEditavel } = await import('@/lib/contas-a-pagar')
+    const [conta] = banco().contasAPagar
+    expect(contaEditavel(conta)).toBe(true)
+    expect(contaEditavel({ ...conta, status: 'pago' })).toBe(false)
+    expect(contaEditavel({ ...conta, origem: 'recebimento_compra' })).toBe(false)
+    montar({ contasAPagar: [] })
+    expect(await doCte(1)).toMatchObject({ situacao: 'vinculado', contas: [], contasExcluidas: [conta.codigo] })
   })
 
   it('nota FOB que entrou sem CT-e aparece na tela até o CT-e chegar', async () => {

@@ -148,6 +148,7 @@ describe('da busca à conta a pagar', () => {
     await motor.buscarNfses()
     expect((await unica()).sugestao).toMatchObject({ prestadorCadastrado: true, planoFinanceiroId: 'ps' })
     expect((await lancar({ vencimento: '2027-02-30' })).status).toBe(400)
+    for (const errado of ['0206-01-10', '2206-01-10']) expect((await lancar({ vencimento: errado })).status).toBe(400)
     expect((await lancar({ planoFinanceiroId: '' })).status).toBe(400)
     expect((await lancar({ planoFinanceiroId: 'pr' })).status).toBe(400)
     expect((await lista()).planos).toEqual([{ id: 'ps', codigo: '2.3.1', nome: 'Contabilidade' }])

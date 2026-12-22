@@ -33,6 +33,7 @@ import {
   type GrupoVencimento,
   GRUPOS_VENCIMENTO,
   MAXIMO_DE_REPETICOES,
+  contaEditavel,
   contaEmAberto,
   contaParaForm,
   contaPassaNaBusca,
@@ -323,7 +324,14 @@ function ConteudoContasAPagar() {
     setConfirmExcluirAberto(false)
   }
 
-  const somenteLeitura = Boolean(editando && (editando.status !== 'aberto' || editando.origem !== 'manual'))
+  const somenteLeitura = Boolean(editando && !contaEditavel(editando))
+  const doDocumento = Boolean(editando && editando.origem !== 'manual')
+  // Transportadora ou prestador sem cadastro em Fornecedores: a conta continua no nome que veio do documento.
+  const nomeDoDocumento = doDocumento && !editando?.pessoaId ? editando?.pessoa?.nome : undefined
+  const pessoasDoForm = useMemo(() => {
+    const p = editando?.pessoaId ? editando.pessoa : null
+    return p && !fornecedores.some((f) => f.id === editando?.pessoaId) ? [{ id: String(editando?.pessoaId), nome: p.nome }, ...fornecedores] : fornecedores
+  }, [editando, fornecedores])
   const repete = !editando && repeticao.tipo !== 'unica'
 
   /** Conta parecida já lançada para o mesmo fornecedor: avisa, mas deixa gravar. */
@@ -343,7 +351,7 @@ function ConteudoContasAPagar() {
   }, [modalAberto, editando, form.pessoaId, form.numeroDocumento, form.valorTotal, form.vencimento, contas])
 
   async function gravar() {
-    const invalido = validarFormContaPagar(form)
+    const invalido = validarFormContaPagar(form, !!nomeDoDocumento)
     if (invalido) return setErroForm(invalido)
     const quantidade = Math.floor(Number(repeticao.quantidade))
     if (repete && !(quantidade >= 2 && quantidade <= MAXIMO_DE_REPETICOES)) return setErroForm(`A quantidade de parcelas ou de meses precisa ficar entre 2 e ${MAXIMO_DE_REPETICOES}.`)
@@ -677,12 +685,16 @@ function ConteudoContasAPagar() {
         descricao={
           editando
             ? somenteLeitura
-              ? editando.origem !== 'manual'
-                ? 'Esta conta veio de um documento do sistema: os dados só mudam pela origem. Anexos continuam liberados.'
-                : 'Esta conta já tem pagamento: estorne o pagamento para poder alterar os dados.'
+              ? editando.status === 'cancelado'
+                ? 'Esta conta está cancelada e não pode mais ser alterada.'
+                : contaEditavel({ ...editando, status: 'aberto' })
+                  ? 'Esta conta já tem pagamento: estorne o pagamento para poder alterar os dados.'
+                  : 'Esta conta veio de um documento do sistema: os dados só mudam pela origem. Anexos continuam liberados.'
               : criadaAgoraId === editando.id
                 ? 'Conta lançada. Se quiser, anexe o boleto ou a nota abaixo; depois é só fechar.'
-                : 'Altere os dados e grave.'
+                : doDocumento
+                  ? `Conta criada de ${editando.origem === 'cte' ? 'um CT-e' : 'uma NFS-e'}. Corrija o que estiver errado e grave.${editando.origem === 'cte' ? ' O frete no custo dos produtos não muda por aqui: para tirar a conta e o frete do custo, o Administrador usa “Não lançar” no quadro de CT-e, em Configurações › Integrações › Buscador de NF.' : ''}`
+                  : 'Altere os dados e grave.'
             : 'Informe quem, quanto e quando. O código é gerado ao gravar.'
         }
         largura="2xl"
@@ -707,7 +719,8 @@ function ConteudoContasAPagar() {
         <FormularioContaPagar
           form={form}
           aoMudar={setForm}
-          fornecedores={fornecedores}
+          fornecedores={pessoasDoForm}
+          nomeDoDocumento={nomeDoDocumento}
           planos={planos}
           hoje={hoje}
           somenteLeitura={somenteLeitura || (!podeEditar && Boolean(editando))}

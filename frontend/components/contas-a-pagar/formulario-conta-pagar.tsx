@@ -39,6 +39,8 @@ type Props = {
   aviso?: string | null
   /** Id da conta gravada — necessário para anexar. */
   contaId?: string | null
+  /** Nome que veio do documento (CT-e ou NFS-e) quando a pessoa não está no cadastro. */
+  nomeDoDocumento?: string
   /** Só na conta nova: parcelar ou repetir todo mês. */
   repeticao?: RepeticaoDoForm
   aoMudarRepeticao?: (proxima: RepeticaoDoForm) => void
@@ -76,6 +78,7 @@ export function FormularioContaPagar({
   erro,
   aviso,
   contaId = null,
+  nomeDoDocumento,
   repeticao,
   aoMudarRepeticao,
 }: Props) {
@@ -121,10 +124,10 @@ export function FormularioContaPagar({
             valor={form.pessoaId}
             aoMudar={(pessoaId) => patch({ pessoaId })}
             disabled={somenteLeitura}
-            obrigatorio={!ehTributo}
-            permitirVazio={ehTributo}
-            rotuloVazio="Sem fornecedor"
-            placeholder="Digite para buscar o fornecedor..."
+            obrigatorio={!ehTributo && !nomeDoDocumento}
+            permitirVazio={ehTributo || !!nomeDoDocumento}
+            rotuloVazio={nomeDoDocumento ? `${nomeDoDocumento} (sem cadastro)` : 'Sem fornecedor'}
+            placeholder={nomeDoDocumento ? `${nomeDoDocumento} (sem cadastro)` : 'Digite para buscar o fornecedor...'}
           />
         </div>
 

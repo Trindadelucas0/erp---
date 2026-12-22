@@ -9,6 +9,7 @@ import { COR_DO_GRUPO } from '@/components/contas-a-pagar/regua-vencimentos'
 import {
   type ContaPagarBaixaItem,
   type ContaPagarLista,
+  contaEditavel,
   contaEmAberto,
   diasDoVencimento,
   formatarDataBr,
@@ -130,7 +131,7 @@ export function FichaContaPagar({ conta, hoje, podePagar, podeEstornar, podeEdit
           {(aberta && podePagar) || podeEditar ? (
             <div className="mt-4 flex flex-wrap gap-2">
               {aberta && podePagar && <Button type="button" name="pagar-esta-conta" onClick={() => aoPagar(conta)}>Pagar esta conta</Button>}
-              {podeEditar && <Button type="button" variant="outline" name="editar-conta" onClick={() => aoEditar(conta)}>{conta.status === 'aberto' && conta.origem === 'manual' ? 'Editar' : 'Ver cadastro'}</Button>}
+              {podeEditar && <Button type="button" variant="outline" name="editar-conta" onClick={() => aoEditar(conta)}>{contaEditavel(conta) ? 'Editar' : 'Ver cadastro'}</Button>}
             </div>
           ) : null}
 

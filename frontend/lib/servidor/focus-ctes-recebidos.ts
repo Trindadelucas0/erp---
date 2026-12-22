@@ -5,6 +5,10 @@
  *   POST /focus-nfe/recebidas/ctes          → { ligada, desde }
  *   POST /focus-nfe/recebidas/ctes/buscar   → antecipa a busca (o servidor já consulta sozinho)
  *   POST /focus-nfe/recebidas/ctes/{id}/vencimento → { vencimento } do frete, quando o CT-e não traz a cobrança
+ *   POST /focus-nfe/recebidas/ctes/{id}/lancar     → { soCusto } lança um CT-e em dúvida (soCusto: a conta já existe)
+ *   POST /focus-nfe/recebidas/ctes/{id}/nao-lancar → { motivo } não lança; se já lançou, desfaz
+ *   POST /focus-nfe/recebidas/ctes/{id}/conferido  → { motivo } alerta já visto, fica como está
+ *   POST /focus-nfe/recebidas/ctes/{id}/reabrir    → apaga a decisão
  *   Tudo aqui é só do Administrador.
  *
  * Só interessa o frete de compra pago pela empresa (FOB). A lista da Focus não diz quem paga nem qual é
@@ -17,10 +21,10 @@
  * (regras em lib/servidor/frete-cte.ts). Usa o token de produção da busca de
  * notas, só para consultar: nenhum evento é registrado na SEFAZ.
  */
-import { alterarBanco, colecao, lerBanco, type Banco, type Registro } from '@/lib/servidor/banco-json'
-import { criarBusca, falha, type Resposta } from '@/lib/servidor/focus-busca'
-import { cnpjDaEmpresa, dataValida } from '@/lib/servidor/focus-notas-recebidas'
-import { classificar, lancarFrete, lerXmlCte, motivoSemCte, notasFobSemCte, notasPorChave, numeroDaChave, situacaoDoLancamento, temFreteALancar, valorDoCte, type CteDaFocus, type CteLido, type SituacaoCte } from '@/lib/servidor/frete-cte'
+import { alterarBanco, lerBanco, type Banco } from '@/lib/servidor/banco-json'
+import { criarBusca, erroDoVencimento, falha, type Resposta } from '@/lib/servidor/focus-busca'
+import { cnpjDaEmpresa } from '@/lib/servidor/focus-notas-recebidas'
+import { classificar, contextoDosCtes, desfazerFrete, lancarFrete, lerXmlCte, motivoSemCte, notasFobSemCte, numeroDaChave, situacaoDoLancamento, temFreteALancar, valorDoCte, type ContextoDosCtes, type CteDaFocus, type CteLido, type DecisaoDoCte, type SituacaoCte } from '@/lib/servidor/frete-cte'
 
 const busca = criarBusca<CteLido>({
   id: 'ctes',
@@ -38,6 +42,7 @@ const busca = criarBusca<CteLido>({
 })
 const guardados = (banco: Banco) => busca.guardados(banco) as CteDaFocus[]
 const doPeriodo = (banco: Banco) => busca.doPeriodo(banco) as CteDaFocus[]
+const contextoDe = (banco: Banco) => contextoDosCtes(banco, cnpjDaEmpresa(banco))
 
 export const buscarCtes = busca.buscar
 export const buscarCtesSeChegouAHora = busca.buscarSeChegouAHora
@@ -46,80 +51,100 @@ export const ligarBuscaDeCtes = busca.ligarRelogio
 // ─── Tela ────────────────────────────────────────────────────────────────────
 
 const LIMITE_NA_TELA = 200
-/** vencimento = a mercadoria entrou, mas falta a data para criar a conta a pagar. */
-type SituacaoNaTela = SituacaoCte | 'vencimento'
-const ORDEM: SituacaoNaTela[] = ['vencimento', 'conferir', 'aguardando', 'lendo', 'vinculado', 'ignorado']
+/** CT-e esperando a NF-e há mais tempo que isto vira pendência: a nota pode nunca chegar. */
+const DIAS_DE_ESPERA = 15
+/** vencimento = a mercadoria entrou, mas falta a data para criar a conta a pagar · resolvido = alguém decidiu não lançar ou manter. */
+type SituacaoNaTela = SituacaoCte | 'vencimento' | 'resolvido'
+const ORDEM: SituacaoNaTela[] = ['vencimento', 'conferir', 'aguardando', 'lendo', 'vinculado', 'resolvido', 'ignorado']
+
+const dataBr = (iso: string) => iso.slice(0, 10).split('-').reverse().join('/')
+const assinatura = (d: DecisaoDoCte) => `${d.motivo} (${d.por}, ${dataBr(d.em)})`
 
 /** Situação do CT-e com o que já foi lançado por ele. */
-function analisar(banco: Banco, cte: CteDaFocus, notas: Map<string, Registro>, cnpj: string) {
-  const base = classificar(cte, notas, cnpj)
-  const registros = cte.lido?.chavesNfe.flatMap((c) => notas.get(c) ?? []) ?? []
-  const { contas, partes, faltaVencimento } = situacaoDoLancamento(banco, cte, registros)
-  const lancado = contas.length > 0 || partes.length > 0
-  const codigos = [...new Set([...contas.map((c) => String(c.codigo)), ...partes.flatMap((p) => p.frete.contas)])]
+function analisar(cte: CteDaFocus, ctx: ContextoDosCtes) {
+  const base = classificar(cte, ctx)
+  const { contas, contasExcluidas, contasAMao, partes, lancado, faltaVencimento } = situacaoDoLancamento(cte, ctx)
+  const decisao = cte.decisao
   let situacao: SituacaoNaTela = base.situacao
   let explicacao = base.explicacao
-  if (lancado && base.situacao !== 'vinculado') {
+  let demorado = false
+  /** O custo já tem o frete, mas a conta a pagar ainda não nasceu: ainda dá para decidir. */
+  const soFaltaConta = lancado && !contas.length && !contasExcluidas.length && !contasAMao.length
+  if (decisao?.tipo === 'nao_lancar') {
+    situacao = 'resolvido'
+    explicacao = `Não lançar: ${assinatura(decisao)}.`
+  } else if (decisao?.tipo === 'conferido' && lancado && decisao.explicacao === base.explicacao) {
+    situacao = 'resolvido'
+    explicacao += ` Já conferido, ficou como estava: ${assinatura(decisao)}.`
+  } else if (soFaltaConta && base.duvidas.length) {
+    explicacao += ' O frete já está no custo dos produtos: falta decidir a conta a pagar.'
+  } else if (lancado && base.situacao !== 'vinculado') {
     situacao = 'conferir'
-    explicacao += ` Atenção: o frete já tinha sido lançado${codigos.length ? ` (${codigos.join(', ')})` : ''}. Confira a conta a pagar e o custo dos produtos: o sistema não desfaz sozinho.`
+    explicacao += ` Atenção: o frete já tinha sido lançado${contas.length ? ` (${contas.join(', ')})` : ''}. Use “Não lançar” para cancelar a conta e tirar o frete do custo.`
   } else if (base.situacao === 'vinculado') {
     if (faltaVencimento) {
       situacao = 'vencimento'
       explicacao += ' O CT-e não traz o vencimento: informe a data para criar a conta a pagar.'
     } else if (!lancado) explicacao += ' O custo e a conta a pagar são lançados sozinhos depois da entrada da mercadoria.'
+  } else if (base.situacao === 'aguardando') {
+    demorado = Date.now() - Date.parse(String(cte.dataEmissao ?? '')) > DIAS_DE_ESPERA * 86_400_000
+    if (demorado) explicacao += ` Já faz mais de ${DIAS_DE_ESPERA} dias: importe a nota, ou use “Não lançar” se ela não vier.`
   }
   return {
     situacao,
     explicacao,
+    demorado,
+    lancado,
+    podeLancar: situacao === 'conferir' && (!lancado || soFaltaConta) && base.duvidas.length > 0,
+    /** A conta já existe, lançada à mão: dá para pôr só no custo. */
+    parecidas: situacao === 'conferir' ? base.parecidas.map((c) => String(c.codigo)) : [],
     notas: base.notas,
-    contas: codigos,
+    contas,
+    contasExcluidas,
+    contasAMao,
     custos: partes.map(({ nota, frete }) => ({ nota, valor: frete.valor, noCusto: frete.noCusto, foraDoCusto: frete.foraDoCusto, motivoFora: frete.motivoFora })),
   }
 }
 
-/** CT-e esperando a data de vencimento (para as Pendências do Administrador). */
-export function ctesSemVencimento(banco: Banco) {
+/** CT-e que esperam o Administrador (para as Pendências): sem vencimento, para conferir ou esperando a nota há muito tempo. */
+export function ctesParaResolver(banco: Banco) {
   if (!busca.ligada(banco) || !guardados(banco).length) return []
-  const notas = notasPorChave(banco)
-  const cnpj = cnpjDaEmpresa(banco)
-  // As Pendências perguntam a toda hora: descarta antes, sem reler nota, o que já tem conta ou não é da empresa.
-  const comConta = new Set(colecao(banco, 'contasAPagar').filter((c) => c.origem === 'cte').map((c) => c.origemId))
-  return doPeriodo(banco)
-    .filter((x) => x.lido?.tomadorDocumento === cnpj && !comConta.has(x.id) && analisar(banco, x, notas, cnpj).situacao === 'vencimento')
-    .map((x) => ({ id: x.id, numero: x.lido?.numero ?? '', transportadoraNome: x.transportadoraNome, valor: valorDoCte(x) }))
+  const ctx = contextoDe(banco)
+  return doPeriodo(banco).flatMap((x) => {
+    const { situacao, explicacao, demorado } = analisar(x, ctx)
+    if (situacao !== 'vencimento' && situacao !== 'conferir' && !demorado) return []
+    return [{ id: x.id, numero: x.lido?.numero || numeroDaChave(x.chave), transportadoraNome: x.transportadoraNome, valor: x.lido ? valorDoCte(x) : x.valorTotal, faltaVencimento: situacao === 'vencimento', explicacao }]
+  })
 }
 
 /** Lança no custo e no contas a pagar os fretes de notas que já entraram. */
 function lancarFretes(banco: Banco) {
   if (!busca.ligada(banco)) return
-  const notas = notasPorChave(banco)
-  const cnpj = cnpjDaEmpresa(banco)
-  for (const x of doPeriodo(banco)) lancarFrete(banco, x, notas, cnpj)
+  const ctx = contextoDe(banco)
+  for (const x of doPeriodo(banco)) lancarFrete(banco, x, ctx)
 }
 
 export async function lancarFretesPendentes(): Promise<void> {
   // Quase sempre não há nada a lançar: aí o arquivo de dados não é regravado.
   const banco = await lerBanco()
   if (!busca.ligada(banco) || !guardados(banco).some((x) => x.lido)) return
-  const notas = notasPorChave(banco)
-  const cnpj = cnpjDaEmpresa(banco)
-  if (doPeriodo(banco).some((x) => temFreteALancar(banco, x, notas, cnpj))) await alterarBanco((b) => lancarFretes(b))
+  const ctx = contextoDe(banco)
+  if (doPeriodo(banco).some((x) => temFreteALancar(x, ctx))) await alterarBanco((b) => lancarFretes(b))
 }
 
 function paraTela(banco: Banco) {
-  const notas = notasPorChave(banco)
-  const cnpj = cnpjDaEmpresa(banco)
-  const totais: Record<SituacaoNaTela, number> = { vencimento: 0, conferir: 0, aguardando: 0, lendo: 0, vinculado: 0, ignorado: 0 }
+  const ctx = contextoDe(banco)
+  const totais = Object.fromEntries(ORDEM.map((s) => [s, 0])) as Record<SituacaoNaTela, number>
   const lista = doPeriodo(banco)
     .map((x) => {
-      const analise = analisar(banco, x, notas, cnpj)
+      const analise = analisar(x, ctx)
       totais[analise.situacao]++
       return {
         id: x.id,
         chave: x.chave,
         numero: x.lido?.numero || numeroDaChave(x.chave),
         transportadoraNome: x.transportadoraNome,
-        valor: valorDoCte(x) || x.valorTotal,
+        valor: x.lido ? valorDoCte(x) : x.valorTotal,
         dataEmissao: x.dataEmissao,
         ...analise,
       }
@@ -138,18 +163,72 @@ function paraTela(banco: Banco) {
 
 // ─── Rotas ───────────────────────────────────────────────────────────────────
 
-async function informarVencimento(id: string, corpo: Record<string, unknown>, quem: string): Promise<Resposta> {
-  const vencimento = String(corpo.vencimento ?? '').trim()
-  if (!dataValida(vencimento)) return falha('Informe o vencimento do frete.')
+const ACOES = ['vencimento', 'lancar', 'nao-lancar', 'conferido', 'reabrir']
+
+/** O que o Administrador decide sobre um CT-e. */
+async function decidir(id: string, acao: string, corpo: Record<string, unknown>, nome: string): Promise<Resposta> {
+  const quem = nome || 'Administrador'
   return alterarBanco((b): Resposta => {
     const cte = guardados(b).find((x) => x.id === id)
     if (!cte) return falha('CT-e não encontrado.', 404)
-    if (!busca.ligada(b)) return falha('A busca de CT-e está desligada: ligue para lançar o frete.', 409)
-    if (analisar(b, cte, notasPorChave(b), cnpjDaEmpresa(b)).situacao !== 'vencimento') return falha('Este CT-e não está esperando vencimento. Atualize a página.', 409)
-    cte.vencimentoInformado = vencimento
-    cte.vencimentoInformadoPor = quem
+    const numero = cte.lido?.numero || numeroDaChave(cte.chave)
+    const ctx = contextoDe(b)
+    const atual = analisar(cte, ctx)
+    const pronto = (mensagem: string): Resposta => ({ corpo: { ...paraTela(b), mensagem } })
+    const mudou = () => falha('A situação deste CT-e mudou. Atualize a página.', 409)
+    if ((acao === 'vencimento' || acao === 'lancar') && !busca.ligada(b)) return falha('A busca de CT-e está desligada: ligue para lançar o frete.', 409)
+
+    if (acao === 'vencimento') {
+      if (atual.situacao !== 'vencimento') return falha('Este CT-e não está esperando vencimento. Atualize a página.', 409)
+      const vencimento = String(corpo.vencimento ?? '').trim()
+      const errado = erroDoVencimento(vencimento, cte.lido?.emitidoEm ?? cte.dataEmissao)
+      if (errado) return falha(errado)
+      cte.vencimentoInformado = vencimento
+      cte.vencimentoInformadoPor = quem
+      lancarFretes(b)
+      return pronto(`Conta a pagar do CT-e ${numero} criada com vencimento em ${dataBr(vencimento)}.`)
+    }
+    if (acao === 'lancar') {
+      if (!atual.podeLancar) return mudou()
+      const { duvidas, parecidas } = classificar(cte, ctx)
+      const soCusto = corpo.soCusto === true
+      if (soCusto && !parecidas.length) return mudou()
+      cte.decisao = { tipo: soCusto ? 'so_custo' : 'lancar', motivo: '', por: quem, em: new Date().toISOString(), duvidas, ...(soCusto ? { contaIds: parecidas.map((c) => String(c.id)) } : {}) }
+      lancarFretes(b)
+      const depois = analisar(cte, contextoDe(b))
+      if (depois.situacao === 'vencimento') return pronto(`CT-e ${numero} confirmado. Falta informar o vencimento para criar a conta a pagar.`)
+      if (!depois.lancado) return pronto(`CT-e ${numero} confirmado: é lançado sozinho quando a mercadoria entrar.`)
+      return pronto(soCusto ? `Frete do CT-e ${numero} lançado só no custo. A conta a pagar é a ${depois.contasAMao.join(', ')}.` : `Frete do CT-e ${numero} lançado. Conta a pagar: ${depois.contas.join(', ')}.`)
+    }
+    if (acao === 'reabrir') {
+      if (atual.situacao !== 'resolvido') return mudou()
+      delete cte.decisao
+      lancarFretes(b)
+      return pronto(`O CT-e ${numero} voltou para a lista.`)
+    }
+
+    const motivo = String(corpo.motivo ?? '').trim().slice(0, 300)
+    if (motivo.length < 5) return falha('Escreva o motivo.')
+    const decisao = { motivo, por: quem, em: new Date().toISOString() }
+    if (acao === 'conferido') {
+      if (atual.situacao !== 'conferir' || !atual.lancado) return mudou()
+      cte.decisao = { ...cte.decisao, ...decisao, tipo: 'conferido', explicacao: classificar(cte, ctx).explicacao }
+      return pronto(`CT-e ${numero} marcado como conferido. Nada foi mudado na conta nem no custo.`)
+    }
+    if (atual.situacao === 'resolvido' || (atual.situacao === 'ignorado' && !atual.lancado)) return mudou()
+    const desfeito = desfazerFrete(b, cte, ctx, motivo, quem)
+    if ('erro' in desfeito) return falha(desfeito.erro, 409)
+    cte.decisao = { tipo: 'nao_lancar', ...decisao }
+    // Se voltar para a lista, a data é pedida de novo: a antiga pode ser o erro.
+    delete cte.vencimentoInformado
+    delete cte.vencimentoInformadoPor
+    // Um CT-e que substitui este podia estar esperando.
     lancarFretes(b)
-    return { corpo: { ...paraTela(b), mensagem: `Conta a pagar do CT-e ${cte.lido?.numero ?? ''} criada com vencimento em ${vencimento.split('-').reverse().join('/')}.` } }
+    if (!atual.lancado) return pronto(`CT-e ${numero} marcado para não lançar.`)
+    return pronto(
+      `Lançamento do CT-e ${numero} desfeito${desfeito.canceladas.length ? `: conta ${desfeito.canceladas.join(', ')} cancelada` : ''}.` +
+        (desfeito.conferir.length ? ` O custo destes produtos mudou depois e não voltou sozinho, confira no cadastro: ${desfeito.conferir.join('; ')}.` : ' O custo dos produtos voltou ao que era antes do frete.')
+    )
   })
 }
 
@@ -158,6 +237,6 @@ export async function tratarBuscaDeCtes(metodo: string, segmentos: string[], cor
   const daBusca = await busca.tratar(metodo, segmentos, corpo, ehAdmin, paraTela)
   if (daBusca) return daBusca
   if (segmentos[0] !== 'focus-nfe' || segmentos[1] !== 'recebidas' || segmentos[2] !== 'ctes') return null
-  if (segmentos[3] && segmentos[4] === 'vencimento' && metodo === 'POST') return informarVencimento(segmentos[3], corpo, quem)
+  if (segmentos[3] && ACOES.includes(segmentos[4] ?? '') && metodo === 'POST') return decidir(segmentos[3], segmentos[4], corpo, quem)
   return falha('Rota da busca de CT-e não encontrada.', 404)
 }

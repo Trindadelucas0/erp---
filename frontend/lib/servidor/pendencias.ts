@@ -13,7 +13,7 @@ import { destinoDaNota } from '@/lib/servidor/destino-nota'
 import { idDoPedidoDeVenda, pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
 import { ajustesInventarioPendentes, configEnderecos, faltaDestino } from '@/lib/servidor/estoque-enderecos'
 import { planoCiclico } from '@/lib/servidor/wms-operacoes'
-import { ctesSemVencimento } from '@/lib/servidor/focus-ctes-recebidos'
+import { ctesParaResolver } from '@/lib/servidor/focus-ctes-recebidos'
 import { notasServicoPendentes } from '@/lib/servidor/notas-servico'
 import { agendaDoMes, competenciaDe } from '@/lib/servidor/recorrencias-financeiras'
 import type { ItemPendencia, SetorPendencia } from '@/lib/pendencias'
@@ -75,15 +75,15 @@ function servicos(banco: Banco, itens: PendenciaDoServidor[]) {
   })
 }
 
-/** Frete de mercadoria que já entrou, sem a data para criar a conta a pagar. Sem tela na lista: só o Administrador vê e resolve. */
+/** CT-e que o sistema não consegue lançar sozinho. Sem tela na lista: só o Administrador vê e resolve. */
 function fretes(banco: Banco, itens: PendenciaDoServidor[]) {
-  for (const cte of ctesSemVencimento(banco)) {
+  for (const cte of ctesParaResolver(banco)) {
     itens.push({
-      id: `frete-vencimento-${cte.id}`,
-      tipo: 'frete_vencimento',
+      id: `frete-${cte.faltaVencimento ? 'vencimento' : 'conferir'}-${cte.id}`,
+      tipo: cte.faltaVencimento ? 'frete_vencimento' : 'frete_conferir',
       urgencia: 'hoje',
       titulo: `CT-e ${cte.numero} · ${cte.transportadoraNome}`,
-      descricao: `Frete de ${moeda(cte.valor)}: informe o vencimento para criar a conta a pagar.`,
+      descricao: cte.faltaVencimento ? `Frete de ${moeda(cte.valor)}: informe o vencimento para criar a conta a pagar.` : `Frete de ${moeda(cte.valor)}. ${cte.explicacao}`,
       href: '/configuracoes?aba=integracoes&secao=buscador',
       setor: 'financeiro',
       telas: [],

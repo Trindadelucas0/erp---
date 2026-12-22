@@ -16,7 +16,7 @@
 import { planoEhDespesa, planoEhSubgrupo, type PlanoCatalogo } from '@/lib/plano-financeiro'
 import { alterarBanco, colecao, lerBanco, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { novaConta, proximoCodigo } from '@/lib/servidor/financeiro-vendas'
-import { criarBusca, falha, type DocumentoDaFocus, type Resposta } from '@/lib/servidor/focus-busca'
+import { criarBusca, erroDoVencimento, falha, type DocumentoDaFocus, type Resposta } from '@/lib/servidor/focus-busca'
 import { cnpjDaEmpresa, dataValida } from '@/lib/servidor/focus-notas-recebidas'
 import { recorrenciaDaNota, vencimentoDaRecorrencia } from '@/lib/servidor/recorrencias-financeiras'
 import { blocos, documento, tag } from '@/lib/servidor/xml-fiscal'
@@ -124,7 +124,7 @@ function classificar(nota: NotaServico, conta: Registro | undefined, cnpjEmpresa
   const invalida = nota.situacao.startsWith('cancel') ? 'Cancelada pelo prestador.' : nota.situacao.startsWith('subst') ? 'Substituída por outra nota do prestador.' : ''
   // Já vista por alguém (ex.: a conta estava paga e o prestador vai devolver): o alerta sai da lista.
   if (invalida && conta && nota.dispensada) return { situacao: 'fora', explicacao: `${invalida} A conta ${conta.codigo} já foi conferida: ${nota.dispensada.motivo} (${nota.dispensada.por}, ${dataBr(nota.dispensada.em)}).` }
-  if (invalida && conta) return { situacao: 'conferir', explicacao: `${invalida} Atenção: a conta a pagar ${conta.codigo} já tinha sido criada. Confira e cancele a conta, se for o caso.` }
+  if (invalida && conta) return { situacao: 'conferir', explicacao: `${invalida} Atenção: a conta a pagar ${conta.codigo} já tinha sido criada. Se ela não é mais devida, o Administrador exclui em Contas a pagar (Editar › Excluir); se já foi paga, estorne antes ou marque como conferida.` }
   if (invalida) return { situacao: 'fora', explicacao: invalida }
   if (conta) return { situacao: 'lancada', explicacao: `Conta a pagar ${conta.codigo}, vencimento ${dataBr(conta.vencimento)}.` }
   if (nota.dispensada) return { situacao: 'dispensada', explicacao: `Não lançar: ${nota.dispensada.motivo} (${nota.dispensada.por}, ${dataBr(nota.dispensada.em)}).` }
@@ -242,7 +242,9 @@ export function notasServicoPendentes(banco: Banco): number {
 
 function lancar(banco: Banco, nota: NotaServico, lido: NfseLida, corpo: Record<string, unknown>, quem: string): Resposta {
   const vencimento = String(corpo.vencimento ?? '').trim()
-  if (!dataValida(vencimento)) return falha('Informe o vencimento.')
+  // A nota pode sair depois do serviço já vencido, mas não por muito tempo.
+  const errado = erroDoVencimento(vencimento, lido.emitidaEm ?? nota.dataEmissao, 90)
+  if (errado) return falha(errado)
   const planoId = String(corpo.planoFinanceiroId ?? '').trim()
   const plano = planoId ? planosDeDespesa(banco).find((p) => p.id === planoId) : undefined
   if (!plano) return falha('Escolha o plano financeiro (de despesa).')
