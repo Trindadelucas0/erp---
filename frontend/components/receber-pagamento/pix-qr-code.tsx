@@ -125,7 +125,7 @@ function usePixQrCode(orcamentoId: string, aoMudar: (pix: PixDoCaixa | null) => 
     setErro('')
     setCopiado(false)
     try {
-      const { data } = await clienteHttp.post<{ pix: PixDoCaixa }>('/receber-pagamento/pix', doVendedor ? { orcamentoId, origem: 'vendedor', ...(valor != null ? { valor } : {}) } : { orcamentoId })
+      const { data } = await clienteHttp.post<{ pix: PixDoCaixa }>('/receber-pagamento/pix', { orcamentoId, ...(doVendedor ? { origem: 'vendedor' } : {}), ...(valor != null ? { valor } : {}) })
       guardar(data.pix)
     } catch (falha) {
       setErro(extrairMensagemApi(falha, 'Não foi possível gerar o QR Code do Pix.'))
