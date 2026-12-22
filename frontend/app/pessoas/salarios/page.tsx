@@ -7,6 +7,7 @@
  */
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { Trash2 } from 'lucide-react'
+import { ModalConfirmacao } from '@/components/compartilhado/modal-confirmacao'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { LinhaTabelaClicavel } from '@/components/compartilhado/linha-tabela-clicavel'
 import { Abas } from '@/components/ui/abas'
@@ -279,14 +280,20 @@ function AbaRegrasSalario({
     }
   }
 
+  const [confirmandoExclusao, setConfirmandoExclusao] = useState(false)
+
   async function excluir() {
     if (!idEdicao) return
+    setConfirmandoExclusao(false)
     setSalvando(true)
+    setErro('')
     try {
       await clienteHttp.delete(`/regras-salario/${idEdicao}`)
       setAberto(false)
       aoMensagem(`Regra ${form.nome} excluída.`)
       await regras.recarregar()
+    } catch (err) {
+      setErro(mensagemDeErroApi(err, 'Não foi possível excluir a regra.'))
     } finally {
       setSalvando(false)
     }
@@ -296,6 +303,15 @@ function AbaRegrasSalario({
 
   return (
     <>
+      <ModalConfirmacao
+        aberto={confirmandoExclusao}
+        titulo="Excluir esta regra de salário?"
+        mensagem={`Os cargos da regra ${form.nome} ficam sem salário no contracheque, no contrato de trabalho e nas férias até entrarem em outra regra.`}
+        textoConfirmar="Excluir a regra"
+        textoCancelar="Voltar"
+        aoConfirmar={() => void excluir()}
+        aoCancelar={() => setConfirmandoExclusao(false)}
+      />
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
           Uma regra pode valer para vários cargos (cada cargo fica em uma regra só). É aqui, e só aqui, que ficam o salário e os adicionais de cada cargo: o
@@ -339,7 +355,7 @@ function AbaRegrasSalario({
         rodape={
           <>
             {idEdicao && (
-              <Button type="button" variant="outline" className="mr-auto text-destructive" onClick={excluir} disabled={salvando}>
+              <Button type="button" variant="outline" className="mr-auto text-destructive" name="excluir-regra" onClick={() => setConfirmandoExclusao(true)} disabled={salvando}>
                 Excluir regra
               </Button>
             )}

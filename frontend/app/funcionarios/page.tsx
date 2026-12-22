@@ -26,6 +26,7 @@ import { mesclarTexto } from '@/lib/mesclar-pre-preenchimento'
 import { cn } from '@/lib/utils'
 import { Aviso, SelectNativo } from '@/components/pessoas/comum'
 import { ExcecoesDaPessoa } from '@/components/pessoas/excecoes-pessoa'
+import { useConfirmarSaida } from '@/hooks/use-confirmar-saida'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
 import { ListaDadosBancarios, dadosBancarioApiParaForm, type DadosBancarioForm } from '@/components/clientes/lista-dados-bancarios'
 import { ROTULO_SITUACAO_ACESSO, situacaoAcesso } from '@/lib/acessos'
@@ -151,6 +152,11 @@ function ConteudoDaPaginaDeFuncionarios() {
   const erroContas = useMemo(() => erroDasContasBancarias(contas), [contas])
   const [linhasVt, setLinhasVt] = useState<LinhaTransporte[]>([])
 
+  // O que estava na tela ao abrir: sair com algo diferente pede confirmação.
+  const [inicial, setInicial] = useState<{ form: FormFuncionario; contas: DadosBancarioForm[] }>({ form: FORM_FUNCIONARIO_VAZIO, contas: [] })
+  // CPF não muda depois do cadastro; o cadastro antigo que veio sem CPF pode receber um.
+  const cpfTravado = idEmEdicao !== null && normalizarCpf(inicial.form.cpf).length > 0
+
   const formRef = useRef(form)
   formRef.current = form
   const modoEdicaoRef = useRef(false)
@@ -241,13 +247,15 @@ function ConteudoDaPaginaDeFuncionarios() {
   function abrirNovo(externo = false) {
     resetarConsulta()
     setIdEmEdicao(null)
-    setForm({
+    const novo = {
       ...FORM_FUNCIONARIO_VAZIO,
       externo,
       acessoHabilitado: externo,
       empresaIds: empresas.length === 1 ? [empresas[0].id] : [],
-    })
+    }
+    setForm(novo)
     setContas([])
+    setInicial({ form: novo, contas: [] })
     setContasMudaram(false)
     setTocados(new Set())
     setTentouSalvar(false)
@@ -259,9 +267,12 @@ function ConteudoDaPaginaDeFuncionarios() {
   function abrirEdicao(f: Funcionario) {
     resetarConsulta()
     setIdEmEdicao(f.id)
-    setForm(funcionarioParaForm(f))
+    const formSalvo = funcionarioParaForm(f)
     const contasApi = (f as Funcionario & { dadosBancarios?: ContaApi[] }).dadosBancarios ?? []
-    setContas(contasApi.map((c) => dadosBancarioApiParaForm(c, f.nome, f.cpf ? mascaraCpf(f.cpf) : '')))
+    const contasSalvas = contasApi.map((c) => dadosBancarioApiParaForm(c, f.nome, f.cpf ? mascaraCpf(f.cpf) : ''))
+    setForm(formSalvo)
+    setContas(contasSalvas)
+    setInicial({ form: formSalvo, contas: contasSalvas })
     setContasMudaram(false)
     setTocados(new Set())
     setTentouSalvar(false)
@@ -270,9 +281,12 @@ function ConteudoDaPaginaDeFuncionarios() {
     setModalAberto(true)
   }
 
+  const atual = useMemo(() => ({ form, contas }), [form, contas])
+  const { solicitarFechar, dialogoConfirmacao } = useConfirmarSaida(atual, inicial, () => setModalAberto(false))
+
   function fecharModal() {
     if (salvando) return
-    setModalAberto(false)
+    solicitarFechar()
   }
 
   function alternarEmpresa(id: string) {
@@ -336,6 +350,7 @@ function ConteudoDaPaginaDeFuncionarios() {
 
   return (
     <div className="space-y-4">
+      {dialogoConfirmacao}
       {mensagem && (
         <p role="status" className="rounded-md border border-border bg-muted/50 px-3 py-2 text-sm text-foreground">
           ✓ {mensagem}
@@ -414,7 +429,7 @@ function ConteudoDaPaginaDeFuncionarios() {
                   autoComplete="off"
                   placeholder="000.000.000-00"
                   value={form.cpf}
-                  disabled={bloqueado || idEmEdicao !== null}
+                  disabled={bloqueado || cpfTravado}
                   onChange={(e) => {
                     setAviso(null)
                     set('cpf', mascaraCpf(e.target.value))
@@ -429,7 +444,9 @@ function ConteudoDaPaginaDeFuncionarios() {
                   <p className="mt-1 text-xs text-muted-foreground">Verificando CPF no sistema…</p>
                 )}
                 {idEmEdicao && (
-                  <p className="mt-1 text-xs text-muted-foreground">O CPF não pode ser alterado após o cadastro.</p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {cpfTravado ? 'O CPF não pode ser alterado após o cadastro.' : 'Cadastro antigo sem CPF: informe o CPF para poder salvar. Depois de salvo, ele não muda.'}
+                  </p>
                 )}
               </div>
               <InputPadrao

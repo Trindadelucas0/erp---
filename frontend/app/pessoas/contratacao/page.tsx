@@ -10,6 +10,7 @@
  * O CPF segue o cadastro compartilhado: se a pessoa já existe, os dados são reaproveitados.
  */
 import { FormEvent, useMemo, useRef, useState } from 'react'
+import { ModalConfirmacao } from '@/components/compartilhado/modal-confirmacao'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { LinhaTabelaClicavel } from '@/components/compartilhado/linha-tabela-clicavel'
 import { Abas } from '@/components/ui/abas'
@@ -278,14 +279,20 @@ function ConteudoContratacao() {
     }
   }
 
+  const [confirmandoCancelamento, setConfirmandoCancelamento] = useState(false)
+
   async function cancelarAdmissao() {
     if (!idEdicao) return setAberto(false)
+    setConfirmandoCancelamento(false)
     setSalvando(true)
+    setErro('')
     try {
       await clienteHttp.put(`/admissoes/${idEdicao}`, { status: 'cancelada' })
       setMensagem(`Admissão de ${form.nome || form.cpf} cancelada.`)
       setAberto(false)
       await admissoes.recarregar()
+    } catch (err) {
+      setErro(mensagemDeErroApi(err, 'Não foi possível cancelar a admissão.'))
     } finally {
       setSalvando(false)
     }
@@ -354,6 +361,15 @@ function ConteudoContratacao() {
 
   return (
     <div className="space-y-4">
+      <ModalConfirmacao
+        aberto={confirmandoCancelamento}
+        titulo="Cancelar esta admissão?"
+        mensagem={`A admissão de ${form.nome || form.cpf || 'sem nome'} será encerrada e o link do contratado para de funcionar. Não dá para voltar: seria preciso começar outra, com todos os documentos.`}
+        textoConfirmar="Cancelar a admissão"
+        textoCancelar="Voltar"
+        aoConfirmar={() => void cancelarAdmissao()}
+        aoCancelar={() => setConfirmandoCancelamento(false)}
+      />
       {mensagem && <Aviso tipo="sucesso">{mensagem}</Aviso>}
       <CardPadrao
         titulo="Contratação"
@@ -427,7 +443,7 @@ function ConteudoContratacao() {
           ) : (
             <>
               {idEdicao && (
-                <Button type="button" variant="outline" className="mr-auto text-destructive" name="cancelar-admissao" onClick={cancelarAdmissao} disabled={salvando}>
+                <Button type="button" variant="outline" className="mr-auto text-destructive" name="cancelar-admissao" onClick={() => setConfirmandoCancelamento(true)} disabled={salvando}>
                   Cancelar admissão
                 </Button>
               )}
