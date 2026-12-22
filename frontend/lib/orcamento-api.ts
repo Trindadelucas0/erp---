@@ -11,6 +11,7 @@ import {
 } from './orcamento-layout'
 import type { CalculoFreteSalvo } from './frete'
 import { exigeAgendamento } from './entrega-agendada'
+import type { CrmOrcamento } from './vendas/crm'
 
 export type EnderecoOrcamento = {
   cep: string
@@ -93,6 +94,8 @@ export type OrcamentoApi = {
     createdAt: string
     usuario: { id: string; name: string } | null
   }>
+  /** Negociação: contatos, etapas, preços atualizados, recebimentos cancelados. */
+  crm?: Partial<CrmOrcamento> | null
 }
 
 export type OrcamentoListaApi = {
@@ -151,6 +154,38 @@ export function orcamentoEmBranco(opcoes?: {
     pedidoVenda: null,
     historico: [],
     itens: [],
+  }
+}
+
+/** Número e validade que o servidor informa para o orçamento novo; o que já foi preenchido na tela fica. */
+export function comNumeroEValidade(atual: OrcamentoLayout, servidor: { numero: string; validadeOrcamentoDias: number }): OrcamentoLayout {
+  // Já tem número: foi salvo antes de a resposta chegar, e o número gravado é o que vale.
+  if (atual.numero) return atual
+  // Validade já mudada à mão (diferente da provisória) também fica.
+  const validade =
+    atual.validade === orcamentoEmBranco().validade ? orcamentoEmBranco({ validadeOrcamentoDias: servidor.validadeOrcamentoDias }).validade : atual.validade
+  return { ...atual, numero: servidor.numero ?? '', validade }
+}
+
+const semAcento = (v: string) => v.normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase()
+
+/**
+ * Endereço com o que a busca de CEP devolveu. CEP genérico (cidade pequena) vem sem rua e bairro:
+ * o que já estava digitado fica, a não ser que fosse o endereço de outra cidade.
+ */
+export function enderecoDoCep(
+  atual: EnderecoOrcamento,
+  dados: { street?: string | null; neighborhood?: string | null; city?: string | null; state?: string | null }
+): EnderecoOrcamento {
+  const cidade = dados.city ?? ''
+  const uf = dados.state ?? ''
+  const mesmaCidade = !atual.cidade.trim() || (semAcento(atual.cidade) === semAcento(cidade) && (!atual.uf || semAcento(atual.uf) === semAcento(uf)))
+  return {
+    ...atual,
+    logradouro: dados.street || (mesmaCidade ? atual.logradouro : ''),
+    bairro: dados.neighborhood || (mesmaCidade ? atual.bairro : ''),
+    cidade,
+    uf,
   }
 }
 
@@ -229,6 +264,18 @@ export function montarCorpoOrcamento(
   }
 }
 
+/** Histórico da tela: os registros da negociação, do mais novo para o mais antigo. */
+function historicoDoOrcamento(api: OrcamentoApi): OrcamentoLayout['historico'] {
+  const registros = (api.crm?.interacoes ?? []).map((i, n) => ({
+    id: `negociacao-${n}`,
+    acao: i.tipo,
+    descricao: i.texto,
+    createdAt: i.em,
+    usuario: i.por ? { id: '', name: i.por } : null,
+  }))
+  return [...(api.historico ?? []), ...registros].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+}
+
 export function deOrcamentoApi(api: OrcamentoApi): {
   orcamento: OrcamentoLayout
   endereco: EnderecoOrcamento
@@ -274,7 +321,7 @@ export function deOrcamentoApi(api: OrcamentoApi): {
       creditoUsado: Number(api.creditoUsado) || 0,
       calculoFrete: api.calculoFrete ?? null,
       pedidoVenda: api.pedidoVenda ?? null,
-      historico: api.historico ?? [],
+      historico: historicoDoOrcamento(api),
       itens,
     },
     endereco: api.endereco,

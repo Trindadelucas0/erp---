@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { InputPadrao } from '@/components/ui/input-padrao'
 import { textosContemTodosTermos } from '@/lib/normalizar-busca'
 import { formatarMoeda } from '@/lib/pedido-compra-shared'
+import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { clienteHttp } from '@/services/api'
 
 type Pedido = {
@@ -27,9 +28,15 @@ export function ModalCopiarPedido({
   const [pedidos, setPedidos] = useState<Pedido[]>([])
   const [busca, setBusca] = useState('')
   const [ocupado, setOcupado] = useState('')
+  const [erro, setErro] = useState('')
 
   useEffect(() => {
-    if (aberto) void clienteHttp.get<{ pedidos: Pedido[] }>('/pedidos-venda').then((r) => setPedidos(r.data.pedidos))
+    if (!aberto) return
+    setErro('')
+    clienteHttp
+      .get<{ pedidos: Pedido[] }>('/pedidos-venda')
+      .then((r) => setPedidos(r.data.pedidos))
+      .catch((falha: unknown) => setErro(extrairMensagemApi(falha, 'Não foi possível carregar os pedidos.')))
   }, [aberto])
   const filtrados = useMemo(
     () => pedidos.filter((p) => textosContemTodosTermos([p.numero, p.clienteNome], busca)),
@@ -51,7 +58,15 @@ export function ModalCopiarPedido({
               disabled={Boolean(ocupado)}
               onClick={async () => {
                 setOcupado(pedido.id)
-                try { await aoCopiar(pedido.id); aoFechar() } finally { setOcupado('') }
+                setErro('')
+                try {
+                  await aoCopiar(pedido.id)
+                  aoFechar()
+                } catch (falha) {
+                  setErro(extrairMensagemApi(falha, falha instanceof Error && falha.message ? falha.message : 'Não foi possível copiar o pedido.'))
+                } finally {
+                  setOcupado('')
+                }
               }}
             >
               <span><strong>{pedido.numero}</strong><br/><span className="text-xs text-muted-foreground">{pedido.clienteNome} · {pedido.quantidadeItens} itens</span></span>
@@ -60,6 +75,7 @@ export function ModalCopiarPedido({
           ))}
           {filtrados.length === 0 ? <p className="p-4 text-sm text-muted-foreground">Nenhum pedido encontrado.</p> : null}
         </div>
+        {erro ? <p id="copiar-pedido-erro" role="alert" className="text-sm font-medium text-destructive">{erro}</p> : null}
         <div className="flex justify-end"><Button type="button" variant="outline" onClick={aoFechar}>Cancelar</Button></div>
       </div>
     </div>

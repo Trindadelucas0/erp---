@@ -57,6 +57,8 @@ import {
   ENDERECO_ORCAMENTO_VAZIO,
   deOrcamentoApi,
   montarCorpoOrcamento,
+  comNumeroEValidade,
+  enderecoDoCep,
   orcamentoEmBranco,
   type EnderecoOrcamento,
   type OrcamentoApi,
@@ -64,6 +66,7 @@ import {
 import { mascaraCep } from '@/lib/documentos'
 import {
   MENSAGEM_CLIENTE_NAO_APROVADO,
+  MENSAGEM_CLIENTE_INATIVO,
   clienteLiberadoParaVenda,
   rotuloStatusAprovacao,
 } from '@/lib/status-cliente'
@@ -152,6 +155,7 @@ type ClienteLista = {
   cidade?: string | null
   estado?: string | null
   statusAprovacao?: string | null
+  ativo?: boolean | null
   enderecos?: EnderecoCadastroCliente[] | null
 }
 
@@ -604,18 +608,10 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
       .get<{ numero: string; validadeOrcamentoDias: number }>('/orcamentos/proximo-numero')
       .then(({ data }) => {
         if (cancelado) return
-        setOrcamento(
-          orcamentoEmBranco({
-            numeroPreview: data.numero,
-            validadeOrcamentoDias: data.validadeOrcamentoDias,
-            vendedorId: vendedorIdNovoOrcamento(perfil?.usuario),
-          })
-        )
+        // Só número e validade: em rede lenta a pessoa já pode ter escolhido cliente e itens.
+        setOrcamento((atual) => comNumeroEValidade(atual, data))
       })
-      .catch(() => {
-        if (cancelado) return
-        setOrcamento(orcamentoEmBranco({ vendedorId: vendedorIdNovoOrcamento(perfil?.usuario) }))
-      })
+      .catch(() => undefined)
     return () => {
       cancelado = true
     }
@@ -716,13 +712,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
         }
         cepConsultado.current = digitos
         setMensagemCep('')
-        setEndereco((atual) => ({
-          ...atual,
-          logradouro: dados.street ?? '',
-          bairro: dados.neighborhood ?? '',
-          cidade: dados.city ?? '',
-          uf: dados.state ?? '',
-        }))
+        setEndereco((atual) => enderecoDoCep(atual, dados))
       })
       .catch((erro: unknown) => {
         if (erro instanceof Error && erro.name === 'AbortError') return
@@ -788,9 +778,11 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     // Não entra no orçamento: cliente ainda em aprovação, ou PF quando os parâmetros não permitem.
     const motivo = !clienteLiberadoParaVenda(cliente.statusAprovacao)
       ? MENSAGEM_CLIENTE_NAO_APROVADO
-      : !parametrosVendas.permitirVendaPessoaFisica && ehPessoaFisica(cliente)
-        ? MENSAGEM_VENDA_PF_BLOQUEADA
-        : ''
+      : cliente.ativo === false
+        ? MENSAGEM_CLIENTE_INATIVO
+        : !parametrosVendas.permitirVendaPessoaFisica && ehPessoaFisica(cliente)
+          ? MENSAGEM_VENDA_PF_BLOQUEADA
+          : ''
     if (motivo) {
       setClienteRecusado({ nome: cliente.nome, motivo })
       mostrarAviso(motivo, true)
@@ -1039,11 +1031,12 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
     setOcupado(true)
     try {
       const gravado = await gravar()
-      const { data } = await clienteHttp.post<{ orcamento: OrcamentoApi }>(
+      const { data } = await clienteHttp.post<{ orcamento: OrcamentoApi; avisoCopia?: string | null }>(
         `/orcamentos/${gravado.id}/copiar-pedido`,
         { pedidoVendaId }
       )
       aplicarGravado(data.orcamento)
+      if (data.avisoCopia) mostrarAviso(data.avisoCopia)
     } catch (erro) {
       avisoSeNaoValidacao(erro, 'Não foi possível copiar o pedido.')
       throw erro
@@ -1570,6 +1563,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                     aoEscolher={escolherCliente}
                     avisos={(cliente) => [
                       ...(!clienteLiberadoParaVenda(cliente.statusAprovacao) ? [`Não aprovado: ${rotuloStatusAprovacao(cliente.statusAprovacao)}`] : []),
+                      ...(cliente.ativo === false ? ['Inativo no cadastro'] : []),
                       ...(!parametrosVendas.permitirVendaPessoaFisica && ehPessoaFisica(cliente) ? ['Pessoa física: venda não permitida'] : []),
                     ]}
                   />
