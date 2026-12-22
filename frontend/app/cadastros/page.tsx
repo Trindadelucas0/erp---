@@ -181,7 +181,8 @@ function ConteudoDaPaginaDeCadastros() {
   const { estaAutenticado, carregando: carregandoSessao } = useSessaoDoUsuario()
   const podeCriar = usePermissao('cadastros:create')
   const podeEditar = usePermissao('cadastros:edit')
-  const podeDesativar = usePermissao('cadastros:delete')
+  // Ativar e inativar é alteração: a API pede a mesma permissão de Editar.
+  const podeDesativar = podeEditar
 
   const [listaDeEmpresas, setListaDeEmpresas] = useState<Empresa[]>([])
   const [mensagemDeErro, setMensagemDeErro] = useState('')

@@ -9,6 +9,7 @@ import { CampoBuscaLista } from '@/components/compartilhado/campo-busca-lista'
 import { cn } from '@/lib/utils'
 import { classesCampo, classesCampoBase } from '@/components/ui/classes-campo'
 import { clienteHttp } from '@/services/api'
+import { usuarioPossuiAcessoAPagina } from '@/services/autenticacao'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { LinhaTabelaClicavel } from '@/components/compartilhado/linha-tabela-clicavel'
 import { RodapeModalVisualizacao } from '@/components/compartilhado/rodape-modal-visualizacao'
@@ -582,12 +583,14 @@ function CampoCheckbox({
 // ─── Componente principal ─────────────────────────────────────────────────────
 
 function ConteudoDaPaginaDeClientes() {
-  const { estaAutenticado, carregando: carregandoSessao } = useSessaoDoUsuario()
+  const { estaAutenticado, carregando: carregandoSessao, perfil } = useSessaoDoUsuario()
   const podeCriar = usePermissao('clientes:create')
   const podeEditar = usePermissao('clientes:edit')
-  const podeDesativar = usePermissao('clientes:delete')
+  // Ativar e inativar é alteração: a API pede a mesma permissão de Editar.
+  const podeDesativar = podeEditar
   // Aprovar cadastro é da tela Aprovação de clientes (o botão leva para lá).
-  const podeAprovar = usePermissao('clientes:approve')
+  const permissaoAprovar = usePermissao('clientes:approve')
+  const podeAprovar = permissaoAprovar && usuarioPossuiAcessoAPagina(perfil, 'clientes-aprovacao')
   const podeEditarAprovado = useLiberacao('clientes', 'editar-aprovado')
 
   const [listaDeClientes, setListaDeClientes] = useState<Cliente[]>([])

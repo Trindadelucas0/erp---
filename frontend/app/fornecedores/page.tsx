@@ -642,7 +642,8 @@ function ConteudoDaPaginaDeFornecedores() {
   const { estaAutenticado, carregando: carregandoSessao } = useSessaoDoUsuario()
   const podeCriar = usePermissao('fornecedores:create')
   const podeEditar = usePermissao('fornecedores:edit')
-  const podeDesativar = usePermissao('fornecedores:delete')
+  // Ativar e inativar é alteração: a API pede a mesma permissão de Editar.
+  const podeDesativar = podeEditar
   const deepLinkProcessado = useRef(false)
   const consultarDocumentoAoAbrir = useRef(false)
   const retornoAposCadastroRef = useRef<string | null>(null)

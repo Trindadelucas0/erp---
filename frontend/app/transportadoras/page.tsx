@@ -421,7 +421,8 @@ function ConteudoDaPaginaDeTransportadoras() {
   const { estaAutenticado, carregando: carregandoSessao } = useSessaoDoUsuario()
   const podeCriar = usePermissao('transportadoras:create')
   const podeEditar = usePermissao('transportadoras:edit')
-  const podeDesativar = usePermissao('transportadoras:delete')
+  // Ativar e inativar é alteração: a API pede a mesma permissão de Editar.
+  const podeDesativar = podeEditar
 
   const [listaTransportadoras, setListaTransportadoras] = useState<Transportadora[]>([])
   const [mensagemDeErro, setMensagemDeErro] = useState('')

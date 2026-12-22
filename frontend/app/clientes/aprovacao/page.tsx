@@ -6,6 +6,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { clienteHttp } from '@/services/api'
+import { usuarioPossuiAcessoAPagina } from '@/services/autenticacao'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { ConfirmacaoComSenha } from '@/components/compartilhado/confirmacao-com-senha'
@@ -101,6 +102,8 @@ function ConteudoAprovacao() {
   const podeAprovar = usePermissao('clientes:approve')
   const { perfil } = useSessaoDoUsuario()
   const ehAdmin = perfil?.ehAdmin ?? false
+  // Quem só aprova não tem a tela Clientes: o atalho para lá não aparece.
+  const temTelaClientes = usuarioPossuiAcessoAPagina(perfil, 'clientes')
   const {
     desbloqueado,
     pedindoSenha,
@@ -315,9 +318,11 @@ function ConteudoAprovacao() {
         <p className="text-sm text-muted-foreground">
           Você não tem permissão para aprovar cadastros de clientes.
         </p>
-        <Link href="/clientes" className="mt-4 inline-block text-sm text-primary underline">
-          Voltar para clientes
-        </Link>
+        {temTelaClientes && (
+          <Link href="/clientes" className="mt-4 inline-block text-sm text-primary underline">
+            Voltar para clientes
+          </Link>
+        )}
       </CardPadrao>
     )
   }
@@ -328,11 +333,13 @@ function ConteudoAprovacao() {
         <TituloPagina subtitulo="Analise cadastros pendentes e defina classificação comercial">
           Aprovação de clientes
         </TituloPagina>
-        <Link href="/clientes">
-          <Button type="button" variant="outline" size="sm">
-            ← Voltar para clientes
-          </Button>
-        </Link>
+        {temTelaClientes && (
+          <Link href="/clientes">
+            <Button type="button" variant="outline" size="sm">
+              ← Voltar para clientes
+            </Button>
+          </Link>
+        )}
       </div>
 
       {erro && (
@@ -669,7 +676,7 @@ function ConteudoAprovacao() {
 
 export default function PaginaAprovacaoClientes() {
   return (
-    <ProtegerRota chaveDaPagina="clientes">
+    <ProtegerRota chaveDaPagina="clientes-aprovacao">
       <ConteudoAprovacao />
     </ProtegerRota>
   )

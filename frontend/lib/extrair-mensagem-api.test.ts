@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { extrairMensagemApi } from './extrair-mensagem-api'
+import { ehErroDeDuplicidade, extrairMensagemApi } from './extrair-mensagem-api'
 
 function erroAxios(status: number, data?: unknown) {
   return { response: { status, data } }
 }
+
+describe('CPF/CNPJ duplicado', () => {
+  it('só o 409 é duplicado; erro que apenas fala de CPF/CNPJ mostra a própria mensagem', () => {
+    expect(ehErroDeDuplicidade(erroAxios(409, { mensagem: 'CNPJ já cadastrado como transportadora' }))).toBe(true)
+    expect(ehErroDeDuplicidade(erroAxios(400, { mensagem: 'Informe o CPF/CNPJ para guardar as contas bancárias.' }))).toBe(false)
+    expect(ehErroDeDuplicidade(new Error('rede'))).toBe(false)
+  })
+})
 
 describe('extrairMensagemApi', () => {
   it('devolve a mensagem da Focus em 502 com corpo { mensagem }', () => {
