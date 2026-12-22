@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Plus, Search, X } from 'lucide-react'
 import { Label } from '@/components/ui/label'
 import { classesCampo, classesCampoAcao } from '@/components/ui/classes-campo'
@@ -28,6 +28,15 @@ type Props = {
 
 const LIMITE = 80
 
+/** A API devolve o cadastro ({ id, nome, ativo }); a tela trabalha só com o nome das marcas ativas. */
+function nomesDasMarcas(marcas: unknown): string[] {
+  if (!Array.isArray(marcas)) return []
+  return (marcas as (string | { nome?: unknown; ativo?: unknown } | null)[])
+    .filter((m) => typeof m === 'string' || (m != null && m.ativo !== false))
+    .map((m) => String((typeof m === 'string' ? m : m?.nome) ?? '').trim())
+    .filter(Boolean)
+}
+
 export function ComboboxMarca({
   rotulo = 'Marca *',
   valor,
@@ -35,6 +44,7 @@ export function ComboboxMarca({
   disabled,
   mensagemDeErro,
 }: Props) {
+  const idCampo = useId()
   const [aberto, setAberto] = useState(false)
   const [busca, setBusca] = useState('')
   const [marcas, setMarcas] = useState<string[]>([])
@@ -61,7 +71,7 @@ export function ComboboxMarca({
       const params = new URLSearchParams()
       if (termo) params.set('q', termo)
       const { data } = await clienteHttp.get(`/produtos/marcas?${params}`)
-      setMarcas(data.marcas ?? [])
+      setMarcas(nomesDasMarcas(data.marcas))
     } catch {
       setMarcas([])
     } finally {
@@ -138,11 +148,14 @@ export function ComboboxMarca({
     <div className="space-y-2" ref={containerRef}>
       <div className="flex items-end gap-2">
         <div className="min-w-0 flex-1 space-y-2">
-          <Label>{rotulo}</Label>
+          <Label htmlFor={idCampo}>{rotulo}</Label>
           <div className="relative" {...zonaHover}>
             <div className="relative flex gap-1">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <input
+                id={idCampo}
+                name="marca"
+                autoComplete="off"
                 type="text"
                 value={aberto ? busca : valor}
                 onChange={(e) => {

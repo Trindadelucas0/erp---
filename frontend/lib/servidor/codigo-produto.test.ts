@@ -92,6 +92,14 @@ describe('código do produto', () => {
   })
 })
 
+it('similares voltam com nome e código; o excluído sai (item 102)', async () => {
+  expect((await chamar('PUT', '/produtos/ok', { similaresIds: ['r1', 'excluido'] })).status).toBe(200)
+  const req = new NextRequest('http://localhost/api/produtos/ok', { headers: { authorization: 'Bearer tk' } })
+  const lido = (await (await tratar(req, { params: Promise.resolve({ rota: ['produtos', 'ok'] }) })).json()) as { produto: { similares: unknown } }
+  expect(lido.produto.similares).toEqual([{ id: 'r1', nomeVenda: 'REPETIDO UM', sku: '000007', urlFotoMiniatura: null }])
+  expect(produto('ok').similares).toBeUndefined()
+})
+
 describe('item com código repetido', () => {
   const produtos = [
     { id: 'p1', sku: '1', ativo: true, estoque: 10 },

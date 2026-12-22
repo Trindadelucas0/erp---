@@ -80,7 +80,8 @@ import {
 } from '@/lib/validar-codigo-barras-gtin'
 import type { ResultadoCompressaoProduto } from '@/lib/comprimir-imagem-produto'
 import { normalizarSkuProduto } from '@/lib/normalizar-sku'
-import { lerNumeroBr, textoDoNumero } from '@/lib/numero-brasileiro'
+import { lerNumeroBr, numeroIlegivel, textoDoNumero } from '@/lib/numero-brasileiro'
+import { somenteAlterado } from '@/lib/alteracoes-do-cadastro'
 
 type FornecedorOpcao = { id: string; nome: string }
 
@@ -231,6 +232,37 @@ function int(v: string): number | undefined {
   return n == null ? undefined : Math.round(n)
 }
 
+/** Nome do primeiro campo numérico preenchido com algo que não é número ('' quando está tudo certo). */
+function numeroIlegivelNoForm(form: FormProduto): string {
+  const campos: [string, string | undefined][] = [
+    ['Dias para entrega', form.diasParaEntrega],
+    ['Peso', form.pesoKg],
+    ['Altura', form.alturaCm],
+    ['Largura', form.larguraCm],
+    ['Comprimento', form.comprimentoCm],
+    ['Capacidade de empilhamento', form.capacidadeEmpilhamento],
+    ['Preço de custo', form.precoCusto],
+    ['Preço de venda', form.precoVenda],
+    ['Estoque mínimo', form.estoqueMinimo],
+    ['Estoque máximo', form.estoqueMaximo],
+    ['Prazo de reposição', form.prazoReposicaoDias],
+    ...form.embalagensMaster.flatMap((e, i): [string, string | undefined][] => [
+      [`Altura da embalagem ${i + 1}`, e.alturaCm],
+      [`Largura da embalagem ${i + 1}`, e.larguraCm],
+      [`Comprimento da embalagem ${i + 1}`, e.comprimentoCm],
+    ]),
+    ...form.enderecosEstoque.flatMap((e, i): [string, string | undefined][] => [
+      [`Mínimo do endereço ${i + 1}`, e.minimo],
+      [`Capacidade do endereço ${i + 1}`, e.capacidade],
+    ]),
+    ...form.fornecedores.flatMap((f, i): [string, string | undefined][] => [
+      [`Múltiplo de entrada do fornecedor ${i + 1}`, f.multiploEntrada],
+      [`Quantidade por embalagem do fornecedor ${i + 1}`, f.multiplicadorEntrada],
+    ]),
+  ]
+  return campos.find(([, valor]) => numeroIlegivel(valor))?.[0] ?? ''
+}
+
 function calcularErrosFornecedores(
   unidadeVenda: string,
   fornecedores: FornecedorProdutoForm[]
@@ -347,6 +379,10 @@ function ConteudoDaPagina() {
   const [fotoComprimida, setFotoComprimida] = useState<ResultadoCompressaoProduto | null>(null)
   const [removerFoto, setRemoverFoto] = useState(false)
   const [urlFotoAtual, setUrlFotoAtual] = useState<string | null>(null)
+  // Foto escolhida mas ainda no recorte, sem "Usar esta foto".
+  const [recorteAberto, setRecorteAberto] = useState(false)
+  /** Como o produto estava ao abrir: no salvar só vai o que mudou em relação a isto. */
+  const payloadOriginal = useRef<Record<string, unknown>>({})
   const [veioDeDuplicacao, setVeioDeDuplicacao] = useState(false)
   const [modalDuplicarAberto, setModalDuplicarAberto] = useState(false)
   const [produtoIdParaDuplicar, setProdutoIdParaDuplicar] = useState('')
@@ -768,7 +804,9 @@ function ConteudoDaPagina() {
   async function carregarProdutoNoForm(produtoId: string) {
     const { data } = await clienteHttp.get(`/produtos/${produtoId}`)
     const p = data.produto
-    setForm(produtoApiParaForm(p))
+    const formCarregado = produtoApiParaForm(p)
+    setForm(formCarregado)
+    payloadOriginal.current = { ...montarPayload(formCarregado, true), controlaEstoque: p.controlaEstoque }
     setIdEmEdicao(p.id)
     setAbaAtiva('principal')
     setFotoComprimida(null)
@@ -829,10 +867,10 @@ function ConteudoDaPagina() {
     setErro('')
   }
 
-  function montarPayload() {
+  function montarPayload(form: FormProduto, comSku: boolean) {
     const sobEncomenda = form.tipoEntrega === 'sob_encomenda'
     return {
-      ...(modoEdicao ? { sku: normalizarSkuProduto(form.sku) } : {}),
+      ...(comSku ? { sku: normalizarSkuProduto(form.sku) } : {}),
       ativo: form.ativo,
       nomeVenda: form.nomeVenda.trim(),
       marca: form.marca.trim(),
@@ -922,9 +960,16 @@ function ConteudoDaPagina() {
     })
   }
 
+  /** Trocar de aba ou salvar com o recorte aberto perderia a foto: avisa e fica onde está. */
+  function haFotoSemConfirmar(): boolean {
+    if (!recorteAberto) return false
+    setErro('A foto ainda não foi confirmada. Clique em “Usar esta foto” (ou em “Cancelar” no recorte) antes de continuar.')
+    return true
+  }
+
   async function aoSalvar(e?: FormEvent) {
     e?.preventDefault()
-    if (modoVisualizacao) return
+    if (modoVisualizacao || haFotoSemConfirmar()) return
 
     const { todasValidas, primeiraAbaComErro } = validarTodasAsAbas()
     if (!todasValidas) {
@@ -934,33 +979,57 @@ function ConteudoDaPagina() {
       }
       return
     }
+    const ilegivel = numeroIlegivelNoForm(form)
+    if (ilegivel) {
+      setErro(`${ilegivel}: use só números (ex.: 1500 ou 1.500,50).`)
+      return
+    }
 
     setSalvando(true)
     setErro('')
     try {
-      const payload = sanitizarPayload(montarPayload())
       let produtoId = idEmEdicao
+      let codigo = form.sku
 
       if (modoEdicao) {
-        await clienteHttp.put(`/produtos/${idEmEdicao}`, payload)
+        // Só o que mudou: o que outra pessoa alterou enquanto a tela estava aberta continua valendo.
+        const payload = montarPayload(form, true)
+        const mudancas = somenteAlterado(payloadOriginal.current, payload)
+        if (Object.keys(mudancas).length) await clienteHttp.put(`/produtos/${idEmEdicao}`, mudancas)
+        payloadOriginal.current = payload
         setMensagem('Produto atualizado.')
       } else {
-        const { data } = await clienteHttp.post('/produtos', payload)
-        produtoId = data.produto.id
+        const { data } = await clienteHttp.post('/produtos', sanitizarPayload(montarPayload(form, false)))
+        const novoIdDoProduto = data.produto.id as string
+        produtoId = novoIdDoProduto
+        codigo = (data.produto.sku as string | null) ?? ''
+        // O produto já existe: se a foto falhar, salvar de novo edita este em vez de criar outro.
+        const formSalvo = { ...form, sku: codigo }
+        setForm(formSalvo)
+        setIdEmEdicao(novoIdDoProduto)
+        setModoEdicao(true)
+        payloadOriginal.current = montarPayload(formSalvo, true)
         setMensagem('Produto criado.')
       }
 
-      if (fotoComprimida || removerFoto) {
-        await enviarFoto(produtoId)
-      } else if (
-        veioDeDuplicacao &&
-        produtoIdFotoOrigem &&
-        urlFotoAtual &&
-        !modoEdicao
-      ) {
-        await clienteHttp.post(
-          `/produtos/${produtoId}/foto/copiar-de/${produtoIdFotoOrigem}`
+      try {
+        if (fotoComprimida || removerFoto) {
+          await enviarFoto(produtoId)
+        } else if (veioDeDuplicacao && produtoIdFotoOrigem && urlFotoAtual) {
+          await clienteHttp.post(
+            `/produtos/${produtoId}/foto/copiar-de/${produtoIdFotoOrigem}`
+          )
+        }
+      } catch (err: unknown) {
+        setMensagem('')
+        await carregar()
+        setErro(
+          `O produto foi salvo${codigo ? ` (código ${codigo})` : ''}, mas a foto não: ${extrairMensagemApi(err, 'erro ao enviar a foto')} ` +
+            (podeEditar
+              ? 'Clique em Salvar para tentar a foto de novo.'
+              : 'Quem tem permissão para editar produtos pode incluir a foto depois.')
         )
+        return
       }
 
       setModalAberto(false)
@@ -981,6 +1050,11 @@ function ConteudoDaPagina() {
       setErro('Este endereço já está em outra linha.')
       return
     }
+    const ilegivel = numeroIlegivelNoForm({ ...formVazio, enderecosEstoque: form.enderecosEstoque })
+    if (ilegivel) {
+      setErro(`${ilegivel}: use só números (ex.: 1500 ou 1.500,50).`)
+      return
+    }
     setSalvandoEnderecosProduto(true)
     setMensagemEnderecosProduto('')
     setErro('')
@@ -989,6 +1063,7 @@ function ConteudoDaPagina() {
         .filter((e) => e.endereco.trim())
         .map((e, ordem) => enderecoEstoqueParaGravar(e, ordem))
       await clienteHttp.put(`/produtos/${idEmEdicao}/enderecos-estoque`, { enderecosEstoque })
+      payloadOriginal.current = { ...payloadOriginal.current, enderecosEstoque }
       setMensagemEnderecosProduto('Gravado neste produto.')
     } catch (err: unknown) {
       setErro(extrairMensagemApi(err, 'Não foi possível salvar os endereços neste produto.'))
@@ -1002,6 +1077,7 @@ function ConteudoDaPagina() {
       await clienteHttp.patch(`/produtos/${produto.id}/ativo`, { ativo: !produto.ativo })
       if (modalAberto && idEmEdicao === produto.id) {
         setForm((f) => ({ ...f, ativo: !produto.ativo }))
+        payloadOriginal.current = { ...payloadOriginal.current, ativo: !produto.ativo }
       }
       await carregar()
     } catch (err: unknown) {
@@ -1015,6 +1091,7 @@ function ConteudoDaPagina() {
       const novoAtivo = !form.ativo
       await clienteHttp.patch(`/produtos/${idEmEdicao}/ativo`, { ativo: novoAtivo })
       setForm((f) => ({ ...f, ativo: novoAtivo }))
+      payloadOriginal.current = { ...payloadOriginal.current, ativo: novoAtivo }
       setMensagem(novoAtivo ? 'Produto reativado.' : 'Produto desativado.')
       await carregar()
     } catch (err: unknown) {
@@ -1032,6 +1109,7 @@ function ConteudoDaPagina() {
   const etapaAtualLiberada = abaLiberada(abaAtiva)
 
   function irParaAbaAnterior() {
+    if (haFotoSemConfirmar()) return
     setErro('')
     if (!ehPrimeiraAba) {
       setAbaAtiva(ORDEM_ABAS[indiceAba - 1])
@@ -1051,6 +1129,7 @@ function ConteudoDaPagina() {
       return
     }
 
+    if (haFotoSemConfirmar()) return
     marcarAbaVisitada(abaAtiva)
     if (!validarAba(abaAtiva)) {
       setErro(mensagemErroDaAba(abaAtiva))
@@ -1380,7 +1459,7 @@ function ConteudoDaPagina() {
         )}
 
         {!modoVisualizacao && erro && (
-          <div className="mb-4 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          <div role="alert" className="mb-4 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
             <p>{erro}</p>
           </div>
         )}
@@ -1398,6 +1477,7 @@ function ConteudoDaPagina() {
           abas={abas}
           abaAtiva={abaAtiva}
           aoMudar={(id) => {
+            if (haFotoSemConfirmar()) return
             if (!modoVisualizacao) marcarAbaVisitada(abaAtiva)
             setErro('')
             setAbaAtiva(id)
@@ -1423,7 +1503,8 @@ function ConteudoDaPagina() {
               {/* Enquanto o recorte da foto está aberto, o bloco ocupa a linha toda. */}
               <div className="min-w-0 space-y-3 has-[[data-recorte-foto]]:sm:col-span-2">
                 <CampoFotoProduto
-                  urlAtual={removerFoto ? null : urlFotoAtual}
+                  urlAtual={removerFoto ? null : (fotoComprimida?.principal.dataUrl ?? urlFotoAtual)}
+                  aoMudarRecorte={setRecorteAberto}
                   disabled={camposDesabilitados}
                   aoComprimir={(r) => {
                     setFotoComprimida(r)

@@ -213,6 +213,7 @@ import {
 } from '@/lib/servidor/protecao-login'
 import { limparRegraPremiacao, validarRegraPremiacao } from '@/lib/rh/premiacoes'
 import { prepararCodigoNovo, prepararTrocaDeCodigo, proximoSku } from '@/lib/servidor/codigo-produto'
+import { comSimilares } from '@/lib/servidor/produto-similares'
 import { ErroNcm, conferirNcmDoProduto, garantirNcmsDosProdutos, tratarNcms } from '@/lib/servidor/ncms'
 import { ACOES_DE_LEITURA_DA_SUGESTAO, ErroSugestao, tratarSugestaoCompras } from '@/lib/servidor/sugestao-compras'
 import { ErroCompras, STATUS_COMPROMETIDO, completarPedidoCompra, conferirAprovacaoPedido, tratarConfigCompras } from '@/lib/servidor/compras-gestao'
@@ -2500,6 +2501,7 @@ async function crud(
     if (!item && acao) return json(vazio(resto))
     if (!item) return erro('Registro não encontrado', 404)
     if (acao) return json({ ...vazio(resto), [recurso.singular]: limpar(paraTela(banco, item)) })
+    if (recurso.colecao === 'produtos') return json({ [recurso.singular]: limpar(comSimilares(banco, item)) })
     return json({ [recurso.singular]: limpar(recurso.colecao === 'pedidosCompra' ? comAnexosDoPedido(banco, item) : paraTela(banco, item)) })
   }
 

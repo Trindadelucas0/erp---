@@ -25,6 +25,8 @@ type Props = {
   disabled?: boolean
   aoComprimir: (resultado: ResultadoCompressaoProduto) => void
   aoRemover?: () => void
+  /** Avisa quando há um recorte aberto, ainda sem "Usar esta foto" (a tela não pode salvar nem trocar de aba). */
+  aoMudarRecorte?: (aberto: boolean) => void
   /** Classes do bloco da miniatura com os botões (o componente rende dois blocos irmãos). */
   classeMiniatura?: string
   /** Classes do bloco de recorte, que só aparece depois de escolher um arquivo. */
@@ -39,7 +41,7 @@ const LADO_TELA_PX = 480
  * Foto do produto: ao escolher o arquivo abre o recorte quadrado (já centralizado), mostra quanto
  * a foto vai pesar e só então entrega a principal e a miniatura comprimidas.
  */
-export function CampoFotoProduto({ urlAtual, disabled, aoComprimir, aoRemover, classeMiniatura, classeRecorte }: Props) {
+export function CampoFotoProduto({ urlAtual, disabled, aoComprimir, aoRemover, aoMudarRecorte, classeMiniatura, classeRecorte }: Props) {
   const inputRef = useRef<HTMLInputElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const arrasto = useRef<{ x: number; y: number } | null>(null)
@@ -52,6 +54,14 @@ export function CampoFotoProduto({ urlAtual, disabled, aoComprimir, aoRemover, c
 
   const imagemExibida = preview ?? resolverUrlUpload(urlAtual)
   const zoom = emRecorte ? Math.min(emRecorte.largura, emRecorte.altura) / emRecorte.recorte.lado : 1
+
+  const recorteAberto = emRecorte !== null
+  const avisarRecorte = useRef(aoMudarRecorte)
+  avisarRecorte.current = aoMudarRecorte
+  useEffect(() => {
+    avisarRecorte.current?.(recorteAberto)
+    return () => avisarRecorte.current?.(false)
+  }, [recorteAberto])
 
   // Desenha o recorte na tela e, depois de uma pausa, calcula quanto a foto vai pesar.
   useEffect(() => {
