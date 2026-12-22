@@ -81,6 +81,7 @@ function Conteudo() {
   const [agendando, setAgendando] = useState<PedidoLogistica | null>(null)
   const [dataAg, setDataAg] = useState('')
   const [horaAg, setHoraAg] = useState('')
+  const [periodoAg, setPeriodoAg] = useState('')
   const [erroAg, setErroAg] = useState('')
   const [saindo, setSaindo] = useState<PedidoLogistica | null>(null)
   const [entregadorId, setEntregadorId] = useState('')
@@ -125,6 +126,7 @@ function Conteudo() {
     setAgendando(p)
     setDataAg(p.agendamento?.data ?? hojeLocal())
     setHoraAg(p.agendamento?.hora ?? '')
+    setPeriodoAg(p.agendamento?.periodo ?? '')
     setErroAg('')
   }
 
@@ -135,8 +137,8 @@ function Conteudo() {
     const p = agendando
     setAgendando(null)
     await executar(p.id, async () => {
-      await clienteHttp.put(`/logistica/pedidos/${p.id}/agendamento`, { data: dataAg, hora: horaAg })
-      return `Entrega do pedido nº ${nomeP(p)} agendada para ${dataBr(dataAg)}${horaAg ? ` às ${horaAg}` : ''}.${dataAg <= hojeLocal() ? ' A separação já foi liberada.' : ''}`
+      await clienteHttp.put(`/logistica/pedidos/${p.id}/agendamento`, { data: dataAg, hora: horaAg, periodo: periodoAg || null })
+      return `Entrega do pedido nº ${nomeP(p)} agendada para ${dataBr(dataAg)}${horaAg ? ` às ${horaAg}` : periodoAg === 'manha' ? ' de manhã' : periodoAg === 'tarde' ? ' à tarde' : ''}.${dataAg <= hojeLocal() ? ' A separação já foi liberada.' : ''}`
     })
   }
 
@@ -206,7 +208,7 @@ function Conteudo() {
                               {dataBr(p.agendamento.data)}
                             </span>
                             <span className="block text-xs text-muted-foreground">
-                              {p.agendamento.hora ?? (p.agendamento.periodo === 'manha' ? 'Manhã (data da venda)' : p.agendamento.periodo === 'tarde' ? 'Tarde (data da venda)' : 'sem horário')}
+                              {p.agendamento.hora ?? (p.agendamento.periodo === 'manha' ? 'Manhã' : p.agendamento.periodo === 'tarde' ? 'Tarde' : 'sem horário')}
                             </span>
                           </>
                         ) : (
@@ -416,6 +418,16 @@ function Conteudo() {
               Data da entrega
             </label>
             <input id="agendamento-data" name="agendamento-data" type="date" min={hojeLocal()} value={dataAg} onChange={(e) => setDataAg(e.target.value)} className={classesCampo} />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="agendamento-periodo" className="text-sm font-medium">
+              Período
+            </label>
+            <select id="agendamento-periodo" name="agendamento-periodo" value={periodoAg} onChange={(e) => setPeriodoAg(e.target.value)} className={classesCampo}>
+              <option value="">Qualquer período</option>
+              <option value="manha">Manhã</option>
+              <option value="tarde">Tarde</option>
+            </select>
           </div>
           <div className="space-y-1.5">
             <label htmlFor="agendamento-hora" className="text-sm font-medium">

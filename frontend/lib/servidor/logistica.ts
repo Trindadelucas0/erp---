@@ -9,7 +9,7 @@
  *   PATCH  /requisicoes/:id                               → atribui / ajusta
  *   POST   /requisicoes/:id/{iniciar|pausar|retomar|concluir|cancelar|bipar}
  *   GET    /logistica/entregas | /logistica/balcao | /logistica/colaboradores
- *   PUT    /logistica/pedidos/:id/agendamento             → { data, hora }
+ *   PUT    /logistica/pedidos/:id/agendamento             → { data, hora, periodo }
  *   POST   /logistica/pedidos/:id/separacao               → libera a separação agora
  *   POST   /logistica/pedidos/:id/entregue                → confirma a entrega
  *   GET    /logistica/retirada?busca=                     → pedidos para o totem
@@ -1092,7 +1092,9 @@ export function tratarLogistica(
       const hora = String(corpo.hora ?? '')
       const problema = validarAgendamento(data, hora, hoje)
       if (problema) throw new ErroLogistica(problema)
-      pedido.agendamento = { data, hora: hora || null, por: String(usuario.nome ?? ''), em: agora() }
+      // Sem o período no pedido, vale o que já estava (o combinado na venda): decide a prioridade.
+      const periodo = 'periodo' in corpo ? corpo.periodo : (pedido.agendamento as { periodo?: string | null } | undefined)?.periodo
+      pedido.agendamento = { data, hora: hora || null, periodo: periodo === 'manha' || periodo === 'tarde' ? periodo : null, por: String(usuario.nome ?? ''), em: agora() }
       pedido.avisoLogistica = null
       liberarEntregasDoDia(banco)
       return { corpo: { pedido: resumoPedido(banco, pedido) } }

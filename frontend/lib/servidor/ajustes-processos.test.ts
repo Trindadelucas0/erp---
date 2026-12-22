@@ -8,7 +8,7 @@ import { etapaDoPedido, ROTULO_ETAPA } from '@/lib/logistica'
 import type { Banco, Registro } from '@/lib/servidor/banco-json'
 import { voltarPedidosComEsperaVencida, voltouDoCaixaPorPrazo } from './espera-pagamento'
 import { proximoCodigo } from './financeiro-vendas'
-import { adotarDataDaVenda, ajustarSeparacaoAposDevolucao } from './logistica'
+import { adotarDataDaVenda, ajustarSeparacaoAposDevolucao, tratarLogistica } from './logistica'
 
 describe('data de entrega escolhida na venda', () => {
   it('vira o agendamento da logística quando ainda não há um', () => {
@@ -25,6 +25,19 @@ describe('data de entrega escolhida na venda', () => {
     const semData: Registro = { id: 'p2' }
     expect(adotarDataDaVenda(semData)).toBe(false)
     expect(semData.agendamento).toBeUndefined()
+  })
+})
+
+describe('reagendar a entrega (item 109)', () => {
+  it('mantém o período combinado na venda, a não ser que a logística escolha outro', () => {
+    const b = { pedidosVenda: [{ id: 'p1', numero: 1, status: 'aguardando_separacao', prazoEntrega: 'entregar', itens: [], agendamento: { data: '2099-01-10', periodo: 'manha' } }] } as unknown as Banco
+    const agendar = (corpo: Record<string, unknown>) => {
+      tratarLogistica(b, 'PUT', ['logistica', 'pedidos', 'p1', 'agendamento'], new URLSearchParams(), corpo, { id: 'u1', nome: 'Chefe' })
+      return (b.pedidosVenda as Registro[])[0].agendamento
+    }
+    expect(agendar({ data: '2099-01-12', hora: '' })).toMatchObject({ data: '2099-01-12', hora: null, periodo: 'manha' })
+    expect(agendar({ data: '2099-01-12', hora: '', periodo: 'tarde' })).toMatchObject({ periodo: 'tarde' })
+    expect(agendar({ data: '2099-01-12', hora: '15:00', periodo: null })).toMatchObject({ hora: '15:00', periodo: null })
   })
 })
 
