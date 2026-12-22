@@ -65,6 +65,7 @@ import {
   campoOpcional,
   pontoDoEndereco,
 } from '@/lib/contato-endereco-cadastro'
+import { contaBancariaPreenchida, erroDasContasBancarias } from '@/lib/conta-bancaria-cadastro'
 import { mesclarTexto, mesclarArray, mesclarBoolean } from '@/lib/mesclar-pre-preenchimento'
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
@@ -291,19 +292,6 @@ function gerarPendenciasDaAba(abaId: string, form: FormTransportadora): string[]
     .filter((m): m is string => !!m)
 }
 
-function erroDadosBancariosTransp(dados: DadosBancarioForm[]): string | undefined {
-  for (const db of dados) {
-    const temAlgum = [db.apelido, db.banco, db.agencia, db.conta, db.digitoConta, db.pix, db.favorecido, db.documentoFavorecido].some((v) => v.trim().length > 0)
-    if (
-      temAlgum &&
-      (!db.banco.trim() || !db.agencia.trim() || !db.conta.trim() || !db.digitoConta.trim())
-    ) {
-      return 'contas parcialmente preenchidas devem ter banco, agência, conta e dígito'
-    }
-  }
-  return undefined
-}
-
 function emailValido(valor: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(valor.trim())
 }
@@ -369,7 +357,7 @@ function validarFormTransportadora(form: FormTransportadora): ErrosDoForm {
     if (!estado.trim()) erros.estado = 'estado (UF) obrigatório'
   }
 
-  const erroDadosBancarios = erroDadosBancariosTransp(form.dadosBancarios)
+  const erroDadosBancarios = erroDasContasBancarias(form.dadosBancarios)
   if (erroDadosBancarios) erros.dadosBancarios = erroDadosBancarios
 
   return erros
@@ -483,7 +471,7 @@ function ConteudoDaPaginaDeTransportadoras() {
   const teclaSalvar = useTeclaDaAcao('salvar')
 
   function validarDadosBancariosTransp(dados: DadosBancarioForm[]): boolean {
-    return !erroDadosBancariosTransp(dados)
+    return !erroDasContasBancarias(dados)
   }
 
   const configAbas: ConfigDeAba[] = useMemo(() => [
@@ -879,9 +867,7 @@ function ConteudoDaPaginaDeTransportadoras() {
       antt: opcional(form.antt),
       tipoVeiculoId: form.tipoVeiculoId || null,
     }
-    const dadosBancariosPayload = form.dadosBancarios.filter((db) =>
-      [db.apelido, db.banco, db.agencia, db.conta, db.digitoConta, db.pix, db.favorecido, db.documentoFavorecido].some((v) => v.trim())
-    ).map((db) => ({
+    const dadosBancariosPayload = form.dadosBancarios.filter(contaBancariaPreenchida).map((db) => ({
       apelido: db.apelido || undefined, banco: db.banco || undefined, agencia: db.agencia || undefined,
       conta: db.conta || undefined, digitoConta: db.digitoConta || undefined, tipoConta: db.tipoConta || undefined, pix: db.pix || undefined,
       favorecido: db.favorecido || undefined, documentoFavorecido: normalizarDocumento(db.documentoFavorecido) || undefined,
@@ -1273,6 +1259,7 @@ function ConteudoDaPaginaDeTransportadoras() {
                 aoMudar={(v) => set('dadosBancarios', v)}
                 nomeCadastro={form.nome}
                 documentoCadastro={form.documento}
+                mensagemDeErro={errosForm.dadosBancarios}
                 disabled={somenteLeitura}
               />
             )}

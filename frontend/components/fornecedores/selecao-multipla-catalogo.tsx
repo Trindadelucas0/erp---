@@ -182,6 +182,8 @@ export function SelecaoMultiplaCatalogo({
           {selecionados.map((item) => {
             const invalido =
               endpoint === '/planos-financeiros' &&
+              // Sem código: catálogo ainda carregando ou plano excluído (o aviso vem na descrição).
+              !!item.codigo &&
               ((tipoPlano === 'despesa' && !planoEhDespesa(item)) ||
                 (somenteSubgrupo && !planoEhSubgrupo(item)))
             return (
@@ -194,9 +196,9 @@ export function SelecaoMultiplaCatalogo({
                     : 'border-border bg-muted/30'
                 )}
               >
-                <span className="font-mono">{item.codigo}</span>
+                {item.codigo && <span className="font-mono">{item.codigo}</span>}
                 <span className={invalido ? '' : 'text-muted-foreground'}>
-                  — {item.descricao}
+                  {item.codigo ? '— ' : 'Item '}{item.descricao}
                 </span>
                 {!disabled && (
                   <button

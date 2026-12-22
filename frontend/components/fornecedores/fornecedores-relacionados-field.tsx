@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Search, X } from 'lucide-react'
 import { clienteHttp } from '@/services/api'
@@ -8,19 +8,11 @@ import { mascaraCnpj, mascaraCpf } from '@/lib/documentos'
 import { useFecharAoSairComMouse } from '@/lib/dropdown-catalogo'
 import { TextoDestaqueBusca } from '@/components/ui/texto-destaque-busca'
 import { classesCampo } from '@/components/ui/classes-campo'
+import type { FornecedorRelacionadoItem } from '@/lib/fornecedor-cadastro'
 import { cn } from '@/lib/utils'
-
-export type FornecedorRelacionadoItem = {
-  dadosFornecedorId: string
-  pessoaId: string
-  nome: string
-  documento: string | null
-  vinculoDireto: boolean
-}
 
 type FornecedorBusca = {
   id: string
-  dadosFornecedorId: string | null
   nome: string
   cpf?: string | null
   cnpj?: string | null
@@ -34,10 +26,11 @@ type PosicaoDropdown = {
 }
 
 type Props = {
-  pessoaIdAtual?: string
+  /** Fornecedor aberto (vazio no cadastro novo). */
+  idAtual?: string
   relacionados: FornecedorRelacionadoItem[]
   vinculadosDiretosIds: string[]
-  aoMudarVinculosDiretos: (ids: string[], relacionados: FornecedorRelacionadoItem[]) => void
+  aoMudarVinculosDiretos: (ids: string[]) => void
   disabled?: boolean
 }
 
@@ -50,12 +43,13 @@ function formatarDocumento(cpf?: string | null, cnpj?: string | null): string {
 }
 
 export function FornecedoresRelacionadosField({
-  pessoaIdAtual,
+  idAtual,
   relacionados,
   vinculadosDiretosIds,
   aoMudarVinculosDiretos,
   disabled,
 }: Props) {
+  const idCampo = useId()
   const [busca, setBusca] = useState('')
   const [resultados, setResultados] = useState<FornecedorBusca[]>([])
   const [abrindo, setAbrindo] = useState(false)
@@ -126,15 +120,8 @@ export function FornecedoresRelacionadosField({
           params: { q: busca.trim() },
         })
         const lista = (data.fornecedores ?? []) as FornecedorBusca[]
-        const idsJaNaRede = new Set(relacionados.map((r) => r.dadosFornecedorId))
-        setResultados(
-          lista.filter(
-            (f) =>
-              f.dadosFornecedorId &&
-              f.id !== pessoaIdAtual &&
-              !idsJaNaRede.has(f.dadosFornecedorId)
-          )
-        )
+        const idsJaNaRede = new Set(relacionados.map((r) => r.id))
+        setResultados(lista.filter((f) => f.id !== idAtual && !idsJaNaRede.has(f.id)))
       } catch {
         setResultados([])
       } finally {
@@ -142,31 +129,16 @@ export function FornecedoresRelacionadosField({
       }
     }, 300)
     return () => clearTimeout(timer)
-  }, [busca, abrindo, pessoaIdAtual, relacionados])
+  }, [busca, abrindo, idAtual, relacionados])
 
   function adicionar(fornecedor: FornecedorBusca) {
-    if (!fornecedor.dadosFornecedorId) return
-    const novo: FornecedorRelacionadoItem = {
-      dadosFornecedorId: fornecedor.dadosFornecedorId,
-      pessoaId: fornecedor.id,
-      nome: fornecedor.nome,
-      documento: fornecedor.cnpj ?? fornecedor.cpf ?? null,
-      vinculoDireto: true,
-    }
-    const novosRelacionados = [...relacionados, novo].sort((a, b) =>
-      a.nome.localeCompare(b.nome, 'pt-BR')
-    )
-    aoMudarVinculosDiretos([...vinculadosDiretosIds, fornecedor.dadosFornecedorId], novosRelacionados)
+    aoMudarVinculosDiretos([...vinculadosDiretosIds, fornecedor.id])
     setBusca('')
     setAbrindo(false)
   }
 
-  function removerDireto(dadosFornecedorId: string) {
-    const novosIds = vinculadosDiretosIds.filter((id) => id !== dadosFornecedorId)
-    const novosRelacionados = relacionados.filter(
-      (r) => r.dadosFornecedorId !== dadosFornecedorId || !r.vinculoDireto
-    )
-    aoMudarVinculosDiretos(novosIds, novosRelacionados)
+  function removerDireto(id: string) {
+    aoMudarVinculosDiretos(vinculadosDiretosIds.filter((v) => v !== id))
   }
 
   const listaDropdown = abrindo && !disabled && posicao && montado && (
@@ -211,17 +183,20 @@ export function FornecedoresRelacionadosField({
 
   return (
     <div className="space-y-2">
-      <label className="text-sm font-semibold leading-none">
+      <label htmlFor={idCampo} className="text-sm font-semibold leading-none">
         Fornecedores vinculados (mesmo grupo econômico)
       </label>
       <p className="text-xs text-muted-foreground">
-        Vincule CNPJs diferentes do mesmo representante. O vínculo é bidirecional e transitivo na
-        rede — útil para cruzar pedido de compra e entrada de nota com CNPJs distintos.
+        Vincule CNPJs diferentes do mesmo grupo. O vínculo aparece nos dois cadastros. Quem está como
+        'via rede' foi vinculado no cadastro do outro fornecedor: para tirar, abra o cadastro dele.
       </p>
 
       <div className="relative" ref={containerRef} {...zonaHover}>
         <div className="flex items-center gap-2" ref={inputRowRef}>
           <input
+            id={idCampo}
+            name="busca-fornecedor-vinculado"
+            autoComplete="off"
             className={cn(classesCampo, 'pr-9')}
             value={busca}
             onChange={(e) => {
@@ -242,7 +217,7 @@ export function FornecedoresRelacionadosField({
         <div className="flex flex-wrap gap-2">
           {relacionados.map((item) => (
             <span
-              key={item.dadosFornecedorId}
+              key={item.id}
               className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/30 px-2 py-1 text-xs"
             >
               <span className="font-medium">{item.nome}</span>
@@ -265,7 +240,7 @@ export function FornecedoresRelacionadosField({
               {item.vinculoDireto && !disabled && (
                 <button
                   type="button"
-                  onClick={() => removerDireto(item.dadosFornecedorId)}
+                  onClick={() => removerDireto(item.id)}
                   className="text-destructive"
                   aria-label={`Remover vínculo com ${item.nome}`}
                 >

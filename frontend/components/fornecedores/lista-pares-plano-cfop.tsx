@@ -117,7 +117,7 @@ function ComboboxItem({
     setBusca('')
   }
 
-  const textoAtual = valor ? `${valor.codigo} — ${valor.descricao}` : ''
+  const textoAtual = valor ? [valor.codigo, valor.descricao].filter(Boolean).join(' — ') : ''
 
   return (
     <div className="relative flex-1 space-y-1">
@@ -234,6 +234,8 @@ export function ListaParesPlanoCfop({ pares, aoMudar, disabled }: Props) {
       {pares.map((par, idx) => {
         const planoInvalido =
           !!par.planoFinanceiroId &&
+          // Sem código: catálogo ainda carregando ou plano excluído.
+          !!par.planoCodigo &&
           (!planoEhDespesa({ codigo: par.planoCodigo, tipo: par.planoTipo }) ||
             !planoEhSubgrupo({ codigo: par.planoCodigo }))
         return (

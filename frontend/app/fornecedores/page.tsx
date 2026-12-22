@@ -79,6 +79,14 @@ import {
   SelecaoMultiplaCatalogo,
   type ItemCatalogo,
 } from '@/components/fornecedores/selecao-multipla-catalogo'
+import {
+  completarItens,
+  completarPares,
+  fornecedoresRelacionados,
+  itensDosIds,
+  type Catalogo,
+} from '@/lib/fornecedor-cadastro'
+import { contaBancariaPreenchida, erroDasContasBancarias } from '@/lib/conta-bancaria-cadastro'
 import { ListaParesPlanoCfop, type PlanoCfopPar } from '@/components/fornecedores/lista-pares-plano-cfop'
 import {
   camposSimplesDosContatos,
@@ -89,10 +97,7 @@ import {
 } from '@/lib/contato-endereco-cadastro'
 import { mesclarTexto, mesclarArray, mesclarBoolean } from '@/lib/mesclar-pre-preenchimento'
 import { MSG_PLANO_SOMENTE_DESPESA, MSG_PLANO_SOMENTE_SUBGRUPO, planoEhDespesa, planoEhSubgrupo } from '@/lib/plano-financeiro'
-import {
-  FornecedoresRelacionadosField,
-  type FornecedorRelacionadoItem,
-} from '@/components/fornecedores/fornecedores-relacionados-field'
+import { FornecedoresRelacionadosField } from '@/components/fornecedores/fornecedores-relacionados-field'
 import {
   ListaCreditosFornecedor,
   type CreditoFornecedorComMovimentos,
@@ -149,12 +154,11 @@ type Fornecedor = {
   prazoEntregaDias?: number | null
   regraRateioFrete?: string | null
   prazosPagamento?: (number | null)[]
-  planosFinanceiros?: ItemCatalogo[]
-  cfopsEntrada?: ItemCatalogo[]
-  paresPlanoCfopPadrao?: PlanoCfopPar[]
-  dadosFornecedorId?: string | null
+  planosFinanceirosIds?: string[]
+  cfopsEntradaIds?: string[]
+  /** Gravado só com os ids; código e descrição vêm do catálogo. */
+  paresPlanoCfopPadrao?: Partial<PlanoCfopPar>[]
   fornecedoresVinculadosIds?: string[]
-  fornecedoresRelacionados?: FornecedorRelacionadoItem[]
   dadosBancarios?: DadosBancarioForm[]
 }
 
@@ -197,7 +201,6 @@ type FormFornecedor = {
   cfopsEntrada: ItemCatalogo[]
   paresPlanoCfopPadrao: PlanoCfopPar[]
   fornecedoresVinculadosIds: string[]
-  fornecedoresRelacionados: FornecedorRelacionadoItem[]
   dadosBancarios: DadosBancarioForm[]
   contatos: ContatoForm[]
   enderecos: EnderecoForm[]
@@ -251,7 +254,6 @@ const FORM_VAZIO: FormFornecedor = {
   cfopsEntrada: [],
   paresPlanoCfopPadrao: [],
   fornecedoresVinculadosIds: [],
-  fornecedoresRelacionados: [],
   dadosBancarios: [],
   contatos: [],
   enderecos: [],
@@ -311,9 +313,9 @@ function fornecedorParaForm(f: Fornecedor): FormFornecedor {
     prazoEntregaDias: f.prazoEntregaDias ? String(f.prazoEntregaDias) : '',
     regraRateioFrete: f.regraRateioFrete || '',
     prazosPagamento: prazos.slice(0, 6).map((p) => (p != null ? String(p) : '')),
-    planosFinanceiros: f.planosFinanceiros ?? [],
-    cfopsEntrada: f.cfopsEntrada ?? [],
-    paresPlanoCfopPadrao: (f.paresPlanoCfopPadrao ?? []).map((par: PlanoCfopPar & { planoTipo?: string }) => ({
+    planosFinanceiros: itensDosIds(f.planosFinanceirosIds),
+    cfopsEntrada: itensDosIds(f.cfopsEntradaIds),
+    paresPlanoCfopPadrao: (f.paresPlanoCfopPadrao ?? []).map((par) => ({
       planoFinanceiroId: par.planoFinanceiroId || '',
       planoCodigo: par.planoCodigo || '',
       planoDescricao: par.planoDescricao || '',
@@ -323,7 +325,6 @@ function fornecedorParaForm(f: Fornecedor): FormFornecedor {
       cfopDescricao: par.cfopDescricao || '',
     })),
     fornecedoresVinculadosIds: f.fornecedoresVinculadosIds ?? [],
-    fornecedoresRelacionados: f.fornecedoresRelacionados ?? [],
     dadosBancarios: Array.isArray(f.dadosBancarios)
       ? f.dadosBancarios.map((db) =>
           dadosBancarioApiParaForm(db, f.nome, documentoParaMascara(f))
@@ -383,34 +384,6 @@ const PREFIXO_ERRO_POR_CAMPO: Record<string, string> = {
   regraRateioFrete: 'Outros',
 }
 
-function contaBancariaTemAlgumCampo(db: DadosBancarioForm): boolean {
-  return [
-    db.apelido,
-    db.banco,
-    db.agencia,
-    db.conta,
-    db.digitoConta,
-    db.pix,
-    db.favorecido,
-    db.documentoFavorecido,
-  ].some((v) => v.trim().length > 0)
-}
-
-function validarDadosBancarios(dados: DadosBancarioForm[]): string | undefined {
-  for (const db of dados) {
-    if (!contaBancariaTemAlgumCampo(db)) continue
-    if (
-      !db.banco.trim() ||
-      !db.agencia.trim() ||
-      !db.conta.trim() ||
-      !db.digitoConta.trim()
-    ) {
-      return 'contas parcialmente preenchidas devem ter banco, agência, conta e dígito'
-    }
-  }
-  return undefined
-}
-
 const RE_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 function emailContatoValido(email: string): boolean {
@@ -441,7 +414,8 @@ function validarPlanosFinanceirosFornecedor(form: FormFornecedor): string | unde
   if (!form.tipoConsumo && !form.tipoPrestadorServico) return undefined
 
   const planoLiberadoInvalido = form.planosFinanceiros.find(
-    (p) => !planoEhDespesa(p) || !planoEhSubgrupo(p)
+    // Sem código: catálogo ainda carregando ou plano excluído; o que já estava gravado não trava.
+    (p) => p.codigo && (!planoEhDespesa(p) || !planoEhSubgrupo(p))
   )
   if (planoLiberadoInvalido) {
     if (!planoEhDespesa(planoLiberadoInvalido)) {
@@ -453,6 +427,7 @@ function validarPlanosFinanceirosFornecedor(form: FormFornecedor): string | unde
   const parInvalido = form.paresPlanoCfopPadrao.find(
     (par) =>
       par.planoFinanceiroId &&
+      par.planoCodigo &&
       (!planoEhDespesa({ codigo: par.planoCodigo, tipo: par.planoTipo }) ||
         !planoEhSubgrupo({ codigo: par.planoCodigo }))
   )
@@ -542,7 +517,7 @@ function validarFormFornecedor(form: FormFornecedor): ErrosDoForm {
       erros.regraRateioFrete = 'Regra de rateio do frete obrigatória'
   }
 
-  const erroDadosBancarios = validarDadosBancarios(form.dadosBancarios)
+  const erroDadosBancarios = erroDasContasBancarias(form.dadosBancarios)
   if (erroDadosBancarios) erros.dadosBancarios = erroDadosBancarios
 
   const erroPlanos = validarPlanosFinanceirosFornecedor(form)
@@ -681,6 +656,9 @@ function ConteudoDaPaginaDeFornecedores() {
   const [carregandoLista, setCarregandoLista] = useState(false)
   const [alterandoStatus, setAlterandoStatus] = useState<string | null>(null)
 
+  const [catalogoPlanos, setCatalogoPlanos] = useState<Catalogo>(null)
+  const [catalogoCfops, setCatalogoCfops] = useState<Catalogo>(null)
+
   const [modalAberto, setModalAberto] = useState(false)
   const [modoEdicao, setModoEdicao] = useState(false)
   const [modoVisualizacao, setModoVisualizacao] = useState(false)
@@ -770,7 +748,7 @@ function ConteudoDaPaginaDeFornecedores() {
       },
       {
         id: 'dados-bancarios',
-        validar: () => !validarDadosBancarios(formRef.current.dadosBancarios),
+        validar: () => !erroDasContasBancarias(formRef.current.dadosBancarios),
       },
       {
         id: 'outros',
@@ -972,6 +950,9 @@ function ConteudoDaPaginaDeFornecedores() {
   useEffect(() => {
     if (carregandoSessao || !estaAutenticado) return
     carregarFornecedores()
+    // O cadastro guarda só os ids dos planos e CFOPs: código e descrição vêm destes catálogos.
+    clienteHttp.get('/planos-financeiros').then(({ data }) => setCatalogoPlanos(data.planos ?? []), () => setCatalogoPlanos([]))
+    clienteHttp.get('/cfops').then(({ data }) => setCatalogoCfops(data.cfops ?? []), () => setCatalogoCfops([]))
   }, [carregandoSessao, estaAutenticado])
 
   useEffect(() => {
@@ -1259,7 +1240,7 @@ function ConteudoDaPaginaDeFornecedores() {
     })
 
     const dadosBancariosPayload = form.dadosBancarios
-      .filter(contaBancariaTemAlgumCampo)
+      .filter(contaBancariaPreenchida)
       .map((db) => ({
         apelido: db.apelido || undefined,
         banco: db.banco || undefined,
@@ -1389,6 +1370,11 @@ function ConteudoDaPaginaDeFornecedores() {
       setAlterandoStatus(null)
     }
   }
+
+  const relacionados = useMemo(
+    () => fornecedoresRelacionados(listaFornecedores, idEmEdicao, form.fornecedoresVinculadosIds),
+    [listaFornecedores, idEmEdicao, form.fornecedoresVinculadosIds]
+  )
 
   const fornecedorEmVisualizacao = listaFornecedores.find((f) => f.id === idEmEdicao)
 
@@ -1997,7 +1983,7 @@ function ConteudoDaPaginaDeFornecedores() {
                       endpoint="/cfops"
                       tipoCfop="entrada"
                       rotulo="CFOPs liberados para entrada"
-                      selecionados={form.cfopsEntrada}
+                      selecionados={completarItens(form.cfopsEntrada, catalogoCfops)}
                       aoMudar={(v) => set('cfopsEntrada', v)}
                       disabled={somenteLeitura}
                     />
@@ -2006,7 +1992,7 @@ function ConteudoDaPaginaDeFornecedores() {
                         tipoPlano="despesa"
                         somenteSubgrupo
                         rotulo="Planos financeiros liberados para entrada"
-                        selecionados={form.planosFinanceiros}
+                        selecionados={completarItens(form.planosFinanceiros, catalogoPlanos)}
                         aoMudar={(v) => set('planosFinanceiros', v)}
                         disabled={somenteLeitura}
                       />
@@ -2018,7 +2004,7 @@ function ConteudoDaPaginaDeFornecedores() {
                     <label className="text-sm font-semibold leading-none">Pares Plano Financeiro + CFOP Padrão</label>
                     <p className="text-xs text-muted-foreground">Cada par define um plano financeiro padrão e o CFOP de entrada correspondente.</p>
                     <ListaParesPlanoCfop
-                      pares={form.paresPlanoCfopPadrao}
+                      pares={completarPares(form.paresPlanoCfopPadrao, catalogoPlanos, catalogoCfops)}
                       aoMudar={(v) => set('paresPlanoCfopPadrao', v)}
                       disabled={somenteLeitura}
                     />
@@ -2026,16 +2012,10 @@ function ConteudoDaPaginaDeFornecedores() {
                 )}
 
                 <FornecedoresRelacionadosField
-                  pessoaIdAtual={(modoEdicao || modoVisualizacao) ? idEmEdicao : undefined}
-                  relacionados={form.fornecedoresRelacionados}
+                  idAtual={idEmEdicao}
+                  relacionados={relacionados}
                   vinculadosDiretosIds={form.fornecedoresVinculadosIds}
-                  aoMudarVinculosDiretos={(ids, relacionados) => {
-                    setForm((f) => ({
-                      ...f,
-                      fornecedoresVinculadosIds: ids,
-                      fornecedoresRelacionados: relacionados,
-                    }))
-                  }}
+                  aoMudarVinculosDiretos={(ids) => set('fornecedoresVinculadosIds', ids)}
                   disabled={somenteLeitura}
                 />
               </div>

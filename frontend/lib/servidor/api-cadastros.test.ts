@@ -192,6 +192,21 @@ describe('cliente reprovado (item 73)', () => {
   })
 })
 
+describe('planos, CFOPs e vínculos do fornecedor (itens 72 e 115)', () => {
+  it('são gravados e voltam na lista, e o catálogo traz os mesmos ids', async () => {
+    usarBanco({
+      fornecedores: [cliente({ id: 'f1' })],
+      planosFinanceiros: [{ id: 'pl1', codigo: '2.1.1', nome: 'Material', tipo: 'despesa' }],
+      cfops: [{ id: 'cf1', codigo: '1556', descricao: 'Uso e consumo', tipo: 'entrada' }],
+    })
+    const enviado = { planosFinanceirosIds: ['pl1'], cfopsEntradaIds: ['cf1'], fornecedoresVinculadosIds: ['f2'], paresPlanoCfopPadrao: [{ planoFinanceiroId: 'pl1', cfopId: 'cf1' }] }
+    await chamar('PUT', '/fornecedores/f1', enviado)
+    expect(((await chamar('GET', '/fornecedores')).json.fornecedores as Dados[])[0]).toMatchObject(enviado)
+    expect((await chamar('GET', '/planos-financeiros')).json.planos).toMatchObject([{ id: 'pl1', codigo: '2.1.1' }])
+    expect((await chamar('GET', '/cfops')).json.cfops).toMatchObject([{ id: 'cf1', codigo: '1556' }])
+  })
+})
+
 describe('dois cadastros ao mesmo tempo (item 119)', () => {
   it('o mesmo CNPJ entra uma vez só', async () => {
     const corpo = { tipo: 'PJ', nome: 'COMERCIAL TESTE LTDA', cnpj: CNPJ }

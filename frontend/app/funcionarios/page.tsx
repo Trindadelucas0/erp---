@@ -55,23 +55,10 @@ import {
   type FormFuncionario,
   type Funcionario,
 } from '@/lib/funcionarios'
+import { erroDasContasBancarias } from '@/lib/conta-bancaria-cadastro'
 
 type Empresa = { id: string; name: string; active?: boolean }
 type ContaApi = Parameters<typeof dadosBancarioApiParaForm>[0]
-
-/** Conta preenchida pela metade: precisa de banco, agência, conta e dígito (igual ao fornecedor). */
-function erroDasContas(contas: DadosBancarioForm[]): string | undefined {
-  for (const c of contas) {
-    const algum = [c.banco, c.agencia, c.conta, c.digitoConta, c.pix].some((v) => v.trim())
-    if (!algum) continue
-    // Só PIX também vale.
-    const soPix = c.pix.trim() && ![c.banco, c.agencia, c.conta, c.digitoConta].some((v) => v.trim())
-    if (!soPix && (!c.banco.trim() || !c.agencia.trim() || !c.conta.trim() || !c.digitoConta.trim())) {
-      return 'conta preenchida pela metade: informe banco, agência, conta e dígito (ou só o PIX)'
-    }
-  }
-  return undefined
-}
 
 function contasParaApi(contas: DadosBancarioForm[]) {
   return contas.map(({ favorecidoIgualCadastro: _igual, ...c }) => ({ ...c, documentoFavorecido: c.documentoFavorecido.replace(/\D/g, '') }))
@@ -161,7 +148,7 @@ function ConteudoDaPaginaDeFuncionarios() {
   // Contas bancárias e PIX: ficam no cadastro único da pessoa (por CPF), não no funcionário.
   const [contas, setContas] = useState<DadosBancarioForm[]>([])
   const [contasMudaram, setContasMudaram] = useState(false)
-  const erroContas = useMemo(() => erroDasContas(contas), [contas])
+  const erroContas = useMemo(() => erroDasContasBancarias(contas), [contas])
   const [linhasVt, setLinhasVt] = useState<LinhaTransporte[]>([])
 
   const formRef = useRef(form)
