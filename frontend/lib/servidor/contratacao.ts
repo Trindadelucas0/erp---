@@ -47,7 +47,7 @@ import { hojeLocal } from '@/lib/logistica'
 import { validarCpf } from '@/lib/documentos'
 import { tratarIntegracoes } from '@/lib/servidor/integracoes'
 import { configFolha } from '@/lib/servidor/pessoas'
-import { consultarDocumentoZapsign, criarDocumentoZapsign, type DocumentoZapsign } from '@/lib/servidor/zapsign'
+import { configZapsign, consultarDocumentoZapsign, criarDocumentoZapsign, type DocumentoZapsign } from '@/lib/servidor/zapsign'
 import { montarContratoTrabalho, pendenciasContrato, type DadosContratoTrabalho } from '@/lib/rh/contrato-trabalho'
 import { resumoJornada, type Jornada } from '@/lib/rh/jornadas'
 import { regraDoCargo, type RegraSalario } from '@/lib/rh/folha'
@@ -267,7 +267,7 @@ function salarioDoFuncionario(banco: Banco, f: Registro): { salario: number | nu
 
 /** Contrato de trabalho enviado para assinatura (fica no funcionário). */
 export type ContratoTrabalhoFuncionario = {
-  status: 'enviado' | 'assinado' | 'erro'
+  status: 'enviado' | 'assinado' | 'recusado' | 'expirado' | 'excluido' | 'erro'
   zapsignToken?: string
   sandbox?: boolean
   signatarios?: DocumentoZapsign['signatarios']
@@ -275,7 +275,15 @@ export type ContratoTrabalhoFuncionario = {
   geradoEm: string
   geradoPor: string
   atualizadoEm?: string
+  /** Envios anteriores que não valeram (recusado, expirado ou excluído na ZapSign). */
+  anteriores?: { status: string; zapsignToken: string; geradoEm: string; geradoPor: string }[]
 }
+
+const SITUACAO_NA_ZAPSIGN: Record<string, ContratoTrabalhoFuncionario['status']> = { signed: 'assinado', refused: 'recusado', expired: 'expirado', deleted: 'excluido' }
+const situacaoNaZapsign = (status: string) => SITUACAO_NA_ZAPSIGN[status] ?? 'enviado'
+
+/** Não foi gerado, ou o que foi enviado não vale mais: dá para gerar outro. */
+const podeGerarContrato = (c: ContratoTrabalhoFuncionario | undefined) => !c || (c.status !== 'enviado' && c.status !== 'assinado')
 
 function dadosDoContrato(banco: Banco, f: Registro): DadosContratoTrabalho {
   const empresa: Registro = colecao(banco, 'empresas').find((e) => ((f.empresaIds as string[]) ?? []).includes(String(e.id))) ?? ({} as Registro)
@@ -338,7 +346,7 @@ async function enviarContratoTrabalho(funcionarioId: string, usuario: Registro):
   const agora = new Date().toISOString()
   // Já enviado (por outra pessoa no meio tempo): não envia de novo.
   const jaEnviado = f?.contratoTrabalho as ContratoTrabalhoFuncionario | undefined
-  if (jaEnviado && jaEnviado.status !== 'erro') return jaEnviado
+  if (jaEnviado && !podeGerarContrato(jaEnviado)) return jaEnviado
   let contrato: ContratoTrabalhoFuncionario
   if (!f) {
     contrato = { status: 'erro', erro: 'Funcionário não encontrado.', geradoEm: agora, geradoPor: quem }
@@ -361,7 +369,7 @@ async function enviarContratoTrabalho(funcionarioId: string, usuario: Registro):
         'erro' in r
           ? { status: 'erro', erro: r.erro, geradoEm: agora, geradoPor: quem }
           : {
-              status: r.documento.status === 'signed' ? 'assinado' : 'enviado',
+              status: situacaoNaZapsign(r.documento.status),
               zapsignToken: r.documento.token,
               sandbox: r.documento.sandbox,
               signatarios: r.documento.signatarios,
@@ -370,6 +378,12 @@ async function enviarContratoTrabalho(funcionarioId: string, usuario: Registro):
             }
     }
   }
+  // Guarda o rastro do envio que não valeu.
+  const anteriores = [
+    ...(jaEnviado?.anteriores ?? []),
+    ...(jaEnviado?.zapsignToken ? [{ status: jaEnviado.status, zapsignToken: jaEnviado.zapsignToken, geradoEm: jaEnviado.geradoEm, geradoPor: jaEnviado.geradoPor }] : []),
+  ]
+  if (anteriores.length) contrato.anteriores = anteriores
   await alterarBanco((b) => {
     const alvo = colecao(b, 'funcionarios').find((x) => x.id === funcionarioId)
     if (alvo) alvo.contratoTrabalho = contrato
@@ -404,7 +418,7 @@ async function tratarAprovacoes(
     return { corpo: { contratos } }
   }
 
-  // Gerar de novo (quando deu erro) ou atualizar a situação na ZapSign.
+  // Gerar de novo (deu erro, foi recusado, expirou ou foi excluído) ou atualizar a situação na ZapSign.
   if (metodo === 'POST' && funcionarioId && acao === 'contrato') {
     const banco = await lerBanco()
     const f = colecao(banco, 'funcionarios').find((x) => x.id === funcionarioId)
@@ -413,12 +427,17 @@ async function tratarAprovacoes(
     if (sub === 'atualizar') {
       if (!atual?.zapsignToken) return falha('Este contrato ainda não foi enviado para a ZapSign.', 409)
       const r = await consultarDocumentoZapsign(banco, atual.zapsignToken)
-      if ('erro' in r) return falha(r.erro, 502)
+      // Excluído na ZapSign. Só vale se a conta configurada é do mesmo ambiente (teste ou produção) do envio.
+      const excluido = 'erro' in r && !!r.naoEncontrado && configZapsign(banco)?.sandbox === atual.sandbox
+      if ('erro' in r && !excluido) return falha(r.erro, 502)
       const atualizado: ContratoTrabalhoFuncionario = {
         ...atual,
-        status: r.documento.status === 'signed' ? 'assinado' : 'enviado',
+        status: 'erro' in r ? 'excluido' : situacaoNaZapsign(r.documento.status),
         // A consulta não traz o link de criação: mantém o que já estava se vier vazio.
-        signatarios: r.documento.signatarios.map((s, i) => ({ ...s, linkAssinatura: s.linkAssinatura || atual.signatarios?.[i]?.linkAssinatura || '' })),
+        signatarios:
+          'erro' in r
+            ? atual.signatarios
+            : r.documento.signatarios.map((s, i) => ({ ...s, linkAssinatura: s.linkAssinatura || atual.signatarios?.[i]?.linkAssinatura || '' })),
         atualizadoEm: new Date().toISOString(),
       }
       await alterarBanco((b) => {
@@ -428,7 +447,7 @@ async function tratarAprovacoes(
       return { corpo: { contrato: atualizado } }
     }
     if (!sub) {
-      if (atual && atual.status !== 'erro') return falha('O contrato já foi enviado para assinatura. Use “Atualizar situação”.', 409)
+      if (!podeGerarContrato(atual)) return falha('O contrato já foi enviado para assinatura. Use “Atualizar situação”.', 409)
       try {
         return { corpo: { contrato: await gerarContratoTrabalho(funcionarioId, usuario) } }
       } catch (e) {

@@ -214,7 +214,19 @@ function ConteudoAprovacao() {
         fecharAnalise()
         await carregar()
 
-        if (ehAdmin && desbloqueado) {
+        // Sem a ZapSign configurada não há como enviar: avisa em vez de abrir a janela de envio.
+        const zapsignPronta =
+          ehAdmin &&
+          (await clienteHttp
+            .get<{ config?: { configurado?: boolean } }>('/zapsign/config')
+            .then((r) => !!r.data.config?.configurado)
+            .catch(() => false))
+
+        if (ehAdmin && !zapsignPronta) {
+          setSucesso(
+            `Cadastro de ${data.cliente?.nome ?? dadosCliente.nome} aprovado. Para enviar contratos para assinatura, configure a ZapSign em Configurações › Integrações › ZapSign.`
+          )
+        } else if (ehAdmin && desbloqueado) {
           // Admin desbloqueado — abre ZapSign imediatamente
           setClienteZapsign(dadosCliente)
           setModalZapsignAberto(true)
@@ -381,18 +393,12 @@ function ConteudoAprovacao() {
         )}
       </CardPadrao>
 
-      {/* Seção: aguardando assinatura */}
+      {/* Seção: aguardando assinatura (só cadastros antigos nesta situação; a aprovação de hoje deixa o cliente ativo) */}
+      {aguardando.length > 0 && (
       <CardPadrao
         titulo="Aguardando assinatura"
         descricao={`${aguardando.length} cliente(s) aprovados pendentes de envio de contrato`}
       >
-        {carregando ? (
-          <p className="text-sm text-muted-foreground">Carregando...</p>
-        ) : aguardando.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            Nenhum cliente aguardando assinatura no momento.
-          </p>
-        ) : (
           <div className="overflow-x-auto rounded-md border border-border">
             <table className="w-full text-sm">
               <thead>
@@ -439,8 +445,8 @@ function ConteudoAprovacao() {
               </tbody>
             </table>
           </div>
-        )}
       </CardPadrao>
+      )}
 
       {/* Modal: análise de aprovação */}
       <Modal
@@ -632,7 +638,7 @@ function ConteudoAprovacao() {
 
           <p className="rounded-md bg-muted/40 px-3 py-2 text-muted-foreground">
             Acompanhe o status em{' '}
-            <strong className="text-foreground">Configurações → Assinatura Digital → Documentos</strong>.
+            <strong className="text-foreground">Configurações → Integrações → ZapSign → Documentos</strong>.
             Após o cliente assinar, clique em <strong className="text-foreground">Atualizar</strong> para
             sincronizar o status.
           </p>

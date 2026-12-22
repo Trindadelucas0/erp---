@@ -40,7 +40,7 @@ type Aprovacao = {
 type Signatario = { nome: string; email: string; status: string; linkAssinatura: string; assinadoEm: string | null }
 
 type Contrato = {
-  status: 'enviado' | 'assinado' | 'erro'
+  status: 'enviado' | 'assinado' | 'recusado' | 'expirado' | 'excluido' | 'erro'
   zapsignToken?: string
   sandbox?: boolean
   signatarios?: Signatario[]
@@ -52,12 +52,19 @@ type Contrato = {
 
 type ItemContrato = { funcionarioId: string; nome: string; cargo: string; contrato: Contrato }
 
-const ROTULO_SIGNATARIO: Record<string, string> = { new: 'ainda não abriu', 'link-opened': 'abriu o link', signed: 'assinou' }
+const ROTULO_SIGNATARIO: Record<string, string> = { new: 'ainda não abriu', 'link-opened': 'abriu o link', signed: 'assinou', refused: 'recusou' }
+
+/** O que foi enviado não vale mais: dá para gerar outro. */
+const SEM_VALIDADE: Partial<Record<Contrato['status'], string>> = {
+  recusado: 'Assinatura recusada',
+  expirado: 'Prazo de assinatura vencido',
+  excluido: 'Documento não existe mais na ZapSign (excluído)',
+}
 
 function situacaoContrato(c: Contrato): string {
   if (c.status === 'erro') return `Não foi gerado: ${c.erro ?? 'erro desconhecido'}`
   if (c.status === 'assinado') return 'Assinado por todos'
-  return 'Aguardando assinatura'
+  return SEM_VALIDADE[c.status] ?? 'Aguardando assinatura'
 }
 
 function Conteudo() {
@@ -129,7 +136,7 @@ function Conteudo() {
       setMensagem(
         data.contrato.status === 'erro'
           ? { tipo: 'erro', texto: `Contrato de ${item.nome} não foi gerado: ${data.contrato.erro}` }
-          : { tipo: 'sucesso', texto: `Contrato de ${item.nome}: ${situacaoContrato(data.contrato).toLowerCase()}.` }
+          : { tipo: SEM_VALIDADE[data.contrato.status] ? 'alerta' : 'sucesso', texto: `Contrato de ${item.nome}: ${situacaoContrato(data.contrato).toLowerCase()}.` }
       )
       await carregar()
     } catch (e) {
@@ -259,7 +266,7 @@ function Conteudo() {
                   </p>
                   <p
                     className={
-                      item.contrato.status === 'erro'
+                      item.contrato.status === 'erro' || SEM_VALIDADE[item.contrato.status]
                         ? 'text-destructive'
                         : item.contrato.status === 'assinado'
                           ? 'font-medium text-emerald-700 dark:text-emerald-400'
@@ -282,7 +289,7 @@ function Conteudo() {
                           {s.nome}: <strong>{ROTULO_SIGNATARIO[s.status] ?? s.status}</strong>
                           {s.email ? <span className="text-muted-foreground"> · {s.email}</span> : ''}
                         </span>
-                        {s.linkAssinatura && s.status !== 'signed' && (
+                        {s.linkAssinatura && s.status !== 'signed' && !SEM_VALIDADE[item.contrato.status] && (
                           <a href={s.linkAssinatura} target="_blank" rel="noopener noreferrer" className="text-primary underline">
                             Link de assinatura de {s.nome}
                           </a>
@@ -292,18 +299,22 @@ function Conteudo() {
                   </ul>
                 ) : null}
                 <div className="flex flex-wrap gap-2">
-                  {item.contrato.status === 'erro' ? (
+                  {(item.contrato.status === 'erro' || SEM_VALIDADE[item.contrato.status]) && (
                     <Button type="button" size="sm" variant="outline" name={`gerar-contrato-${item.funcionarioId}`} onClick={() => void acaoContrato(item, 'gerar')} disabled={ocupado}>
-                      Gerar de novo
+                      {item.contrato.status === 'erro' ? 'Gerar de novo' : 'Gerar outro contrato'}
                     </Button>
-                  ) : (
-                    item.contrato.status !== 'assinado' && (
-                      <Button type="button" size="sm" variant="outline" name={`atualizar-contrato-${item.funcionarioId}`} onClick={() => void acaoContrato(item, 'atualizar')} disabled={ocupado}>
-                        Atualizar situação
-                      </Button>
-                    )
+                  )}
+                  {item.contrato.status !== 'erro' && item.contrato.status !== 'assinado' && (
+                    <Button type="button" size="sm" variant="outline" name={`atualizar-contrato-${item.funcionarioId}`} onClick={() => void acaoContrato(item, 'atualizar')} disabled={ocupado}>
+                      Atualizar situação
+                    </Button>
                   )}
                 </div>
+                {item.contrato.status === 'enviado' && (
+                  <p className="text-xs text-muted-foreground">
+                    Enviou com dado ou e-mail errado? Exclua o documento na ZapSign, corrija o cadastro e clique em “Atualizar situação”: aparece o botão para gerar outro.
+                  </p>
+                )}
               </li>
             ))}
           </ul>

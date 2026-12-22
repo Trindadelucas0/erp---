@@ -11,7 +11,9 @@ import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { Button } from '@/components/ui/button'
 import { BadgeStatus } from '@/components/ui/badge-status'
 import { Modal } from '@/components/ui/modal'
-import { SelectPadrao } from '@/components/ui/select-padrao'
+import { BuscaCliente } from '@/components/compartilhado/busca-cliente'
+import type { ClienteBuscavel } from '@/lib/busca-cliente'
+import { clienteLiberadoParaVenda } from '@/lib/status-cliente'
 import {
   ModalEnviarDocumentoCliente,
   type ClienteParaAssinatura,
@@ -31,11 +33,7 @@ type Documento = {
   criadoEm: string
 }
 
-type ClienteAguardando = {
-  id: string
-  nome: string
-  email: string | null
-}
+type ClienteEscolha = ClienteBuscavel & { email?: string | null; statusAprovacao?: string | null }
 
 type VarianteBadge = 'ativo' | 'inativo' | 'pendente' | 'reprovado' | 'aguardando' | 'info'
 
@@ -75,8 +73,8 @@ export function ListaDocumentosZapsign() {
   const sincronizandoRef = useRef(false)
 
   // Seleção de cliente antes de enviar
-  const [clientes, setClientes] = useState<ClienteAguardando[]>([])
-  const [clienteIdSelecionado, setClienteIdSelecionado] = useState('')
+  const [clientes, setClientes] = useState<ClienteEscolha[]>([])
+  const [clientesConsultados, setClientesConsultados] = useState(false)
   const [modalSelecionarClienteAberto, setModalSelecionarClienteAberto] = useState(false)
   const [erroSeletor, setErroSeletor] = useState('')
 
@@ -108,12 +106,8 @@ export function ListaDocumentosZapsign() {
     setCarregando(true)
     setErro('')
     try {
-      const [resDoc, resClientes] = await Promise.all([
-        clienteHttp.get<{ documentos: Documento[] }>('/zapsign/documentos'),
-        clienteHttp.get<{ clientes: ClienteAguardando[] }>('/clientes/aguardando-assinatura'),
-      ])
-      setDocumentos(resDoc.data.documentos)
-      setClientes(resClientes.data.clientes ?? [])
+      const { data } = await clienteHttp.get<{ documentos?: Documento[] }>('/zapsign/documentos')
+      setDocumentos(data.documentos ?? [])
     } catch (err) {
       setErro(extrairMensagemApi(err, 'Não foi possível carregar os documentos.'))
     } finally {
@@ -125,8 +119,7 @@ export function ListaDocumentosZapsign() {
     carregar()
   }, [carregar])
 
-  // Sem sincronização automática: a API local não tem /zapsign/documentos/sincronizar e a chamada
-  // a cada 30s só gerava erro escondido. A atualização fica no botão (com o erro escrito na tela).
+  // Sem sincronização automática: a situação é buscada na ZapSign pelo botão "Atualizar" (com o erro escrito na tela).
 
   async function sincronizarECarregar() {
     if (sincronizandoRef.current) return
@@ -134,8 +127,9 @@ export function ListaDocumentosZapsign() {
     setCarregando(true)
     setErro('')
     try {
-      await clienteHttp.post('/zapsign/documentos/sincronizar')
+      const { data } = await clienteHttp.post<{ mensagem?: string }>('/zapsign/documentos/sincronizar')
       await carregar()
+      if (data.mensagem) setErro(data.mensagem)
     } catch (err) {
       setErro(extrairMensagemApi(err, 'Não foi possível sincronizar os documentos.'))
     } finally {
@@ -154,22 +148,22 @@ export function ListaDocumentosZapsign() {
     }
   }
 
-  function abrirSeletorDeCliente() {
-    setClienteIdSelecionado('')
+  async function abrirSeletorDeCliente() {
     setErroSeletor('')
     setModalSelecionarClienteAberto(true)
+    try {
+      const { data } = await clienteHttp.get<{ clientes?: ClienteEscolha[] }>('/clientes')
+      // Contrato só para cadastro aprovado.
+      setClientes((data.clientes ?? []).filter((c) => clienteLiberadoParaVenda(c.statusAprovacao) || c.statusAprovacao === 'aguardando_assinatura'))
+      setClientesConsultados(true)
+    } catch (err) {
+      setErroSeletor(extrairMensagemApi(err, 'Não foi possível carregar os clientes.'))
+    }
   }
 
-  function confirmarSeleçãoCliente() {
-    if (!clienteIdSelecionado) {
-      setErroSeletor('Selecione um cliente para continuar.')
-      return
-    }
-    const cliente = clientes.find((c) => c.id === clienteIdSelecionado)
-    if (!cliente) return
-
+  function escolherCliente(cliente: ClienteEscolha) {
     setModalSelecionarClienteAberto(false)
-    setClienteParaModal({ id: cliente.id, nome: cliente.nome, email: cliente.email })
+    setClienteParaModal({ id: cliente.id, nome: cliente.nome, email: cliente.email ?? null })
     setModalEnvioAberto(true)
   }
 
@@ -180,40 +174,23 @@ export function ListaDocumentosZapsign() {
         aberto={modalSelecionarClienteAberto}
         aoFechar={() => setModalSelecionarClienteAberto(false)}
         titulo="Selecionar cliente"
-        descricao="Escolha o cliente aguardando assinatura para enviar o contrato."
+        descricao="Busque o cliente aprovado que vai receber o contrato por e-mail."
         rodape={
-          <div className="flex justify-end gap-2">
-            <BotaoPrimario type="button" onClick={confirmarSeleçãoCliente}>
-              Continuar
-            </BotaoPrimario>
-          </div>
+          <Button type="button" variant="outline" onClick={() => setModalSelecionarClienteAberto(false)}>
+            Cancelar
+          </Button>
         }
       >
-        <div className="space-y-3">
-          {clientes.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              Nenhum cliente com status "Aguardando assinatura". Aprove um cadastro primeiro.
-            </p>
-          ) : (
-            <>
-              <SelectPadrao
-                rotulo="Cliente"
-                valor={clienteIdSelecionado}
-                aoMudar={(v) => {
-                  setClienteIdSelecionado(v)
-                  setErroSeletor('')
-                }}
-                opcoes={clientes.map((c) => ({
-                  value: c.id,
-                  label: c.email ? `${c.nome} (${c.email})` : `${c.nome} — sem e-mail`,
-                }))}
-                placeholder="Selecione o cliente..."
-              />
-              {erroSeletor && (
-                <p className="text-sm text-destructive">{erroSeletor}</p>
-              )}
-            </>
-          )}
+        <div className="min-h-72">
+          <BuscaCliente
+            id="busca-cliente-zapsign"
+            name="busca-cliente-zapsign"
+            clientes={clientes}
+            consultados={clientesConsultados}
+            erro={erroSeletor}
+            aoEscolher={escolherCliente}
+            avisos={(c) => (c.email ? [] : ['Sem e-mail no cadastro'])}
+          />
         </div>
       </Modal>
 

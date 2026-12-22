@@ -4,11 +4,13 @@
  *   GET  /zapsign/config            → { config: { configurado, sandbox, apiTokenMascarado, webhookSecret, fonte } }
  *   POST /zapsign/config            → { apiToken?, sandbox, webhookSecret } (só Administrador)
  *   POST /zapsign/testar-conexao    → confere o token listando os documentos da conta
+ *   Contratos de clientes (/zapsign/documentos): ver zapsign-documentos.ts
  *
  * O token fica em dados/db.json (zapsignConfig, fora do Git) ou na variável ZAPSIGN_API_TOKEN.
  * Sandbox: https://sandbox.api.zapsign.com.br/api/v1 (sem validade jurídica, para testes).
  */
 import { alterarBanco, lerBanco, type Banco } from '@/lib/servidor/banco-json'
+import { tratarDocumentosZapsign } from '@/lib/servidor/zapsign-documentos'
 
 type Resposta = { corpo: unknown; status?: number }
 const falha = (mensagem: string, status = 400): Resposta => ({ corpo: { mensagem }, status })
@@ -69,16 +71,24 @@ export type SignatarioZapsign = {
 
 export type DocumentoZapsign = {
   token: string
+  /** pending, signed, refused, expired ou deleted. */
   status: string
   sandbox: boolean
   signatarios: { nome: string; email: string; status: string; linkAssinatura: string; assinadoEm: string | null }[]
+}
+
+/** Situação do documento: a exclusão e a recusa de um signatário podem vir fora do campo `status`. */
+function situacaoDoDocumento(dados: Record<string, unknown>, signatarios: Record<string, unknown>[]): string {
+  if (dados.deleted === true) return 'deleted'
+  const status = String(dados.status ?? '')
+  return status !== 'signed' && signatarios.some((s) => s.status === 'refused') ? 'refused' : status
 }
 
 function lerDocumento(dados: Record<string, unknown>, sandbox: boolean): DocumentoZapsign {
   const signers = Array.isArray(dados.signers) ? (dados.signers as Record<string, unknown>[]) : []
   return {
     token: String(dados.token ?? ''),
-    status: String(dados.status ?? ''),
+    status: situacaoDoDocumento(dados, signers),
     sandbox,
     signatarios: signers.map((s) => ({
       nome: String(s.name ?? ''),
@@ -91,17 +101,17 @@ function lerDocumento(dados: Record<string, unknown>, sandbox: boolean): Documen
   }
 }
 
-/** Cria o documento a partir do texto (markdown_text). A ZapSign envia o link por e-mail a quem tiver e-mail. */
+/** Cria o documento a partir do texto (markdown_text) ou de um PDF pronto (base64_pdf). A ZapSign envia o link por e-mail a quem tiver e-mail. */
 export async function criarDocumentoZapsign(
   banco: Banco,
-  documento: { nome: string; markdown: string; signatarios: SignatarioZapsign[]; idExterno?: string }
+  documento: { nome: string; signatarios: SignatarioZapsign[]; idExterno?: string } & ({ markdown: string } | { pdfBase64: string })
 ): Promise<{ documento: DocumentoZapsign } | { erro: string }> {
   const config = configZapsign(banco)
   if (!config) return { erro: 'A ZapSign não está configurada. Informe o API token em Configurações › Integrações › ZapSign.' }
   try {
     const { status, dados } = await chamarZapsign(config, 'POST', '/docs/', {
       name: documento.nome.slice(0, 255),
-      markdown_text: documento.markdown,
+      ...('markdown' in documento ? { markdown_text: documento.markdown } : { base64_pdf: documento.pdfBase64 }),
       lang: 'pt-br',
       ...(documento.idExterno ? { external_id: documento.idExterno } : {}),
       signers: documento.signatarios.map((s) => {
@@ -122,12 +132,16 @@ export async function criarDocumentoZapsign(
   }
 }
 
-/** Situação atual do documento (pending / signed) e de cada signatário. */
-export async function consultarDocumentoZapsign(banco: Banco, token: string): Promise<{ documento: DocumentoZapsign } | { erro: string }> {
+/** Situação atual do documento e de cada signatário. `naoEncontrado`: não existe (mais) nesta conta da ZapSign. */
+export async function consultarDocumentoZapsign(
+  banco: Banco,
+  token: string
+): Promise<{ documento: DocumentoZapsign } | { erro: string; naoEncontrado?: boolean }> {
   const config = configZapsign(banco)
   if (!config) return { erro: 'A ZapSign não está configurada.' }
   try {
     const { status, dados } = await chamarZapsign(config, 'GET', `/docs/${encodeURIComponent(token)}/`)
+    if (status === 404) return { erro: 'Documento não encontrado na ZapSign.', naoEncontrado: true }
     if (status !== 200 || !dados) return { erro: mensagemDaZapsign(status, dados) }
     return { documento: lerDocumento(dados, config.sandbox) }
   } catch {
@@ -177,6 +191,8 @@ export async function tratarZapsign(metodo: string, segmentos: string[], corpo: 
     })
     return erro ? falha(erro) : { corpo: { ok: true } }
   }
+
+  if (acao === 'documentos') return tratarDocumentosZapsign(metodo, segmentos.slice(2), corpo, quem, ehAdmin)
 
   if (acao === 'testar-conexao' && metodo === 'POST') {
     const config = configZapsign(await lerBanco())
