@@ -259,8 +259,9 @@ export function criarContasDoCliente(
     return [conta]
   }
 
+  // O prazo conta de hoje (o recebimento): pelo dia do pedido, a parcela podia nascer vencida e o banco recusar.
   const prazos = ((pedido.prazosBoleto as number[] | undefined) ?? []).filter((d) => Number(d) >= 0)
-  const vencimentos = prazos.length ? prazos.map((d) => somarDias(String(pedido.data ?? hoje), Number(d))) : [hoje]
+  const vencimentos = prazos.length ? prazos.map((d) => somarDias(hoje, Number(d))) : [hoje]
   const parcela = arred(total / vencimentos.length)
   vencimentos.forEach((vencimento, i) => {
     // A última parcela leva a diferença de centavos.

@@ -446,6 +446,16 @@ export async function pdfDoBoleto(contaId: string): Promise<Resposta> {
   }
 }
 
+const LIMITE_POR_CONFERENCIA = 200
+/** Última tentativa por boleto, também a que deu erro: um boleto com problema não segura a vez dos outros. */
+const tentativaDeConferencia = new Map<string, string>()
+function ultimaConferencia(c: Registro): string {
+  const b = boletoDe(c)!
+  const gravada = String(b.atualizadoEm ?? '')
+  const tentada = tentativaDeConferencia.get(String(b.id)) ?? ''
+  return tentada > gravada ? tentada : gravada
+}
+
 export type ResumoDaSincronizacao = { conferidos: number; pagos: number; cancelados: number; enviados: number; erros: string[] }
 
 /**
@@ -468,7 +478,9 @@ export async function sincronizarBoletos(opcoes: { soAlterados?: boolean } = {})
       if (opcoes.soAlterados) return boletoComValorAntigo(c) || (!tituloAberto(c) && (b.status === 'emitido' || b.status === 'processando'))
       return b.status === 'emitido' || b.status === 'processando' || (b.status === 'pago' && !b.baixaId && tituloAberto(c))
     })
-    .slice(0, 200)
+    // Rodízio: primeiro os conferidos há mais tempo, para nenhum ficar sempre de fora do limite.
+    .sort((x, y) => ultimaConferencia(x).localeCompare(ultimaConferencia(y)))
+    .slice(0, LIMITE_POR_CONFERENCIA)
   // Em homologação nenhum boleto de verdade sai: a troca espera o fim do teste.
   const podeTrocar = !modoHomologacao(banco)
   const trocados: string[] = []
@@ -476,6 +488,7 @@ export async function sincronizarBoletos(opcoes: { soAlterados?: boolean } = {})
     const b = boletoDe(c)!
     const p = parametros.find((x) => x.id === b.parametroId)
     const conector = p && p.banco === b.banco ? conectorDoBanco(p.banco) : null
+    tentativaDeConferencia.set(String(b.id), agora())
     if (!p || !conector) continue
     try {
       const cred = credenciaisDoParametro(p)

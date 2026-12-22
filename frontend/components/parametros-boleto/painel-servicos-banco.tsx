@@ -507,13 +507,10 @@ function ServicoBoleto({ conexoes, podeEditar, aoMudar, aoEditarBanco }: Props) 
                   <div className="sm:max-w-xs">
                     <InputPadrao id="boleto-dias-apos-vencimento" name="diasMaximosAposVencimento" rotulo="Dias máximos após o vencimento" type="number" min={1} value={regras.diasMaximosAposVencimento} onChange={(e) => mudar('diasMaximosAposVencimento', e.target.value)} disabled={!podeEditar || !regras.permitirPagamentoAposVencimento} />
                   </div>
-                  <label htmlFor="boleto-negativar" className="flex w-fit cursor-pointer items-center gap-2 text-sm">
-                    <input id="boleto-negativar" name="negativarAutomaticamente" type="checkbox" checked={regras.negativarAutomaticamente} onChange={(e) => mudar('negativarAutomaticamente', e.target.checked)} disabled={!podeEditar} className={CLASSE_CAIXINHA} />
-                    Negativar automaticamente
-                  </label>
-                  <div className="sm:max-w-xs">
-                    <InputPadrao id="boleto-dias-negativar" name="diasParaNegativar" rotulo="Negativar depois de quantos dias" type="number" min={1} value={regras.diasParaNegativar} onChange={(e) => mudar('diasParaNegativar', e.target.value)} disabled={!podeEditar || !regras.negativarAutomaticamente} />
-                  </div>
+                  <p className="text-sm text-muted-foreground">
+                    Negativação: o sistema não envia esse pedido ao banco. Para negativar quem não pagou, use o aplicativo ou o site do banco.
+                    {regras.negativarAutomaticamente ? ' A opção que estava marcada aqui nunca chegou ao banco: nenhum boleto foi negativado por ela.' : ''}
+                  </p>
                 </fieldset>
               </div>
             )}

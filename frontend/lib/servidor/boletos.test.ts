@@ -224,6 +224,32 @@ describe('Boleto em banco integrado', () => {
     expect(String(contas()[0].observacao)).toContain('nosso número 9001')
   })
 
+  it('pedido antigo recebido hoje: o prazo conta do recebimento (item 87)', async () => {
+    const p = pedido({ data: '2020-01-01' })
+    gerarContasDaVenda(memoria.banco as Banco, p, { pago: false })
+    expect(contas().every((c) => String(c.vencimento) > hoje())).toBe(true)
+    expect(emitirBoletosDaVenda(memoria.banco as Banco, p)).toHaveLength(2)
+  })
+
+  it('com mais de 200 boletos vivos, a conferência faz rodízio (item 25)', async () => {
+    memoria.banco.contasAReceber = Array.from({ length: 230 }, (_, i) => ({
+      id: `c${i}`, codigo: `CR${i}`, status: 'aberto', saldoDevedor: 10, valorTotal: 10,
+      boleto: { id: `b${i}`, real: true, parametroId: 'pb1', banco: 'inter', status: 'emitido', idNoBanco: `x${i}`, atualizadoEm: '2026-01-01T00:00:00.000Z' },
+    }))
+    const consultados: string[] = []
+    const consultar = fake.conector.consultar
+    fake.conector.consultar = async (c, id) => {
+      consultados.push(id)
+      // Um boleto com problema não pode segurar a vez dos outros.
+      if (id === 'x0') throw new ErroBancoBoleto('fora do ar')
+      return consultar(c, id)
+    }
+    await sincronizarBoletos()
+    expect(new Set(consultados).size).toBe(200)
+    await sincronizarBoletos()
+    expect(new Set(consultados).size).toBe(230)
+  })
+
   it('cliente sem endereço: a venda é recusada antes de gravar boleto', () => {
     ;(memoria.banco.clientes as Registro[])[0].cep = ''
     const p = pedido()
