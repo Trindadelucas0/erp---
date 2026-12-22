@@ -1,5 +1,6 @@
 'use client'
 
+import { lerNumeroBr } from '@/lib/numero-brasileiro'
 import { Fragment, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
@@ -87,7 +88,7 @@ const LINHAS_POR_VEZ = 100
 const REPETICAO_UNICA: RepeticaoDoForm = { tipo: 'unica', quantidade: '2' }
 
 const contagem = (n: number) => `${n} ${n === 1 ? 'título' : 'títulos'}`
-const numeroDoTexto = (texto: string) => Number(texto.trim().replace(/\./g, '').replace(',', '.')) || 0
+const numeroDoTexto = (texto: string) => lerNumeroBr(texto) ?? 0
 const classeSegmento = (ativo: boolean) =>
   cn('h-[30px] rounded-md px-3 text-sm font-medium whitespace-nowrap text-muted-foreground focus-visible:outline-2 focus-visible:outline-primary', ativo && 'bg-card text-foreground shadow-[0_0_0_1px_var(--border)]')
 

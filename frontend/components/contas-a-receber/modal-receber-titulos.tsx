@@ -1,5 +1,6 @@
 'use client'
 
+import { lerNumeroBr } from '@/lib/numero-brasileiro'
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { clienteHttp } from '@/services/api'
@@ -28,10 +29,7 @@ type Props = {
   aoReceber: (quantidade: number, total: number) => void
 }
 
-const paraNumero = (texto: string) => {
-  const n = Number(texto.trim().replace(/\./g, '').replace(',', '.'))
-  return Number.isFinite(n) ? n : 0
-}
+const paraNumero = (texto: string) => lerNumeroBr(texto) ?? 0
 const paraTexto = (valor: number) => valor.toFixed(2).replace('.', ',')
 const centavos = (v: number) => Math.round(v * 100)
 

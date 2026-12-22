@@ -1,5 +1,6 @@
 'use client'
 
+import { lerNumeroBr } from '@/lib/numero-brasileiro'
 import { useState } from 'react'
 import { InputPadrao } from '@/components/ui/input-padrao'
 import { TextareaPadrao } from '@/components/ui/textarea-padrao'
@@ -43,10 +44,7 @@ type Props = {
   aoMudarRepeticao?: (proxima: RepeticaoDoForm) => void
 }
 
-const numeroDoTexto = (texto: string) => {
-  const n = Number(texto.trim().replace(/\./g, '').replace(',', '.'))
-  return Number.isFinite(n) ? n : 0
-}
+const numeroDoTexto = (texto: string) => lerNumeroBr(texto) ?? 0
 
 function Campo({ id, rotulo, obrigatorio, children, ajuda }: { id: string; rotulo: string; obrigatorio?: boolean; children: React.ReactNode; ajuda?: React.ReactNode }) {
   return (

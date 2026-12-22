@@ -1,5 +1,6 @@
 'use client'
 
+import { lerNumeroBr } from '@/lib/numero-brasileiro'
 import { InputPadrao } from '@/components/ui/input-padrao'
 import { TextareaPadrao } from '@/components/ui/textarea-padrao'
 import { Label } from '@/components/ui/label'
@@ -31,10 +32,7 @@ type Props = {
   aoMudarRepeticao?: (proxima: RepeticaoDoForm) => void
 }
 
-const numeroDoTexto = (texto: string) => {
-  const n = Number(texto.trim().replace(/\./g, '').replace(',', '.'))
-  return Number.isFinite(n) ? n : 0
-}
+const numeroDoTexto = (texto: string) => lerNumeroBr(texto) ?? 0
 
 /**
  * Cadastro curto do título: quem, quanto, quando e em qual plano. Juros, multa e desconto ficam

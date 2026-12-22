@@ -1,5 +1,6 @@
 'use client'
 
+import { lerNumeroBr } from '@/lib/numero-brasileiro'
 import { Fragment, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
@@ -66,7 +67,7 @@ const REPETICAO_UNICA: RepeticaoDoForm = { tipo: 'unica', quantidade: '2' }
 const contagem = (n: number) => `${n} ${n === 1 ? 'conta' : 'contas'}`
 const valorDaLinha = (c: ContaPagarLista) => (contaEmAberto(c) ? saldoDaConta(c) : Number(c.valorLiquido ?? c.valorTotal) || 0)
 const somar = (lista: ContaPagarLista[]) => lista.reduce((s, c) => s + Math.round(valorDaLinha(c) * 100), 0) / 100
-const numeroDoTexto = (texto: string) => Number(texto.trim().replace(/\./g, '').replace(',', '.')) || 0
+const numeroDoTexto = (texto: string) => lerNumeroBr(texto) ?? 0
 
 function ConteudoContasAPagar() {
   const podeCriar = usePermissao('financeiro:create')

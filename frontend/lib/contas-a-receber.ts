@@ -1,3 +1,4 @@
+import { numeroOpcional } from '@/lib/numero-brasileiro'
 import { type GrupoVencimento, contaEmAberto, dataCivilDoIso, grupoDoVencimento, saldoDaConta as saldoEmAberto, valorParaCampo } from '@/lib/contas-a-pagar'
 
 export type TipoContaReceber = 'duplicata' | 'credito'
@@ -349,10 +350,9 @@ export function formatarDataBr(iso: string | null | undefined): string {
   return d.toLocaleDateString('pt-BR')
 }
 
+/** Vazio = 0; ilegível = NaN (a validação mostra o erro). */
 function parseDinheiro(texto: string): number {
-  const t = texto.trim().replace(/\./g, '').replace(',', '.')
-  const n = Number(t)
-  return Number.isFinite(n) ? n : Number.NaN
+  return numeroOpcional(texto) ?? 0
 }
 
 export function valorLiquidoForm(form: FormContaReceber): number {

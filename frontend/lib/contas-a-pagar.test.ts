@@ -5,6 +5,7 @@ import {
   csvContasPagar,
   diasDoVencimento,
   formContaPagarVazio,
+  formParaPayload,
   grupoDoVencimento,
   lerLinhaDigitavel,
   reguaDeVencimentos,
@@ -146,5 +147,13 @@ describe('planilha', () => {
     const [cabecalho, linha] = csv.split('\r\n')
     expect(cabecalho).toBe('Código;Vencimento;Fornecedor;Documento;Plano financeiro;Valor;A pagar;Situação;Origem')
     expect(linha).toBe(`CP00001;20/12/2026;"Alfa; Ltda";'=1+1;;1234,50;1000,00;Aberto;Manual`)
+  })
+})
+
+describe('valor digitado (item 14)', () => {
+  it('ponto de centavos não multiplica o valor; ponto de milhar continua milhar', () => {
+    const valorDe = (valorTotal: string) => formParaPayload({ ...formContaPagarVazio(), valorTotal }).valorTotal
+    expect(['4.50', '4,50', '150.75', '1.500', '1.500,00', '1500'].map(valorDe)).toEqual([4.5, 4.5, 150.75, 1500, 1500, 1500])
+    expect(formParaPayload({ ...formContaPagarVazio(), valorTotal: '100', valorDesconto: '2.50', valorJuros: '' })).toMatchObject({ valorDesconto: 2.5, valorJuros: 0 })
   })
 })
