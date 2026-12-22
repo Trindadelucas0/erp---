@@ -234,6 +234,54 @@ export type ResultadoComissao = {
   baseSemComissao: number
 }
 
+/** Soma vendas e devoluções na regra; bruta() é a comissão do que entrou até ali. */
+function acumularComissao(regra: RegraComissaoNomeada | null) {
+  const conta = { baseRegra: 0, baseSemComissao: 0, especiais: new Map<number, number>() }
+  return {
+    conta,
+    somar(i: ItemComissao, sinal: 1 | -1) {
+      if (!i.geraComissao || !regra) {
+        if (sinal > 0) conta.baseSemComissao += i.valor
+        return
+      }
+      const proprio = percentualEspecial(regra, i.produtoId)
+      if (proprio == null) conta.baseRegra += sinal * i.valor
+      else conta.especiais.set(proprio, (conta.especiais.get(proprio) ?? 0) + sinal * i.valor)
+    },
+    bruta(): number {
+      const { baseRegra, especiais } = conta
+      // Devolveu mais do que vendeu nesta base: o excesso abate a comissão dos outros percentuais.
+      const comissaoRegra = !regra ? 0 : baseRegra < 0 ? -comissaoPelaRegra(regra, -baseRegra) : comissaoPelaRegra(regra, baseRegra)
+      const comissaoEspecial = [...especiais.entries()].reduce((s, [pct, base]) => s + (base * pct) / 100, 0)
+      return arred(comissaoRegra + comissaoEspecial)
+    },
+  }
+}
+
+/**
+ * Quanto cada item somou (venda) ou tirou (devolução), na ordem em que aconteceu: a diferença que ele
+ * fez na comissão acumulada. Assim a soma das linhas é a comissão do mês, também nas faixas
+ * progressivas e no centavo. `total`: a comissão bruta já calculada, para as linhas fecharem com ela.
+ */
+export function comissaoPorItem(regra: RegraComissaoNomeada | null, movimentos: { devolucao: boolean; itens: ItemComissao[] }[], total?: number): number[][] {
+  const acumulado = acumularComissao(regra)
+  let antes = 0
+  let ultimo = null as [number, number] | null
+  const linhas = movimentos.map((m, a) =>
+    m.itens.map((i, b) => {
+      acumulado.somar(i, m.devolucao ? -1 : 1)
+      const agora = acumulado.bruta()
+      const diferenca = arred(agora - antes)
+      antes = agora
+      if (diferenca) ultimo = [a, b]
+      return diferenca
+    })
+  )
+  // Somar em outra ordem pode mudar o arredondamento do último centavo.
+  if (total !== undefined && ultimo) linhas[ultimo[0]][ultimo[1]] = arred(linhas[ultimo[0]][ultimo[1]] + total - antes)
+  return linhas
+}
+
 /**
  * Comissão do vendedor no período. Produto sem "Gera comissão" fica de fora sempre; produto com
  * percentual próprio paga o dele; o resto entra na base da regra (percentual ou faixas).
@@ -249,31 +297,16 @@ export function calcularComissaoVendedor(
   escolhaDoCargo?: string | null
 ): ResultadoComissao {
   const regra = regraEfetiva(c, vendedorId, escolhaDoCargo)
-  let baseRegra = 0
-  let baseSemComissao = 0
-  const especiais = new Map<number, number>()
-  const somar = (i: ItemComissao, sinal: 1 | -1) => {
-    if (!i.geraComissao || !regra) {
-      if (sinal > 0) baseSemComissao += i.valor
-      return
-    }
-    const proprio = percentualEspecial(regra, i.produtoId)
-    if (proprio == null) baseRegra += sinal * i.valor
-    else especiais.set(proprio, (especiais.get(proprio) ?? 0) + sinal * i.valor)
-  }
-  for (const i of itens) somar(i, 1)
-  for (const i of devolucoes) somar(i, -1)
-  const baseEspecial = [...especiais.values()].reduce((s, v) => s + v, 0)
-  // Devolveu mais do que vendeu nesta base: o excesso abate a comissão dos outros percentuais.
-  const comissaoRegra = !regra ? 0 : baseRegra < 0 ? -comissaoPelaRegra(regra, -baseRegra) : comissaoPelaRegra(regra, baseRegra)
-  const comissaoEspecial = [...especiais.entries()].reduce((s, [pct, base]) => s + (base * pct) / 100, 0)
-  const comissaoBruta = arred(comissaoRegra + comissaoEspecial)
+  const acumulado = acumularComissao(regra)
+  for (const i of itens) acumulado.somar(i, 1)
+  for (const i of devolucoes) acumulado.somar(i, -1)
+  const comissaoBruta = acumulado.bruta()
   return {
-    baseRegra: arred(baseRegra),
-    baseEspecial: arred(baseEspecial),
+    baseRegra: arred(acumulado.conta.baseRegra),
+    baseEspecial: arred([...acumulado.conta.especiais.values()].reduce((s, v) => s + v, 0)),
     comissao: Math.max(0, comissaoBruta),
     comissaoBruta,
     regra,
-    baseSemComissao: arred(baseSemComissao),
+    baseSemComissao: arred(acumulado.conta.baseSemComissao),
   }
 }

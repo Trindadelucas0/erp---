@@ -5,7 +5,7 @@
  *   GET     /relatorios/vendas?inicio&fim      → vendas do período (totais, por dia, vendedor, produto, cliente, pagamento)
  *   GET|PUT /configuracoes/metas-vendas?competencia=AAAA-MM → metas geral e por vendedor, com o realizado (Administrador)
  *   GET     /metas-vendas/minha                → meta e realizado do mês de quem está logado
- *   GET     /metas-vendas/minha-comissao       → comissão do mês de quem está logado (nunca a de outra pessoa)
+ *   GET     /metas-vendas/minha-comissao?competencia → comissão do mês, venda a venda, de quem está logado (nunca a de outra pessoa)
  *   GET     /promocoes                         → promoções (com a situação)
  *   GET     /promocoes/vigentes                → preço promocional por produto, hoje
  *   POST|PUT|DELETE /promocoes[/:id]           → Administrador; preço nunca abaixo do custo
@@ -32,8 +32,10 @@ import { paiDoPlano, tipoDoPlano } from '@/lib/servidor/planos-financeiros'
 import {
   CONFIG_COMISSAO_PADRAO,
   calcularComissaoVendedor,
+  comissaoPorItem,
   completarConfigComissao,
   descreverRegra,
+  percentualEspecial,
   validarConfigComissao,
   type ConfigComissaoVendas,
   regraEfetiva,
@@ -41,6 +43,7 @@ import {
   type MomentoComissao,
   type RegraComissaoNomeada,
 } from '@/lib/vendas/comissao'
+import type { LinhaComissao, MinhaComissao } from '@/lib/vendas/minha-comissao'
 import { SOBRA_COMISSAO_DESDE, abaterSobra, proximaCompetencia, type SobraComissao } from '@/lib/vendas/sobra-comissao'
 import { diaBrasilia, hojeBrasilia, mesBrasilia } from '@/lib/data-brasilia'
 import { regraDoCargo, type RegraSalario } from '@/lib/rh/folha'
@@ -210,7 +213,7 @@ export async function tratarVendasGestao(
   }
   if (recurso === 'configuracoes' && id === 'metas-vendas') return tratarConfigMetas(metodo, query, corpo, usuario)
   if (recurso === 'metas-vendas' && id === 'minha' && metodo === 'GET') return minhaMeta(usuario)
-  if (recurso === 'metas-vendas' && id === 'minha-comissao' && !acao && metodo === 'GET') return { corpo: minhaComissao(await lerBanco(), String(usuario.id)) }
+  if (recurso === 'metas-vendas' && id === 'minha-comissao' && !acao && metodo === 'GET') return { corpo: minhaComissao(await lerBanco(), String(usuario.id), query.get('competencia')) }
   if (recurso === 'promocoes') return tratarPromocoes(metodo, id, corpo, usuario)
   if (recurso === 'relatorios' && ['dre', 'comissao', 'estoque', 'vendas'].includes(id ?? '') && metodo === 'GET') {
     const banco = await lerBanco()
@@ -1064,7 +1067,11 @@ function relatorioVendas(banco: Banco, query: URLSearchParams, usuario: Registro
   }
 }
 
-type VendasDoVendedor = { itens: ItemComissao[]; pedidos: { id: string; numero: string; data: string; cliente: string; valor: number }[]; devolucoes: ItemComissao[]; valorDevolvido: number }
+/** Item com o que a tela mostra; motivo = por que não gera comissão ('' = gera). */
+type ItemDaVenda = ItemComissao & { nome: string; quantidade: number | null; motivo: string }
+/** Uma venda ou uma devolução, com os itens. */
+type Movimento = { devolucao: boolean; id: string; numero: string; data: string; cliente: string; itens: ItemDaVenda[] }
+type VendasDoVendedor = { movimentos: Movimento[]; itens: ItemComissao[]; pedidos: { id: string; numero: string; data: string; cliente: string; valor: number }[]; devolucoes: ItemComissao[]; valorDevolvido: number }
 
 /**
  * Comissão escolhida na regra de salário do cargo do funcionário (Pessoas › Salários):
@@ -1081,8 +1088,9 @@ export function escolhaComissaoDoCargo(banco: Banco, funcionarioId: string): str
 /**
  * Vendas (itens e devoluções) de cada vendedor no período. A data que conta (pagamento ou
  * fechamento do pedido) é a da regra de comissão do vendedor; sem regra, o pagamento.
+ * `aReceber` recebe os pedidos que ainda esperam o pagamento: não são venda, só aparecem como previsão.
  */
-function vendasPorVendedor(banco: Banco, config: ConfigComissaoVendas, p: { inicio: string; fim: string }, soDoVendedor?: string): Map<string, VendasDoVendedor> {
+function vendasPorVendedor(banco: Banco, config: ConfigComissaoVendas, p: { inicio: string; fim: string }, soDoVendedor?: string, aReceber?: Movimento[]): Map<string, VendasDoVendedor> {
   const momentos = new Map<string, MomentoComissao>()
   const momentoDo = (vendedor: string): MomentoComissao => {
     if (!momentos.has(vendedor)) momentos.set(vendedor, regraEfetiva(config, vendedor, escolhaComissaoDoCargo(banco, vendedor))?.momento ?? 'pago')
@@ -1093,31 +1101,41 @@ function vendasPorVendedor(banco: Banco, config: ConfigComissaoVendas, p: { inic
   const clientesSemComissao = new Set(colecao(banco, 'clientes').filter((c) => c.calculaComissao === false).map((c) => String(c.id)))
   const porVendedor = new Map<string, VendasDoVendedor>()
   const acumulado = (v: string) => {
-    if (!porVendedor.has(v)) porVendedor.set(v, { itens: [], pedidos: [], devolucoes: [], valorDevolvido: 0 })
+    if (!porVendedor.has(v)) porVendedor.set(v, { movimentos: [], itens: [], pedidos: [], devolucoes: [], valorDevolvido: 0 })
     return porVendedor.get(v)!
   }
   // Produto sem "Gera comissão" ou cliente sem comissão: nunca gera comissão (nem se estiver numa regra).
-  const itemComissao = (item: Registro, valor: number, clientePaga: boolean): ItemComissao => {
+  const itemComissao = (item: Registro, valor: number, quantidade: number | null, clientePaga: boolean): ItemDaVenda => {
     const prod = acharProdutoDoItem(produtos, item)
-    return { valor, geraComissao: clientePaga && !!prod?.flagComissao, produtoId: prod ? String(prod.id) : null }
+    const motivo = !clientePaga ? 'Cliente marcado para não gerar comissão' : !prod ? 'Produto não encontrado no cadastro' : !prod.flagComissao ? 'Produto não gera comissão' : ''
+    return { valor, geraComissao: !motivo, produtoId: prod ? String(prod.id) : null, nome: String(item.descricao || prod?.nomeVenda || item.codigo || 'Produto'), quantidade, motivo }
   }
+  const itensDoPedido = (ped: Registro): ItemDaVenda[] => {
+    const clientePaga = !clientesSemComissao.has(String(ped.clienteId ?? ''))
+    return ((ped.itens as Registro[] | undefined) ?? []).map((item) => itemComissao(item, num(item.total), num(item.quantidade) || null, clientePaga))
+  }
+  const movimento = (ped: Registro, data: string, itens: ItemDaVenda[]): Movimento => ({ devolucao: false, id: String(ped.id), numero: String(ped.numero ?? ''), data, cliente: String(ped.clienteNome ?? ''), itens })
   const pedidos = colecao(banco, 'pedidosVenda')
   for (const ped of pedidos) {
     // Só venda recebida no caixa gera comissão; a regra escolhe só a data (pagamento ou fechamento).
-    if (!pedidoRecebido(ped)) continue
+    const recebido = pedidoRecebido(ped)
+    if (!recebido && !(aReceber && etapaDoPedido(ped) === 'aguardando_pagamento')) continue
     const vendedor = vendedorDoPedido(banco, ped)
     if (!vendedor || (soDoVendedor && vendedor !== soDoVendedor)) continue
+    if (!recebido) {
+      const data = diaBrasilia(ped.data)
+      // Na regra do pagamento conta quando pagar; na do fechamento, no mês do pedido.
+      if (momentoDo(vendedor) === 'pago' || dentro(data, p)) aReceber?.push(movimento(ped, data, itensDoPedido(ped)))
+      continue
+    }
     const pago = ped.pagamento as { recebidoEm?: string } | undefined
     const dataBase = momentoDo(vendedor) === 'pago' ? (pago ? diaBrasilia(pago.recebidoEm ?? ped.data) : '') : String(ped.data ?? '')
     if (!dentro(dataBase, p)) continue
     const a = acumulado(vendedor)
-    const clientePaga = !clientesSemComissao.has(String(ped.clienteId ?? ''))
-    let valorPedido = 0
-    for (const item of (ped.itens as Registro[] | undefined) ?? []) {
-      const valor = num(item.total)
-      valorPedido += valor
-      a.itens.push(itemComissao(item, valor, clientePaga))
-    }
+    const itens = itensDoPedido(ped)
+    const valorPedido = itens.reduce((s, i) => s + i.valor, 0)
+    a.itens.push(...itens)
+    a.movimentos.push(movimento(ped, diaBrasilia(dataBase), itens))
     a.pedidos.push({ id: String(ped.id), numero: String(ped.numero), data: dataBase, cliente: String(ped.clienteNome ?? ''), valor: arred(valorPedido) })
   }
   for (const d of colecao(banco, 'devolucoesVenda')) {
@@ -1130,10 +1148,10 @@ function vendasPorVendedor(banco: Banco, config: ConfigComissaoVendas, p: { inic
     // Nem a de pedido que não conta como venda (não pago ou cancelado).
     if (!ped || !pedidoRecebido(ped)) continue
     const a = acumulado(vendedor)
-    for (const { item, valor } of itensDevolvidos(ped, d)) {
-      a.valorDevolvido += valor
-      a.devolucoes.push(itemComissao(item, valor, true))
-    }
+    const itens = itensDevolvidos(ped, d).map(({ item, valor, quantidade }) => itemComissao(item, valor, quantidade, true))
+    a.valorDevolvido += itens.reduce((s, i) => s + i.valor, 0)
+    a.devolucoes.push(...itens)
+    a.movimentos.push({ ...movimento(ped, diaBrasilia(d.data ?? d.createdAt), itens), devolucao: true, id: String(d.id) })
   }
   return porVendedor
 }
@@ -1142,15 +1160,15 @@ function vendasPorVendedor(banco: Banco, config: ConfigComissaoVendas, p: { inic
  * O que foi devolvido, item a item e sem o frete (que não entra na comissão). Devolução antiga,
  * gravada só com o valor: reparte entre os itens do pedido na proporção do que foi vendido.
  */
-function itensDevolvidos(ped: Registro, d: Registro): { item: Registro; valor: number }[] {
+function itensDevolvidos(ped: Registro, d: Registro): { item: Registro; valor: number; quantidade: number | null }[] {
   const vendidos = (ped.itens as Registro[] | undefined) ?? []
   const devolvidos = d.itens as Registro[] | undefined
   if (Array.isArray(devolvidos)) {
-    return devolvidos.map((i) => ({ item: vendidos.find((x) => x.id === i.itemId) ?? i, valor: num(i.total) }))
+    return devolvidos.map((i) => ({ item: vendidos.find((x) => x.id === i.itemId) ?? i, valor: num(i.total), quantidade: num(i.quantidade) || null }))
   }
   const valor = Math.max(0, num(d.total ?? d.valorTotal) - num(d.valorFrete))
   const totalVendido = vendidos.reduce((s, i) => s + num(i.total), 0)
-  return totalVendido > 0 ? vendidos.map((item) => ({ item, valor: (valor * num(item.total)) / totalVendido })) : []
+  return totalVendido > 0 ? vendidos.map((item) => ({ item, valor: (valor * num(item.total)) / totalVendido, quantidade: null })) : []
 }
 
 /** Por que o vendedor está sem regra (texto da coluna "Regra"). */
@@ -1209,9 +1227,13 @@ export function comissaoDoMes(
   funcionarioId: string,
   competencia: string
 ): SobraComissao & { regra: RegraComissaoNomeada | null; base: number; comissao: number } {
+  return contaDoMes(banco, funcionarioId, competencia).resultado
+}
+
+function contaDoMes(banco: Banco, funcionarioId: string, competencia: string, aReceber?: Movimento[]) {
   const config = completarConfigComissao(banco.configComissaoVendas as Partial<ConfigComissaoVendas>)
   const escolha = escolhaComissaoDoCargo(banco, funcionarioId)
-  const vendas = vendasPorVendedor(banco, config, mesInteiro(competencia), funcionarioId).get(funcionarioId)
+  const vendas = vendasPorVendedor(banco, config, mesInteiro(competencia), funcionarioId, aReceber).get(funcionarioId)
   const trazido = descontosTrazidos(banco, config, competencia, funcionarioId).get(funcionarioId) ?? 0
   const calculo = calcularComissaoVendedor(config, funcionarioId, vendas?.itens ?? [], vendas?.devolucoes ?? [], escolha)
   const saldo = abaterSobra(calculo.comissaoBruta, trazido, !!calculo.regra)
@@ -1219,35 +1241,60 @@ export function comissaoDoMes(
   if (competencia < SOBRA_COMISSAO_DESDE) saldo.sobra = 0
   // Cargo sem regra de salário e sem venda nem desconto no mês (ex.: financeiro): nada de linha "Comissão R$ 0,00".
   const semNada = escolha === undefined && !vendas?.pedidos.length && !saldo.trazido && !saldo.sobra
-  return { ...saldo, regra: semNada ? null : calculo.regra, base: Math.max(0, arred(calculo.baseRegra + calculo.baseEspecial)) }
+  const resultado = { ...saldo, regra: semNada ? null : calculo.regra, base: Math.max(0, arred(calculo.baseRegra + calculo.baseEspecial)) }
+  return { resultado, calculo, escolha, vendas }
 }
 
-export type MinhaComissao = {
-  competencia: string
-  comissao: number
-  /** Valor das vendas que entrou na conta, já sem as devoluções. */
-  base: number
-  /** Regra em palavras; vazio quando a pessoa não tem regra de comissão. */
-  regra: string
-  semRegra: string
-  sobra: SobraComissao
-  contrachequeFechado: boolean
-}
+/** Comissão de um mês da própria pessoa, venda a venda (janela "Minha comissão" em Orçamentos). Mesmo cálculo do contracheque. */
+export function minhaComissao(banco: Banco, pessoaId: string, pedida?: string | null): MinhaComissao {
+  const mesAtual = hoje().slice(0, 7)
+  const competencia = /^20\d{2}-(0[1-9]|1[0-2])$/.test(pedida ?? '') && pedida! < mesAtual ? pedida! : mesAtual
+  const aguardando: Movimento[] = []
+  // A previsão é de agora: em mês que já passou não há o que esperar.
+  const { resultado, calculo, escolha, vendas } = contaDoMes(banco, pessoaId, competencia, competencia === mesAtual ? aguardando : undefined)
+  const { regra } = calculo
+  const naOrdem = (x: Movimento, y: Movimento) => x.data.localeCompare(y.data) || Number(x.devolucao) - Number(y.devolucao) || x.numero.localeCompare(y.numero, 'pt-BR', { numeric: true })
+  const movimentos = [...(vendas?.movimentos ?? [])].sort(naOrdem)
+  aguardando.sort(naOrdem)
 
-/** Comissão do mês, até agora, da própria pessoa (quadro da meta em Orçamentos). Mesmo cálculo do contracheque. */
-export function minhaComissao(banco: Banco, pessoaId: string, competencia = hoje().slice(0, 7)): MinhaComissao {
-  const { comissao, base, comissaoDoMes: doMes, trazido, sobra } = comissaoDoMes(banco, pessoaId, competencia)
-  const config = completarConfigComissao(banco.configComissaoVendas as Partial<ConfigComissaoVendas>)
-  const escolha = escolhaComissaoDoCargo(banco, pessoaId)
-  const regra = regraEfetiva(config, pessoaId, escolha)
+  const linha = (m: Movimento, comissoes: number[]): LinhaComissao => ({
+    id: m.id,
+    numero: m.numero,
+    data: m.data,
+    cliente: m.cliente,
+    valor: arred(m.itens.reduce((s, i) => s + i.valor, 0)),
+    base: regra ? arred(m.itens.reduce((s, i) => s + (i.geraComissao ? i.valor : 0), 0)) : 0,
+    comissao: arred(comissoes.reduce((s, v) => s + v, 0)),
+    itens: m.itens.map((i, n) => ({
+      nome: i.nome,
+      quantidade: i.quantidade,
+      valor: arred(i.valor),
+      percentual: regra && i.geraComissao ? (percentualEspecial(regra, i.produtoId) ?? (regra.tipo === 'percentual' ? regra.percentual : null)) : null,
+      comissao: comissoes[n],
+      motivo: i.motivo || (regra ? '' : 'Sem regra de comissão'),
+    })),
+  })
+  const porItem = comissaoPorItem(regra, movimentos, calculo.comissaoBruta)
+  const linhas = movimentos.map((m, n) => ({ devolucao: m.devolucao, linha: linha(m, porItem[n]) }))
+  const previsao = comissaoPorItem(regra, [...movimentos, ...aguardando]).slice(movimentos.length)
+  // Mais recente primeiro.
+  const lista = (devolucao: boolean) => linhas.filter((l) => l.devolucao === devolucao).map((l) => l.linha).reverse()
+
   return {
     competencia,
-    comissao,
-    base,
-    regra: regra ? `${descreverRegra(regra)}. A venda conta ${regra.momento === 'pago' ? 'quando o cliente paga' : 'na data do pedido, depois de paga'}.` : '',
+    mesAtual,
+    comissao: resultado.comissao,
+    base: resultado.base,
+    regra: regra ? descreverRegra(regra) : '',
+    momento: regra?.momento ?? 'pago',
+    faixas: regra?.tipo === 'faixas' ? regra.faixas : [],
+    baseRegra: calculo.baseRegra,
     semRegra: regra ? '' : textoSemRegra(escolha),
-    sobra: { comissaoDoMes: doMes, trazido, sobra },
+    sobra: { comissaoDoMes: resultado.comissaoDoMes, trazido: resultado.trazido, sobra: resultado.sobra },
     contrachequeFechado: colecao(banco, 'contracheques').some((c) => c.status === 'fechado' && c.competencia === competencia && c.funcionarioId === pessoaId),
+    vendas: lista(false),
+    devolucoes: lista(true),
+    aReceber: aguardando.map((m, n) => linha(m, previsao[n])).reverse(),
   }
 }
 
@@ -1272,7 +1319,7 @@ function relatorioComissao(banco: Banco, query: URLSearchParams, usuario: Regist
   const mes = p.inicio.slice(0, 7)
   const umMes = p.inicio.endsWith('-01') && p.fim.slice(0, 7) === mes
   const trazidos = umMes ? descontosTrazidos(banco, config, mes, so) : new Map<string, number>()
-  for (const v of trazidos.keys()) if (!porVendedor.has(v)) porVendedor.set(v, { itens: [], pedidos: [], devolucoes: [], valorDevolvido: 0 })
+  for (const v of trazidos.keys()) if (!porVendedor.has(v)) porVendedor.set(v, { movimentos: [], itens: [], pedidos: [], devolucoes: [], valorDevolvido: 0 })
   const vendedores = [...porVendedor.entries()].map(([vendedorId, a]) => {
     const escolha = escolhaComissaoDoCargo(banco, vendedorId)
     const calculo = calcularComissaoVendedor(config, vendedorId, a.itens, a.devolucoes, escolha)

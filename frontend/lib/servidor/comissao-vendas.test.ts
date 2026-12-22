@@ -57,7 +57,12 @@ describe('Comissão do funcionário (contracheque e relatório)', () => {
 
   it('quadro da meta em Orçamentos: só a comissão da própria pessoa, com a regra em palavras', () => {
     const banco = bancoDeTeste(true)
-    expect(minhaComissao(banco, 'ana', '2026-12')).toMatchObject({ comissao: 30, base: 1500, regra: '2% sobre as vendas. A venda conta na data do pedido, depois de paga.', semRegra: '', contrachequeFechado: false })
+    expect(minhaComissao(banco, 'ana', '2026-12')).toMatchObject({
+      comissao: 30, base: 1500, regra: '2% sobre as vendas', momento: 'fechado', semRegra: '', contrachequeFechado: false,
+      vendas: [{ numero: '2', valor: 1000, comissao: 20 }, { numero: '1', comissao: 20, itens: [{ percentual: 2, motivo: '' }] }],
+      devolucoes: [{ numero: '2', data: '2026-12-07', valor: 500, comissao: -10 }],
+      aReceber: [],
+    })
     // Quem ainda não vendeu vê zero e a regra dele, nunca o valor de outra pessoa.
     expect(minhaComissao(banco, 'bia', '2026-12')).toMatchObject({ comissao: 0, base: 0, semRegra: '' })
     // Cargo com regra de salário "Sem comissão".

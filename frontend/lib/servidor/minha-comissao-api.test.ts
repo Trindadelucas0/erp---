@@ -40,7 +40,7 @@ beforeAll(async () => {
       sessoes: Object.fromEntries(['adm', 'ana', 'bia'].map((p) => [`tk-${p}`, { pessoaId: p, criadaEm: agora }])),
       produtos: [{ id: 'p1', sku: '1', flagComissao: true }],
       clientes: [{ id: 'c1', nome: 'Cliente' }],
-      pedidosVenda: [venda('1', 'ana', 1000), venda('2', 'bia', 7000)],
+      pedidosVenda: [venda('1', 'ana', 1000), venda('2', 'bia', 7000), { ...venda('3', 'ana', 500), status: 'aguardando_pagamento', pagamento: null }, { ...venda('4', 'bia', 900), status: 'aguardando_pagamento', pagamento: null }],
     })
   )
   process.chdir(pasta)
@@ -56,6 +56,12 @@ it('cada vendedor recebe só a própria comissão, mesmo pedindo a de outro', as
   // Regra padrão: 2% quando o cliente paga.
   expect(await ler('ana', '/metas-vendas/minha-comissao')).toMatchObject({ status: 200, json: { comissao: 20, base: 1000 } })
   expect((await ler('ana', '/metas-vendas/minha-comissao?vendedorId=bia')).json.comissao).toBe(20)
+  // Vendas e previsão também: só as dela, e o que espera pagamento não soma.
+  const ana = (await ler('ana', '/metas-vendas/minha-comissao')).json
+  expect([ana.vendas, ana.aReceber].map((l) => l.map((x: { numero: string; comissao: number }) => [x.numero, x.comissao]))).toEqual([[['1', 20]], [['3', 10]]])
+  // Mês passado vem pedido na tela; mês inválido ou futuro cai no atual.
+  expect((await ler('ana', '/metas-vendas/minha-comissao?competencia=2024-05')).json).toMatchObject({ competencia: '2024-05', comissao: 0, vendas: [], aReceber: [] })
+  for (const mes of ['2999-01', '2099-01', 'abc']) expect((await ler('ana', `/metas-vendas/minha-comissao?competencia=${mes}`)).json.competencia).toBe(ana.mesAtual)
   expect((await ler('bia', '/metas-vendas/minha-comissao')).json.comissao).toBe(140)
   expect((await ler('ana', '/relatorios/comissao')).status).toBe(403)
   expect((await ler('ninguem', '/metas-vendas/minha-comissao')).status).toBe(401)
