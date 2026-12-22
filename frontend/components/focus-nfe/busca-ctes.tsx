@@ -1,9 +1,10 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { classesCampo, classesCampoLista } from '@/components/ui/classes-campo'
+import { ParametrosCte, type ConfigCte } from '@/components/focus-nfe/parametros-cte'
 import { QuadroBuscaFocus, type SituacaoDaBusca } from '@/components/focus-nfe/quadro-busca-focus'
 
 type SituacaoCte = 'vencimento' | 'conferir' | 'aguardando' | 'lendo' | 'vinculado' | 'resolvido' | 'ignorado'
@@ -31,11 +32,14 @@ type Cte = {
   custos: { nota: string; valor: number; noCusto: number; foraDoCusto: number; motivoFora: string }[]
 }
 
-type DadosDosCtes = SituacaoDaBusca & {
+type ListaSemCte = { total: number; notas: { id: string; numero: string; fornecedorNome: string; entradaEm: string | null; ate: string | null; motivo: string }[] }
+
+type DadosDosCtes = SituacaoDaBusca & ConfigCte & {
   totais: Record<SituacaoCte, number>
   ctes: Cte[]
-  totalFobSemCte: number
-  fobSemCte: { id: string; numero: string; fornecedorNome: string; entradaEm: string; motivo: string }[]
+  /** Notas FOB sem CT-e: dentro do limite de dias e depois dele. */
+  esperandoCte: ListaSemCte
+  semCte: ListaSemCte
 }
 
 const GRUPOS: { situacao: SituacaoCte; titulo: string }[] = [
@@ -116,6 +120,30 @@ function Decisao({ cte, ocupado, agir }: { cte: Cte; ocupado: boolean; agir: (ac
   )
 }
 
+/** Notas com frete por conta da empresa que ainda não têm CT-e. */
+function NotasSemCte({ titulo, lista, children }: { titulo: string; lista: ListaSemCte; children: ReactNode }) {
+  return (
+    <details open className="rounded-md border border-border px-3 py-2 text-sm">
+      <summary className="cursor-pointer py-1 font-medium">
+        {titulo}: {lista.total}
+      </summary>
+      <p className="text-muted-foreground">{children}</p>
+      <ul className="divide-y divide-border">
+        {lista.notas.map((n) => (
+          <li key={n.id}>
+            <a href={`/entrada-notas/${n.id}`} className="inline-flex min-h-8 items-center underline">
+              NF {n.numero} · {n.fornecedorNome}
+            </a>{' '}
+            ({n.ate ? `limite: ${dia(n.ate)}; ` : ''}{n.entradaEm ? `entrou em ${dia(n.entradaEm)}, com o frete fora do custo` : 'ainda não deu entrada'}
+            {n.motivo ? `; motivo: ${n.motivo}` : ''})
+          </li>
+        ))}
+      </ul>
+      {lista.notas.length < lista.total && <p className="py-1 text-muted-foreground">Mostrando as {lista.notas.length} mais recentes.</p>}
+    </details>
+  )
+}
+
 /** Busca de CT-e (frete) na Focus: liga, escolhe a data e mostra a que nota cada frete pertence. */
 export function BuscaDeCtes() {
   const [vencimentos, setVencimentos] = useState<Record<string, string>>({})
@@ -138,15 +166,21 @@ export function BuscaDeCtes() {
       aviso={
         <>
           Com a busca ligada, depois da entrada da mercadoria o frete é <strong>lançado sozinho no custo dos produtos e no contas a
-          pagar</strong>, inclusive o de notas que já entraram, a partir da data abaixo. Se já existir uma conta parecida da mesma transportadora, lançada
+          pagar</strong>, inclusive o de notas que já entraram, a partir da data inicial escolhida. Se já existir uma conta parecida da mesma transportadora, lançada
           à mão, o CT-e para em “Para conferir” até alguém decidir. No painel da Focus, o recebimento de CT-e precisa estar ligado para o CNPJ; confira
           antes o preço, porque a Focus pode cobrar também pelos CT-e que ficam fora. A data inicial definida lá não pode ser mudada
           depois.
         </>
       }
+      configuracao={(dados, aoSalvar) => <ParametrosCte dados={dados} aoSalvar={aoSalvar} />}
     >
       {(dados, enviar) => (
         <>
+        {dados.esperandoCte.total > 0 && (
+          <NotasSemCte titulo="Notas FOB esperando o CT-e" lista={dados.esperandoCte}>
+            O sistema busca a cada {dados.intervaloMinutos} minutos. Quando o CT-e chega, ele é vinculado sozinho. Cancelamento ou troca de um CT-e já encontrado só aparece na próxima busca.
+          </NotasSemCte>
+        )}
         {dados.ctes.length === 0 && dados.ultimaEm && <p className="text-sm text-muted-foreground">Nenhum CT-e encontrado a partir desta data.</p>}
         {GRUPOS.filter((g) => dados.totais[g.situacao] > 0).map((g) => {
             const doGrupo = dados.ctes.filter((c) => c.situacao === g.situacao)
@@ -206,22 +240,10 @@ export function BuscaDeCtes() {
               </details>
             )
           })}
-        {dados.totalFobSemCte > 0 && (
-          <details className="rounded-md border border-border px-3 py-2 text-sm">
-            <summary className="cursor-pointer py-1 font-medium">Notas FOB que entraram sem CT-e: {dados.totalFobSemCte}</summary>
-            <p className="text-muted-foreground">O frete destas notas ainda não está no custo. Se o CT-e chegar depois, ele é lançado sozinho.</p>
-            <ul className="divide-y divide-border">
-              {dados.fobSemCte.map((n) => (
-                <li key={n.id}>
-                  <a href={`/entrada-notas/${n.id}`} className="inline-flex min-h-8 items-center underline">
-                    NF {n.numero} · {n.fornecedorNome}
-                  </a>{' '}
-                  (entrou em {dia(n.entradaEm)}{n.motivo ? `; motivo: ${n.motivo}` : ''})
-                </li>
-              ))}
-            </ul>
-            {dados.fobSemCte.length < dados.totalFobSemCte && <p className="py-1 text-muted-foreground">Mostrando as {dados.fobSemCte.length} mais recentes.</p>}
-          </details>
+        {dados.semCte.total > 0 && (
+          <NotasSemCte titulo="Notas FOB sem CT-e, fora do limite de dias" lista={dados.semCte}>
+            Confira com a transportadora ou o fornecedor. O sistema parou de buscar por elas. Para tentar de novo, use “Buscar CT-e agora” ou aumente o limite de dias acima.
+          </NotasSemCte>
         )}
         </>
       )}

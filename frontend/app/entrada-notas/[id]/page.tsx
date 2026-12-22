@@ -81,6 +81,9 @@ function Resumo({ nota }: { nota: NotaAberta }) {
     ['Pedido de compra', nota.pedidoCompraNumero ? `nº ${nota.pedidoCompraNumero}` : 'sem pedido'],
     ...(nota.transportadora ? ([['Transportadora', nota.transportadora]] as [string, string][]) : []),
     ...(nota.volumes ? ([['Volumes', String(nota.volumes)]] as [string, string][]) : []),
+    ['Frete', nota.frete.pagador],
+    ...(nota.frete.pagoPelaEmpresa && !nota.frete.ctes.length ? ([['CT-e do frete', 'nenhum vinculado ainda']] as [string, string][]) : []),
+    ...nota.frete.ctes.map((c): [string, string] => [`CT-e ${c.numero} vinculado`, `${c.transportadoraNome} · ${moeda(c.valor)}${c.notas > 1 ? ` (dividido entre ${c.notas} notas)` : ''}`]),
     ['Série', nota.serie || 'não informada'],
     ['Chave', nota.chaveNfe],
   ]

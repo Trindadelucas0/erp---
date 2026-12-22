@@ -27,6 +27,8 @@ export type NotaAberta = {
   canceladaNaSefaz: boolean
   /** Frete por conta da empresa (FOB) e o CT-e ainda não chegou: só segue com motivo. */
   faltaCte: boolean
+  /** Quem paga o frete e os CT-e vinculados. `notas` = quantas notas o CT-e cobre. */
+  frete: { pagador: string; pagoPelaEmpresa: boolean; ctes: { numero: string; transportadoraNome: string; valor: number; notas: number }[] }
   pagamentoParaConferir: boolean
   semPagamento: boolean
   /** A nota veio escrita "sem pagamento", mesmo que alguém já tenha dito que há o que pagar. */

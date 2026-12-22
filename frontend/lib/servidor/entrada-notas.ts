@@ -57,7 +57,7 @@ import {
   travasDaLiberacao,
   type ItemRecebimento,
 } from '@/lib/servidor/recebimento-compras'
-import { exigirMotivoSemCte, faltaCte } from '@/lib/servidor/frete-cte'
+import { exigirMotivoSemCte, faltaCte, freteNaNota } from '@/lib/servidor/frete-cte'
 import { destinoDaNota, ehDestino } from '@/lib/servidor/destino-nota'
 import { cadastrarFornecedoresDasNotas, confirmarDestinos, criarProdutoDoItem, filaDaNota, guardasAbertas, painelDeNotas, pendenciasDaNota } from '@/lib/servidor/preparo-nota'
 import { compararCodigoPlano, planoEhDespesa, planoEhSubgrupo, type PlanoCatalogo } from '@/lib/plano-financeiro'
@@ -321,6 +321,7 @@ function paraDetalhe(banco: Banco, r: Registro) {
     destinoMotivo: destino.motivo,
     canceladaNaSefaz: !!r.canceladaNaSefazEm,
     faltaCte: faltaCte(banco, r),
+    frete: freteNaNota(banco, r),
     pagamentoParaConferir: r.status === 'vinculo' && pagamentoParaConferir(r),
     semPagamento: notaSemPagamento(r),
     declaradaSemPagamento: declaradaSemPagamento(r),

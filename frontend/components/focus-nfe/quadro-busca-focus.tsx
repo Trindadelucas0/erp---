@@ -18,6 +18,8 @@ export type SituacaoDaBusca = {
   ultimoResumo: string
   erro: string
   intervaloMinutos: number
+  /** Nenhuma nota esperando: a busca automática fica parada até aparecer uma. */
+  semEspera: boolean
 }
 
 type Props<T> = {
@@ -27,12 +29,14 @@ type Props<T> = {
   titulo: string
   descricao: string
   aviso: ReactNode
+  /** Configuração própria, no lugar da data e do liga e desliga. `aoSalvar` atualiza o quadro. */
+  configuracao?: (dados: T, aoSalvar: (novos: T) => void) => ReactNode
   /** O que vem depois da configuração. `enviar` faz um POST, mostra o resultado e devolve true se deu certo. */
   children?: (dados: T, enviar: (caminho: string, corpo: object, falha: string) => Promise<boolean>) => ReactNode
 }
 
 /** Quadro de busca automática na Focus (CT-e e NFS-e): liga, escolhe a data, busca agora e mostra a situação. */
-export function QuadroBuscaFocus<T extends SituacaoDaBusca>({ id, nome, titulo, descricao, aviso, children }: Props<T>) {
+export function QuadroBuscaFocus<T extends SituacaoDaBusca>({ id, nome, titulo, descricao, aviso, configuracao, children }: Props<T>) {
   const rota = `/focus-nfe/recebidas/${id}`
   const [dados, setDados] = useState<T | null>(null)
   const [ligada, setLigada] = useState(false)
@@ -107,7 +111,7 @@ export function QuadroBuscaFocus<T extends SituacaoDaBusca>({ id, nome, titulo, 
               ? 'Situação: buscando agora…'
               : dados.impedimento
                 ? `Situação: parada. ${dados.impedimento}`
-                : `Situação: ligada, a cada ${dados.intervaloMinutos} minutos. ${dados.ultimaEm ? `Última consulta em ${new Date(dados.ultimaEm).toLocaleString('pt-BR')}. ${dados.erro ? '' : dados.ultimoResumo}` : 'A primeira consulta começa em até um minuto.'}`}
+                : `Situação: ${dados.semEspera ? `ligada, mas sem consultar: nenhuma nota espera ${nome}. A busca volta sozinha quando houver uma` : `ligada, a cada ${dados.intervaloMinutos} minutos`}. ${dados.ultimaEm ? `Última consulta em ${new Date(dados.ultimaEm).toLocaleString('pt-BR')}. ${dados.erro ? '' : dados.ultimoResumo}` : dados.semEspera ? '' : 'A primeira consulta começa em até um minuto.'}`}
           </p>
         )}
         {dados?.erro && !dados.buscando && (
@@ -116,6 +120,10 @@ export function QuadroBuscaFocus<T extends SituacaoDaBusca>({ id, nome, titulo, 
           </p>
         )}
 
+        {configuracao ? (
+          dados && configuracao(dados, setDados)
+        ) : (
+        <>
         <div className="space-y-2">
           <Label htmlFor={`busca-${id}-desde`}>Buscar {nome} com emissão a partir de</Label>
           <input id={`busca-${id}-desde`} name={`busca-${id}-desde`} type="date" value={desde} onChange={(e) => setDesde(e.target.value)} className={classesCampoLista} />
@@ -125,11 +133,15 @@ export function QuadroBuscaFocus<T extends SituacaoDaBusca>({ id, nome, titulo, 
           <input id={`busca-${id}-ligada`} name={`busca-${id}-ligada`} type="checkbox" className="size-5" checked={ligada} onChange={(e) => setLigada(e.target.checked)} />
           Buscar {nome} automaticamente
         </label>
+        </>
+        )}
 
         <div className="flex flex-wrap gap-2">
-          <BotaoPrimario type="button" name={`salvar-busca-${id}`} onClick={() => void salvar()} disabled={salvando || !dados}>
-            {salvando ? 'Conferindo na Focus…' : `Salvar busca de ${nome}`}
-          </BotaoPrimario>
+          {!configuracao && (
+            <BotaoPrimario type="button" name={`salvar-busca-${id}`} onClick={() => void salvar()} disabled={salvando || !dados}>
+              {salvando ? 'Conferindo na Focus…' : `Salvar busca de ${nome}`}
+            </BotaoPrimario>
+          )}
           <Button type="button" variant="outline" name={`buscar-${id}-agora`} className="min-h-10" onClick={() => void buscarAgora()} disabled={!dados || !!dados.impedimento || buscando}>
             {buscando ? 'Buscando…' : `Buscar ${nome} agora`}
           </Button>

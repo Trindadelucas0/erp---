@@ -95,7 +95,7 @@ const busca = criarBusca<NfseLida>({
   recebidos: 'as NFS-e recebidas',
   colecao: 'nfsesFocusRecebidas',
   caminho: '/v2/nfsens_recebidas',
-  campoChave: 'chave_nfse',
+  camposChave: ['chave_nfse'],
   doResumo: (item) => ({
     prestadorNome: String(item.nome_prestador ?? '') || 'Prestador não informado',
     prestadorDocumento: soDigitos(item.documento_prestador),

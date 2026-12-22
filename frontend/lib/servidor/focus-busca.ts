@@ -46,8 +46,14 @@ type Config = {
   desde?: string
   versao?: number
   versaoCnpj?: string
+  /** Campos de onde a chave foi lida até essa versão. Se mudarem, a lista é relida do começo. */
+  versaoCampo?: string
   ultimaEm?: string
   proximaEm?: string
+  // Só do CT-e (ver focus-ctes-recebidos.ts):
+  soComNota?: boolean
+  usarLimite?: boolean
+  diasLimite?: number
   ultimoResumo?: string
   erro?: string
 }
@@ -60,11 +66,16 @@ type Definicao<Lido> = {
   recebidos: string
   colecao: string
   caminho: string
-  campoChave: string
+  /** Nomes que a Focus usa para a chave: o manual e a resposta real podem ser diferentes. */
+  camposChave: string[]
   /** Campos próprios do documento, tirados do resumo da Focus. */
   doResumo: (item: Record<string, unknown>) => Record<string, unknown>
   ler: (xml: string) => (Lido & { chave: string }) | null
   guardarXml: (lido: Lido, cnpjEmpresa: string) => boolean
+  /** Há documento esperado agora? Se não houver, a busca automática fica parada. Sem isto, busca sempre. */
+  esperando?: (banco: Banco) => boolean
+  /** Campos próprios da configuração. Texto = o que está errado. */
+  daConfiguracao?: (corpo: Record<string, unknown>) => Partial<Config> | string
   /** Roda no fim de cada busca e a cada volta do relógio. */
   depois?: () => Promise<void>
 }
@@ -89,6 +100,12 @@ export function criarBusca<Lido>(def: Definicao<Lido>) {
     banco.focusNfe = { ...((banco.focusNfe as object | undefined) ?? { apiToken: '', homologacao: true }), [def.id]: { ...configDe(banco), ...mudanca } }
   }
 
+  const versaoCampo = def.camposChave.join()
+  const chaveDe = (item: Record<string, unknown>) => def.camposChave.map((c) => soDigitos(item[c])).find((c) => c.length >= 44) ?? ''
+
+  /** Nenhum documento esperado: o relógio não consulta a Focus até aparecer algum. O botão “buscar agora” continua valendo. */
+  const semEspera = (banco: Banco) => !!def.esperando && !def.esperando(banco)
+
   /** Por que a busca não roda agora ('' = pode rodar). */
   function impedimento(banco: Banco): string {
     if (!tokenDe(banco)) return 'Falta o token de produção da Focus. Informe no quadro “Busca automática de notas de compra”.'
@@ -107,7 +124,8 @@ export function criarBusca<Lido>(def: Definicao<Lido>) {
       temToken: !!tokenDe(banco),
       buscando: !!andamento.rodando,
       ultimaEm: c.ultimaEm ?? null,
-      proximaEm: c.proximaEm ?? null,
+      proximaEm: semEspera(banco) ? null : (c.proximaEm ?? null),
+      semEspera: semEspera(banco),
       ultimoResumo: c.ultimoResumo ?? '',
       erro: c.erro ?? '',
       intervaloMinutos: configuracaoBusca.intervaloMs / MINUTO,
@@ -128,14 +146,16 @@ export function criarBusca<Lido>(def: Definicao<Lido>) {
     }
     if (!Array.isArray(lido)) throw new ErroDaFocus('A Focus respondeu algo que o sistema não entendeu. Ele tenta de novo sozinho.')
     const itens = lido as Record<string, unknown>[]
+    // Sem isto os documentos seriam descartados calados e a lista ficaria como lida.
+    if (itens.length && !itens.some(chaveDe)) throw new ErroDaFocus(`A Focus mandou a lista de ${def.nome} sem a chave dos documentos. Nada foi importado: avise o suporte do sistema.`)
     const dosItens = Math.max(0, ...itens.map((i) => Number(i.versao) || 0))
     return { itens, versao: Math.max(versao, dosItens || Number(r.cabecalho.get('x-max-version')) || 0) }
   }
 
   /** Guarda (ou atualiza) um documento da lista. Devolve true quando é novo. */
   function guardarResumo(banco: Banco, item: Record<string, unknown>, desde?: string): boolean {
-    const chave = soDigitos(item[def.campoChave])
-    if (chave.length < 44) return false
+    const chave = chaveDe(item)
+    if (!chave) return false
     const situacaoNova = String(item.situacao ?? 'autorizado').toLowerCase()
     const existente = guardados(banco).find((x) => x.chave === chave)
     if (existente) {
@@ -189,13 +209,13 @@ export function criarBusca<Lido>(def: Definicao<Lido>) {
       if (identidade(banco) !== usada) return resumo
       const c = configDe(banco)
       const cnpj = cnpjDaEmpresa(banco)
-      const lida = (c.versaoCnpj ?? cnpj) === cnpj ? Number(c.versao) || 0 : 0
+      const lida = (c.versaoCnpj ?? cnpj) === cnpj && c.versaoCampo === versaoCampo ? Number(c.versao) || 0 : 0
       const { itens, versao } = await listarNaFocus(tokenDe(banco), cnpj, lida)
       // Os documentos e a versão são gravados juntos: se algo falhar, a próxima consulta pede de novo.
       const mudou = await alterarBanco((b) => {
         if (identidade(b) !== usada) return true
         for (const item of itens) if (guardarResumo(b, item, c.desde)) resumo.novos++
-        gravarConfig(b, { versao, versaoCnpj: cnpj })
+        gravarConfig(b, { versao, versaoCnpj: cnpj, versaoCampo })
         return false
       })
       if (mudou) return resumo
@@ -261,7 +281,7 @@ export function criarBusca<Lido>(def: Definicao<Lido>) {
     await depois()
     const banco = await lerBanco()
     const proxima = configDe(banco).proximaEm
-    if (impedimento(banco) || (proxima && proxima > agora())) return
+    if (impedimento(banco) || (proxima && proxima > agora()) || semEspera(banco)) return
     await buscar()
   }
 
@@ -276,6 +296,8 @@ export function criarBusca<Lido>(def: Definicao<Lido>) {
   async function salvar(corpo: Record<string, unknown>, paraTela: (banco: Banco) => object): Promise<Resposta> {
     const desde = String(corpo.desde ?? '').trim()
     if (!dataValida(desde)) return falha(`Informe a data “Buscar ${def.nome} com emissão a partir de”.`)
+    const proprios = def.daConfiguracao?.(corpo) ?? {}
+    if (typeof proprios === 'string') return falha(proprios)
     const ligada = corpo.ligada === true
     if (ligada) {
       const banco = await lerBanco()
@@ -293,10 +315,11 @@ export function criarBusca<Lido>(def: Definicao<Lido>) {
     const config = await alterarBanco((b) => {
       // Data nova: relê a lista toda (o que já foi guardado não repete).
       const recomecar = configDe(b).desde !== desde
-      gravarConfig(b, { ligada, desde, erro: '', proximaEm: agora(), ...(recomecar ? { versao: 0 } : {}) })
-      return paraTela(b)
+      gravarConfig(b, { ...proprios, ligada, desde, erro: '', proximaEm: agora(), ...(recomecar ? { versao: 0 } : {}) })
+      return { ...paraTela(b), semEspera: semEspera(b) }
     })
-    return { corpo: { ...config, mensagem: ligada ? `Busca de ${def.nome} ligada. A primeira consulta começa em até um minuto.` : `Configuração salva. A busca de ${def.nome} está desligada.` } }
+    const quando = config.semEspera ? `Nenhuma nota espera ${def.nome} agora: a consulta começa sozinha quando houver uma.` : 'A primeira consulta começa em até um minuto.'
+    return { corpo: { ...config, mensagem: ligada ? `Busca de ${def.nome} ligada. ${quando}` : `Configuração salva. A busca de ${def.nome} está desligada.` } }
   }
 
   /** Rotas de configuração em /focus-nfe/recebidas/<id>. null = não é daqui (ou é ação própria do documento). */

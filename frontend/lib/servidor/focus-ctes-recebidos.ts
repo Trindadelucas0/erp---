@@ -2,7 +2,7 @@
  * Busca automática dos CT-e (frete) na Focus NFe e vínculo com as notas de compra.
  *
  *   GET  /focus-nfe/recebidas/ctes          → configuração, situação e CT-e encontrados
- *   POST /focus-nfe/recebidas/ctes          → { ligada, desde }
+ *   POST /focus-nfe/recebidas/ctes          → { ligada, desde, soComNota, usarLimite, diasLimite }
  *   POST /focus-nfe/recebidas/ctes/buscar   → antecipa a busca (o servidor já consulta sozinho)
  *   POST /focus-nfe/recebidas/ctes/{id}/vencimento → { vencimento } do frete, quando o CT-e não traz a cobrança
  *   POST /focus-nfe/recebidas/ctes/{id}/lancar     → { soCusto } lança um CT-e em dúvida (soCusto: a conta já existe)
@@ -10,6 +10,10 @@
  *   POST /focus-nfe/recebidas/ctes/{id}/conferido  → { motivo } alerta já visto, fica como está
  *   POST /focus-nfe/recebidas/ctes/{id}/reabrir    → apaga a decisão
  *   Tudo aqui é só do Administrador.
+ *
+ * Só busca sozinho enquanto houver nota FOB esperando o CT-e, dentro do limite de dias. Sem nenhuma,
+ * fica parado: cancelamento e substituição só são vistos na próxima busca (por nota nova ou pelo botão). As duas regras se
+ * desativam nos parâmetros da busca, no Buscador de NF.
  *
  * Só interessa o frete de compra pago pela empresa (FOB). A lista da Focus não diz quem paga nem qual é
  * a nota, então o servidor baixa o XML de cada CT-e e decide por ele e pela NF-e (modFrete).
@@ -26,17 +30,43 @@ import { criarBusca, erroDoVencimento, falha, type Resposta } from '@/lib/servid
 import { cnpjDaEmpresa } from '@/lib/servidor/focus-notas-recebidas'
 import { classificar, contextoDosCtes, desfazerFrete, lancarFrete, lerXmlCte, motivoSemCte, notasFobSemCte, numeroDaChave, situacaoDoLancamento, temFreteALancar, valorDoCte, type ContextoDosCtes, type CteDaFocus, type CteLido, type DecisaoDoCte, type SituacaoCte } from '@/lib/servidor/frete-cte'
 
+const DIAS_PADRAO = 30
+const MAXIMO_DE_DIAS = 180
+type ConfigDosCtes = {
+  ligada?: boolean
+  desde?: string
+  /** Buscar só enquanto houver nota FOB sem CT-e (padrão). false = buscar o tempo todo. */
+  soComNota?: boolean
+  /** Desistir da nota depois de diasLimite, contados da emissão (padrão). false = buscar até encontrar. */
+  usarLimite?: boolean
+  diasLimite?: number
+}
+const configDos = (banco: Banco) => (banco.focusNfe as { ctes?: ConfigDosCtes } | undefined)?.ctes ?? {}
+const diasLimite = (banco: Banco) => configDos(banco).diasLimite ?? DIAS_PADRAO
+const notasSemCte = (banco: Banco) => (configDos(banco).ligada ? notasFobSemCte(banco, configDos(banco).desde ?? '', configDos(banco).usarLimite === false ? null : diasLimite(banco)) : [])
+
 const busca = criarBusca<CteLido>({
   id: 'ctes',
   nome: 'CT-e',
   recebidos: 'os CT-e recebidos',
   colecao: 'ctesFocusRecebidos',
   caminho: '/v2/ctes_recebidas',
-  campoChave: 'chave_cte',
+  // O manual da Focus diz chave_cte; a resposta real vem como chave.
+  camposChave: ['chave', 'chave_cte'],
   doResumo: (item) => ({ transportadoraNome: String(item.nome_emitente ?? '') || 'Transportadora não informada', valorTotal: Number(item.valor_total) || 0 }),
   ler: lerXmlCte,
   // O arquivo só é guardado quando a empresa paga o frete.
   guardarXml: (lido, cnpjEmpresa) => lido.tomadorDocumento === cnpjEmpresa,
+  esperando: (banco) => configDos(banco).soComNota === false || notasSemCte(banco).some((n) => n.esperando),
+  daConfiguracao: (corpo) => {
+    const opcoes = {
+      ...(typeof corpo.soComNota === 'boolean' ? { soComNota: corpo.soComNota } : {}),
+      ...(typeof corpo.usarLimite === 'boolean' ? { usarLimite: corpo.usarLimite } : {}),
+    }
+    if (corpo.diasLimite === undefined) return opcoes
+    const dias = Number(corpo.diasLimite)
+    return Number.isInteger(dias) && dias >= 1 && dias <= MAXIMO_DE_DIAS ? { ...opcoes, diasLimite: dias } : `Informe por quantos dias buscar o CT-e de cada nota: um número inteiro de 1 a ${MAXIMO_DE_DIAS}.`
+  },
   // A mercadoria pode ter entrado desde a última volta: o frete não espera a próxima busca.
   depois: () => lancarFretesPendentes(),
 })
@@ -151,13 +181,24 @@ function paraTela(banco: Banco) {
     })
     .sort((a, b) => ORDEM.indexOf(a.situacao) - ORDEM.indexOf(b.situacao) || String(b.dataEmissao ?? '').localeCompare(String(a.dataEmissao ?? '')))
   const situacao = busca.situacao(banco)
-  const semCte = situacao.ligada ? notasFobSemCte(banco, guardados(banco), situacao.desde) : []
+  const semCte = notasSemCte(banco)
+  const naTela = (esperando: boolean) =>
+    semCte
+      .filter((n) => n.esperando === esperando)
+      .sort((a, b) => String(b.ate).localeCompare(String(a.ate)))
+      .slice(0, 50)
+      .map(({ nota: r, ate }) => ({ id: r.id, numero: String(r.numeroNota ?? ''), fornecedorNome: String(r.fornecedorNome ?? ''), entradaEm: r.entradaEm ? String(r.entradaEm) : null, ate, motivo: motivoSemCte(r) }))
+  const esperando = semCte.filter((n) => n.esperando).length
   return {
     ...situacao,
     totais,
     ctes: lista.slice(0, LIMITE_NA_TELA),
-    totalFobSemCte: semCte.length,
-    fobSemCte: semCte.slice(-50).reverse().map((r) => ({ id: r.id, numero: String(r.numeroNota ?? ''), fornecedorNome: String(r.fornecedorNome ?? ''), entradaEm: String(r.entradaEm), motivo: motivoSemCte(r) })),
+    soComNota: configDos(banco).soComNota !== false,
+    usarLimite: configDos(banco).usarLimite !== false,
+    diasLimite: diasLimite(banco),
+    /** Notas FOB sem CT-e: dentro do limite de dias e depois dele. */
+    esperandoCte: { total: esperando, notas: naTela(true) },
+    semCte: { total: semCte.length - esperando, notas: naTela(false) },
   }
 }
 

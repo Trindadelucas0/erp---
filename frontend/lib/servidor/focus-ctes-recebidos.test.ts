@@ -61,7 +61,7 @@ let chamadas: { metodo: string; url: string }[] = []
 let especial: ((url: string) => Response | null) | null = null
 const resp = (corpo: unknown, status = 200) => new Response(typeof corpo === 'string' ? corpo : JSON.stringify(corpo), { status })
 const resumo = (n: number, extra: Linha = {}): Linha => ({
-  chave_cte: chaveCte(n), nome_emitente: 'Rápido & Cia', documento_emitente: TRANSPORTADORA, valor_total: '150.00', data_emissao: '2026-12-11T10:00:00-03:00', situacao: 'autorizado', versao: n, ...extra,
+  chave: chaveCte(n), nome_emitente: 'Rápido & Cia', documento_emitente: TRANSPORTADORA, valor_total: '150.00', data_emissao: '2026-12-11T10:00:00-03:00', situacao: 'autorizado', versao: n, ...extra,
 })
 function focusSimulada(entrada: unknown, opcoes?: { method?: string }) {
   const url = String(entrada)
@@ -156,6 +156,17 @@ describe('busca de CT-e e vínculo com a NF-e', () => {
     await motor.buscarCtes()
     expect(chamadas.map((c) => c.url)).toEqual([expect.stringContaining('versao=1')])
     expect(banco().ctesFocusRecebidos).toHaveLength(1)
+  })
+
+  it('a nota mostra quem paga o frete e o CT-e vinculado; o cancelado e o de outro pagador ficam fora', async () => {
+    gravar(LIGADA, [nota(1, '1', { itens: [], parcelas: [] })])
+    const daNota = async () => (await chamar('GET', '/entrada-notas/nf1')).json.nota.frete
+    expect(await daNota()).toEqual({ pagador: 'por conta do destinatário (FOB)', pagoPelaEmpresa: true, ctes: [] })
+    naLista(1, xmlCte(1, { notas: [chaveNfe(1), chaveNfe(2)] }))
+    naLista(2, xmlCte(2, { toma: '<toma3><toma>0</toma></toma3>' }))
+    naLista(3, xmlCte(3), { situacao: 'cancelado' })
+    await motor.buscarCtes()
+    expect((await daNota()).ctes).toEqual([{ numero: '1', transportadoraNome: 'Rápido & Cia', valor: 140, notas: 2 }])
   })
 
   it('CT-e chega antes da nota: espera e vincula quando ela entra; se a entrada some, volta a esperar', async () => {
@@ -257,6 +268,92 @@ describe('busca de CT-e e vínculo com a NF-e', () => {
     especial = null
     await motor.buscarCtes()
     expect(await tela()).toMatchObject({ erro: '', totais: { aguardando: 1 } })
+  })
+})
+
+describe('busca conforme as notas que esperam CT-e', () => {
+  const haDias = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString()
+  const horas = (n: number) => new Date(Date.now() - n * 3_600_000).toISOString()
+  /** Deixa a última busca há tantas horas, com a próxima do intervalo normal já vencida. */
+  const passou = (n: number, notas: Linha[], extra: Linha = {}) => {
+    gravar({ ligada: true, desde: haDias(100).slice(0, 10), versao: 0, ultimaEm: horas(n), proximaEm: horas(n - 0.25), ...extra }, notas)
+    chamadas = []
+  }
+  const buscou = async () => {
+    await motor.buscarCtesSeChegouAHora()
+    return chamadas.length > 0
+  }
+
+  it('com nota FOB esperando busca no intervalo normal; sem nenhuma, não consulta a Focus', async () => {
+    passou(1, [nota(1, '1', { emitidaEm: haDias(2) })])
+    expect(await tela()).toMatchObject({ semEspera: false, esperandoCte: { total: 1, notas: [{ id: 'nf1' }] }, semCte: { total: 0 } })
+    expect(await buscou()).toBe(true)
+    for (const notas of [[], [nota(1, '0', { emitidaEm: haDias(2) })], [nota(1, '1', { emitidaEm: haDias(2), status: 'cancelado' })]]) {
+      passou(1, notas)
+      expect((await tela()).semEspera).toBe(true)
+      expect(await buscou()).toBe(false)
+      passou(500, notas)
+      expect(await buscou()).toBe(false)
+    }
+  })
+
+  it('nota que chega faz a busca voltar na hora; CT-e encontrado faz parar', async () => {
+    passou(1, [])
+    expect(await buscou()).toBe(false)
+    salvarBanco({ ...banco(), recebimentosCompra: [nota(1, '1', { emitidaEm: haDias(0) })] })
+    naLista(1, xmlCte(1), { data_emissao: haDias(0) })
+    expect(await buscou()).toBe(true)
+    expect(await tela()).toMatchObject({ semEspera: true, esperandoCte: { total: 0 }, totais: { vinculado: 1 } })
+  })
+
+  it('limite de dias ajustável: depois dele a nota sai da espera e aparece como sem CT-e', async () => {
+    const notas = [nota(1, '1', { emitidaEm: haDias(20) })]
+    passou(1, notas)
+    expect(await tela()).toMatchObject({ diasLimite: 30, esperandoCte: { total: 1 } })
+    passou(1, notas, { diasLimite: 10 })
+    expect(await tela()).toMatchObject({ diasLimite: 10, semEspera: true, esperandoCte: { total: 0 }, semCte: { total: 1, notas: [{ id: 'nf1' }] } })
+    expect(await buscou()).toBe(false)
+    const desde = haDias(100).slice(0, 10)
+    for (const errado of [0, 181, 2.5, null, 'x']) expect((await chamar('POST', CAMINHO, { ligada: true, desde, diasLimite: errado })).status).toBe(400)
+    expect((await chamar('POST', CAMINHO, { ligada: true, desde, diasLimite: 25 })).json).toMatchObject({ diasLimite: 25, esperandoCte: { total: 1 } })
+    // Sem o campo, o limite salvo continua.
+    expect((await chamar('POST', CAMINHO, { ligada: true, desde })).json.diasLimite).toBe(25)
+  })
+
+  it('cada regra pode ser desativada: buscar sempre, ou esperar sem limite de dias', async () => {
+    const velha = [nota(1, '1', { emitidaEm: haDias(60) })]
+    passou(1, velha)
+    expect(await tela()).toMatchObject({ soComNota: true, usarLimite: true, semEspera: true, semCte: { total: 1 } })
+    const desde = haDias(100).slice(0, 10)
+    expect((await chamar('POST', CAMINHO, { ligada: true, desde, usarLimite: false })).json).toMatchObject({ usarLimite: false, semEspera: false, esperandoCte: { total: 1, notas: [{ ate: null }] }, semCte: { total: 0 } })
+    passou(1, velha, { usarLimite: false })
+    expect(await buscou()).toBe(true)
+    passou(1, [])
+    expect((await chamar('POST', CAMINHO, { ligada: true, desde, soComNota: false })).json).toMatchObject({ soComNota: false, semEspera: false })
+    passou(1, [], { soComNota: false })
+    expect(await buscou()).toBe(true)
+    // Desligada por completo, nada roda.
+    passou(1, velha, { usarLimite: false, soComNota: false, ligada: false })
+    expect(await buscou()).toBe(false)
+  })
+
+  it('erro ou arquivo ainda sem ler: continua tentando enquanto a nota espera; o botão busca mesmo sem nota', async () => {
+    const notas = [nota(1, '1', { emitidaEm: haDias(1) })]
+    passou(1, notas, { erro: 'fora do ar' })
+    naFocus.push(resumo(1, { data_emissao: haDias(1) }))
+    expect(await buscou()).toBe(true)
+    expect(await tela()).toMatchObject({ semEspera: false, totais: { lendo: 1 } })
+    passou(1, [])
+    expect((await chamar('POST', `${CAMINHO}/buscar`)).status).toBe(200)
+    await motor.buscarCtes()
+    expect(chamadas.length).toBeGreaterThan(0)
+  })
+
+  it('aceita a chave nos dois nomes que a Focus usa', async () => {
+    naLista(1, xmlCte(1), { chave: undefined, chave_cte: chaveCte(1) })
+    naLista(2)
+    await motor.buscarCtes()
+    expect((await tela()).ctes).toHaveLength(2)
   })
 })
 
@@ -552,6 +649,22 @@ describe('frete no custo e no contas a pagar', () => {
     expect(prod('pa').precoCusto).toBe(24)
   })
 
+  it('versão guardada quando a chave era lida do campo errado: relê a lista do começo', async () => {
+    montar({ ...umaNota(), focusNfe: { ...(banco().focusNfe as object), ctes: { ligada: true, desde: '2026-12-01', versao: 9117, versaoCnpj: CNPJ } } })
+    naLista(1)
+    await motor.buscarCtes()
+    expect((await tela()).ctes).toHaveLength(1)
+  })
+
+  it('lista sem a chave dos documentos: mostra o erro e não dá a lista por lida', async () => {
+    montar(umaNota())
+    naLista(1, undefined, { chave: undefined })
+    await motor.buscarCtes()
+    const t = await tela()
+    expect(t.erro).toContain('sem a chave')
+    expect((banco().focusNfe as { ctes: { versao?: number } }).ctes.versao ?? 0).toBe(0)
+  })
+
   it('conta lançada à mão de um CT-e não segura os outros do mesmo valor', async () => {
     montar({ recebimentosCompra: [entrada(1, []), entrada(2, [])], contasAPagar: [{ id: 'mao', codigo: 'CP00001', origem: 'manual', status: 'aberto', numeroDocumento: 'CT-e 1', valorTotal: 140, vencimento: '2026-12-20', pessoa: { documento: TRANSPORTADORA } }] })
     naLista(1, xmlCte(1, { dup: DUP }))
@@ -644,10 +757,10 @@ describe('frete no custo e no contas a pagar', () => {
 
   it('nota FOB que entrou sem CT-e aparece na tela até o CT-e chegar', async () => {
     montar({ recebimentosCompra: [entrada(1, []), nota(2, '1')] })
-    expect(await tela()).toMatchObject({ totalFobSemCte: 1, fobSemCte: [{ id: 'nf1', numero: '1' }] })
+    expect(await tela()).toMatchObject({ esperandoCte: { total: 2 } })
     naLista(1, xmlCte(1, { dup: DUP }))
     await motor.buscarCtes()
-    expect((await tela()).totalFobSemCte).toBe(0)
+    expect((await tela()).esperandoCte).toMatchObject({ total: 1, notas: [{ id: 'nf2', entradaEm: null }] })
   })
 
   it('fim da homologação: custo de compra antiga volta, e o frete é lançado de novo uma vez', async () => {

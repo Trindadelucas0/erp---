@@ -16,7 +16,7 @@ import { destinoDaNota } from '@/lib/servidor/destino-nota'
 import { novaConta, proximoCodigo } from '@/lib/servidor/financeiro-vendas'
 import type { DocumentoDaFocus } from '@/lib/servidor/focus-busca'
 import { blocos, documento, tag } from '@/lib/servidor/xml-fiscal'
-import { ErroRecebimentoCompra, esperado, evento, type ItemRecebimento } from '@/lib/servidor/recebimento-compras'
+import { ErroRecebimentoCompra, esperado, evento, hojeLocal, type ItemRecebimento } from '@/lib/servidor/recebimento-compras'
 
 const agora = () => new Date().toISOString()
 const soDigitos = (v: unknown) => String(v ?? '').replace(/\D/g, '')
@@ -583,6 +583,23 @@ export function faltaCte(banco: Banco, r: Registro): boolean {
   return !chavesComCte(colecao(banco, 'ctesFocusRecebidos') as CteDaFocus[]).has(String(r.chaveAcesso))
 }
 
+/** Quem paga o frete e os CT-e vinculados, para a tela da nota. Só os CT-e que a empresa paga e que ainda valem. */
+export function freteNaNota(banco: Banco, r: Registro) {
+  const ctes = colecao(banco, 'ctesFocusRecebidos') as CteDaFocus[]
+  const trocados = new Set(ctes.filter((c) => autorizado(c) && ['2', '3', '6'].includes(c.lido?.tipo ?? '')).map((c) => c.lido?.chaveReferida))
+  const chave = String(r.chaveAcesso)
+  return {
+    pagador: ROTULO_FRETE[freteDaNota(r)] ?? 'não informado',
+    pagoPelaEmpresa: freteDaNota(r) === '1',
+    // O XML só fica guardado quando a empresa é quem paga o CT-e.
+    ctes: ctes.flatMap((c) =>
+      autorizado(c) && c.xml && c.lido?.tipo !== '2' && c.lido?.chavesNfe.includes(chave) && !trocados.has(c.chave)
+        ? [{ numero: c.lido.numero || numeroDaChave(c.chave), transportadoraNome: c.transportadoraNome, valor: valorDoCte(c), notas: c.lido.chavesNfe.length }]
+        : []
+    ),
+  }
+}
+
 /** Motivo de quem seguiu com a entrada sem o CT-e, ou ''. */
 export const motivoSemCte = (r: Registro) => String((r.entradaSemCte as { motivo?: string } | undefined)?.motivo ?? '')
 
@@ -595,8 +612,23 @@ export function exigirMotivoSemCte(banco: Banco, r: Registro, corpo: Record<stri
   evento(r, 'sem_cte', `Seguiu sem o CT-e do frete (FOB). Motivo: ${motivo}`, usuario)
 }
 
-/** Notas FOB que já entraram e não têm nenhum CT-e: o frete delas não está no custo. */
-export function notasFobSemCte(banco: Banco, ctes: CteDaFocus[], desde: string): Registro[] {
-  const comCte = chavesComCte(ctes)
-  return colecao(banco, 'recebimentosCompra').filter((r) => entrou(r) && !r.canceladaNaSefazEm && String(r.entradaEm).slice(0, 10) >= desde && freteDaNota(r) === '1' && !comCte.has(String(r.chaveAcesso)))
+export type NotaSemCte = {
+  nota: Registro
+  /** Último dia (AAAA-MM-DD) em que o sistema busca sozinho o CT-e desta nota. null = sem limite. */
+  ate: string | null
+  esperando: boolean
+}
+
+/** Notas FOB sem nenhum CT-e, tenham entrado ou não. Cada uma espera `dias` desde a emissão (null = até encontrar). */
+export function notasFobSemCte(banco: Banco, desde: string, dias: number | null): NotaSemCte[] {
+  const comCte = chavesComCte(colecao(banco, 'ctesFocusRecebidos') as CteDaFocus[])
+  const hoje = hojeLocal()
+  return colecao(banco, 'recebimentosCompra').flatMap((r) => {
+    if (r.status === 'cancelado' || r.canceladaNaSefazEm) return []
+    const emitida = [r.emitidaEm, r.createdAt].map((d) => String(d ?? '').slice(0, 10)).find((d) => !Number.isNaN(Date.parse(d))) ?? hoje
+    if (emitida < desde && !(entrou(r) && String(r.entradaEm).slice(0, 10) >= desde)) return []
+    if (freteDaNota(r) !== '1' || comCte.has(String(r.chaveAcesso))) return []
+    const ate = dias === null ? null : new Date(Date.parse(emitida) + dias * 86_400_000).toISOString().slice(0, 10)
+    return [{ nota: r, ate, esperando: !ate || hoje <= ate }]
+  })
 }
