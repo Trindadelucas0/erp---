@@ -40,6 +40,13 @@ const boletoDe = (c: Registro) => (c.boleto as Boleto | undefined) ?? null
 const tituloAberto = (c: Registro) => c.status === 'aberto' || c.status === 'parcial'
 const ehReal = (b: Boleto | null): b is Boleto => !!b && b.real === true
 
+/** O boleto está no banco com um valor que não é mais o saldo do título (devolução, baixa parcial, estorno). */
+function boletoComValorAntigo(c: Registro): boolean {
+  const b = boletoDe(c)
+  if (!ehReal(b) || !tituloAberto(c) || b.status !== 'emitido' || !b.idNoBanco || typeof b.valor !== 'number') return false
+  return Math.abs(b.valor - (Number(c.saldoDevedor) || 0)) > 0.009
+}
+
 /** Esperas da consulta logo depois de emitir (o banco processa em segundos). Os testes zeram. */
 export const configuracaoBoletos = { esperaMs: 1200, consultas: 5 }
 
@@ -158,6 +165,7 @@ function darBaixaPeloBoleto(banco: Banco, c: Registro, b: Boleto) {
   }
   const id = baixarTituloPorBoleto(banco, c, {
     valorRecebido: typeof b.valorRecebido === 'number' ? b.valorRecebido : null,
+    valorDoBoleto: typeof b.valor === 'number' ? b.valor : null,
     data: String(b.pagoEm ?? hojeLocalFinanceiro()).slice(0, 10),
     contaEmpresa,
     observacao: `Boleto ${b.nossoNumero ?? ''} pago no ${rotuloBancoParametro(String(b.banco ?? ''))} (baixa automática).`.replace('  ', ' '),
@@ -241,7 +249,7 @@ export async function emitirBoletosPendentes(contaIds?: string[], opcoes: { incl
     if (emEnvio.has(b.id)) continue
     emEnvio.add(b.id)
     try {
-      const resultado: { idNoBanco: string; info: BoletoNoBanco | null; erro: string } = { idNoBanco: String(b.idNoBanco ?? ''), info: null, erro: '' }
+      const resultado: { idNoBanco: string; info: BoletoNoBanco | null; erro: string; valorEnviado?: number } = { idNoBanco: String(b.idNoBanco ?? ''), info: null, erro: '' }
       try {
         const p = parametros.find((x) => x.id === b.parametroId)
         const conector = conectorDoBanco(p?.banco)
@@ -253,7 +261,10 @@ export async function emitirBoletosPendentes(contaIds?: string[], opcoes: { incl
         // banco num envio que o sistema não conseguiu registrar (queda no meio).
         const envioNaHora = Number(b.tentativas) === 0 && Date.now() - Date.parse(String(b.criadoEm ?? '')) < 60_000
         if (!resultado.idNoBanco && !envioNaHora) resultado.idNoBanco = (await conector.localizar(cred, pedido.seuNumero, pedido.vencimento)) ?? ''
-        if (!resultado.idNoBanco) resultado.idNoBanco = (await conector.emitir(cred, pedido)).idNoBanco
+        if (!resultado.idNoBanco) {
+          resultado.idNoBanco = (await conector.emitir(cred, pedido)).idNoBanco
+          resultado.valorEnviado = pedido.valor
+        }
         resultado.info = await consultarAteSair(conector, cred, resultado.idNoBanco)
       } catch (e) {
         resultado.erro = mensagemDe(e)
@@ -263,6 +274,8 @@ export async function emitirBoletosPendentes(contaIds?: string[], opcoes: { incl
         const boleto = conta ? boletoDe(conta) : null
         if (!conta || !boleto || boleto.id !== b.id) return
         boleto.tentativas = (Number(boleto.tentativas) || 0) + 1
+        // O saldo pode ter mudado entre marcar e enviar: fica gravado o valor que foi ao banco.
+        if (resultado.valorEnviado != null) boleto.valor = resultado.valorEnviado
         if (resultado.info) {
           aplicarSituacaoDoBanco(atual, conta, resultado.info)
         } else if (resultado.idNoBanco) {
@@ -437,9 +450,11 @@ export type ResumoDaSincronizacao = { conferidos: number; pagos: number; cancela
 
 /**
  * Passa pelos boletos vivos: envia os pendentes, consulta os emitidos (pago = baixa) e cancela
- * no banco os de títulos que foram baixados ou cancelados por outro caminho no sistema.
+ * no banco os de títulos que foram baixados ou cancelados por outro caminho no sistema. Título
+ * abatido em parte: cancela o boleto antigo e emite outro com o saldo que ficou.
+ * `soAlterados`: só os que precisam de cancelamento ou troca (logo depois de devolução ou baixa).
  */
-export async function sincronizarBoletos(): Promise<ResumoDaSincronizacao> {
+export async function sincronizarBoletos(opcoes: { soAlterados?: boolean } = {}): Promise<ResumoDaSincronizacao> {
   const resumo: ResumoDaSincronizacao = { conferidos: 0, pagos: 0, cancelados: 0, enviados: 0, erros: [] }
   const antes = await lerBanco()
   resumo.enviados = colecao(antes, 'contasAReceber').filter((c) => ehReal(boletoDe(c)) && boletoDe(c)!.status === 'pendente' && tituloAberto(c)).length
@@ -450,9 +465,13 @@ export async function sincronizarBoletos(): Promise<ResumoDaSincronizacao> {
     .filter((c) => {
       const b = boletoDe(c)
       if (!ehReal(b) || !b.idNoBanco) return false
+      if (opcoes.soAlterados) return boletoComValorAntigo(c) || (!tituloAberto(c) && (b.status === 'emitido' || b.status === 'processando'))
       return b.status === 'emitido' || b.status === 'processando' || (b.status === 'pago' && !b.baixaId && tituloAberto(c))
     })
     .slice(0, 200)
+  // Em homologação nenhum boleto de verdade sai: a troca espera o fim do teste.
+  const podeTrocar = !modoHomologacao(banco)
+  const trocados: string[] = []
   for (const c of vivos) {
     const b = boletoDe(c)!
     const p = parametros.find((x) => x.id === b.parametroId)
@@ -464,6 +483,8 @@ export async function sincronizarBoletos(): Promise<ResumoDaSincronizacao> {
       // Título encerrado por outro caminho (baixa manual, devolução): o boleto não pode ficar vivo no banco.
       const orfao = !tituloAberto(c) && (info.situacao === 'emitido' || info.situacao === 'processando')
       if (orfao) await conector.cancelar(cred, String(b.idNoBanco), 'Titulo encerrado no sistema')
+      const trocar = podeTrocar && info.situacao === 'emitido' && boletoComValorAntigo(c)
+      if (trocar) await conector.cancelar(cred, String(b.idNoBanco), 'Valor alterado no sistema')
       await alterarBanco((atual) => {
         const conta = colecao(atual, 'contasAReceber').find((x) => x.id === c.id)
         const boleto = conta ? boletoDe(conta) : null
@@ -473,27 +494,73 @@ export async function sincronizarBoletos(): Promise<ResumoDaSincronizacao> {
           boleto.canceladoEm = agora()
           boleto.motivoCancelamento = 'Título baixado ou cancelado no sistema'
           conta.updatedAt = agora()
+        } else if (trocar) {
+          if (trocarBoletoCancelado(atual, p, conta, boleto, conector)) trocados.push(String(conta.id))
         } else {
           aplicarSituacaoDoBanco(atual, conta, info)
         }
       })
       resumo.conferidos++
-      if (orfao || info.situacao === 'cancelado') resumo.cancelados++
+      if (orfao || trocar || info.situacao === 'cancelado') resumo.cancelados++
       else if (info.situacao === 'pago') resumo.pagos++
     } catch (e) {
       if (resumo.erros.length < 5) resumo.erros.push(`${c.codigo}: ${mensagemDe(e)}`)
     }
   }
+  if (trocados.length) {
+    await emitirBoletosPendentes(trocados)
+    resumo.enviados += trocados.length
+  }
   return resumo
+}
+
+/**
+ * O boleto antigo já foi cancelado no banco: guarda-o no histórico do título e deixa um novo
+ * pendente, com o saldo de agora. Se o banco não aceita o novo (vencido, valor mínimo, cadastro),
+ * o título fica com o boleto cancelado e o motivo escrito, para o financeiro resolver.
+ */
+function trocarBoletoCancelado(banco: Banco, p: Registro, c: Registro, b: Boleto, conector: ConectorBoleto): boolean {
+  const valorAntigo = Number(b.valor) || 0
+  b.status = 'cancelado'
+  b.canceladoEm = agora()
+  b.motivoCancelamento = `O valor do título mudou de ${moeda(valorAntigo)} para ${moeda(Number(c.saldoDevedor) || 0)}`
+  c.updatedAt = agora()
+  if (!tituloAberto(c)) return false
+  const anteriores = c.boletosAnteriores
+  try {
+    c.boletosAnteriores = [...((anteriores as unknown[] | undefined) ?? []), b]
+    const novo = marcarBoletoPendente(banco, p, c, conector)
+    novo.aviso = `Substitui o boleto de ${moeda(valorAntigo)}, cancelado porque o valor do título mudou. Envie este ao cliente.`
+    return true
+  } catch (e) {
+    c.boletosAnteriores = anteriores
+    b.aviso = `Boleto de ${moeda(valorAntigo)} cancelado porque o valor do título mudou, mas o novo não saiu: ${mensagemDe(e)}`
+    return false
+  }
 }
 
 const INTERVALO_SEGUNDO_PLANO_MS = 10 * 60 * 1000
 let ultimaSincronizacao = 0
 let sincronizando = false
+let trocando = false
+
+/** Depois de devolução ou baixa: troca logo os boletos cujo valor mudou, sem fazer a tela esperar. */
+export function trocarBoletosAlteradosEmSegundoPlano() {
+  if (trocando || sincronizando) return
+  trocando = true
+  void (async () => {
+    const banco = await lerBanco()
+    if (colecao(banco, 'contasAReceber').some(boletoComValorAntigo)) await sincronizarBoletos({ soAlterados: true })
+  })()
+    .catch(() => undefined)
+    .finally(() => {
+      trocando = false
+    })
+}
 
 /** Conferência periódica sem agendador: pega carona nas requisições, no máximo a cada 10 minutos. */
 export function sincronizarBoletosEmSegundoPlano() {
-  if (sincronizando || Date.now() - ultimaSincronizacao < INTERVALO_SEGUNDO_PLANO_MS) return
+  if (sincronizando || trocando || Date.now() - ultimaSincronizacao < INTERVALO_SEGUNDO_PLANO_MS) return
   ultimaSincronizacao = Date.now()
   sincronizando = true
   void (async () => {

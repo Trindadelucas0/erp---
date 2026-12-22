@@ -146,7 +146,7 @@ import {
   travaDoLinkNoOrcamento,
 } from '@/lib/servidor/link-cartao'
 import { normalizarConfiguracaoLinkCartao, normalizarFinaisDeCartao, validarConfiguracaoLinkCartao } from '@/lib/financeiro/link-cartao'
-import { boletosDasContas, emitirBoletosPendentes, sincronizarBoletosEmSegundoPlano, tratarAvisoDoBanco, tratarBoletos } from '@/lib/servidor/boletos'
+import { boletosDasContas, emitirBoletosPendentes, sincronizarBoletosEmSegundoPlano, tratarAvisoDoBanco, trocarBoletosAlteradosEmSegundoPlano, tratarBoletos } from '@/lib/servidor/boletos'
 import { ErroConciliacao, tratarConciliacao } from '@/lib/servidor/conciliacao-bancaria'
 import { ErroPrecificacao, tratarPrecificacao } from '@/lib/servidor/precificacao'
 import { tratarExtratoDoBanco } from '@/lib/servidor/extrato-banco'
@@ -182,6 +182,7 @@ import {
 } from '@/lib/servidor/ponto-para-entrar'
 import { confirmacaoValida, emitirConfirmacao, gastarConfirmacao } from '@/lib/servidor/confirmacao-senha'
 import { conferirDesconto, limiteDaPessoa, type FalhaDesconto } from '@/lib/servidor/descontos'
+import { impedimentoDaDevolucao } from '@/lib/devolucoes'
 import { ErroDevolucao, devolverPorPrazoDeRetirada, tratarDevolucoes } from '@/lib/servidor/devolucoes'
 import { CAMPOS_POR_RECURSO, preservarCamposBloqueados } from '@/lib/liberacoes'
 import { acessoParaGravar, type AcessoGravado } from '@/lib/permissoes'
@@ -853,7 +854,7 @@ function orcamentoVencido(o: Registro): string {
 /** Pedidos "A retirar" vencidos ainda na loja (não saíram, não devolvidos, não liberados). */
 function pedidosComRetiradaVencida(banco: Banco): Registro[] {
   const hoje = hojeIso()
-  return pedidosDaLogistica(banco).filter((p) => retiradaVencida(p, hoje))
+  return pedidosDaLogistica(banco).filter((p) => retiradaVencida(p, hoje) && !impedimentoDaDevolucao(p))
 }
 
 /** Com a ação "Devolver automaticamente e gerar crédito", devolve os vencidos (grava só se houver). */
@@ -2690,12 +2691,16 @@ registrarServicosDoLink({
 })
 ligarVarreduraDoLink()
 
+/** Gravações que mudam o saldo de um título a receber com boleto já emitido. */
+const TROCA_BOLETO = /^\/api\/(devolucoes-venda|contas-a-receber)(\/|$)/
+
 async function tratar(req: NextRequest, contexto: { params: Promise<{ rota: string[] }> }) {
   try {
     const resposta = await comLeituraUnica(() => tratarRequisicao(req, contexto))
     // Notas geradas sozinhas (caixa, saída do estoque, devolução) vão à SEFAZ em segundo plano.
     if (req.method !== 'GET') transmitirPendentes()
     // Boletos: confere no banco de tempos em tempos (pago = baixa), sem depender só do aviso.
+    if (req.method !== 'GET' && TROCA_BOLETO.test(req.nextUrl.pathname)) trocarBoletosAlteradosEmSegundoPlano()
     sincronizarBoletosEmSegundoPlano()
     return resposta
   } catch (falha) {

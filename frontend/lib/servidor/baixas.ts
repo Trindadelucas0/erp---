@@ -14,6 +14,7 @@ import { alterarBanco, colecao, lerBanco, novoId, type Banco, type Registro } fr
 import { limiteValorDaPessoa } from '@/lib/servidor/regras-cargo'
 import { mensagemLimite, passaDoLimiteValor } from '@/lib/regras-cargo'
 import { formaDoTitulo } from '@/lib/contas-a-receber'
+import { creditoPorBoletoAMais } from '@/lib/servidor/financeiro-vendas'
 import { completarTituloNovo, filtrarBaixas } from '@/lib/servidor/titulos'
 import { MAXIMO_DE_REPETICOES, contasDaRepeticao } from '@/lib/contas-a-pagar'
 
@@ -30,6 +31,9 @@ type Baixa = {
   valorMulta: number
   valorDesconto: number
   valorTotalPago: number
+  /** Boleto pago acima do devido (título abatido depois da emissão): virou crédito do cliente. */
+  valorCredito?: number
+  creditoId?: string
   canceladaEm: string | null
   observacao: string | null
   createdAt: string
@@ -85,27 +89,34 @@ function statusPeloSaldo(t: Registro): string {
 
 /**
  * Baixa automática de um título a receber pago por boleto (o banco avisou ou a consulta mostrou).
- * O que vier acima do saldo entra como juros; o dinheiro vai para a conta do parâmetro de boleto.
+ * O que vier acima do valor do boleto entra como juros; o dinheiro vai para a conta do parâmetro de
+ * boleto. Título abatido depois da emissão (devolução, baixa parcial): a diferença entre o valor do
+ * boleto e o saldo é do cliente e vira crédito.
  */
 export function baixarTituloPorBoleto(
   banco: Banco,
   t: Registro,
-  dados: { valorRecebido: number | null; data: string; contaEmpresa: Registro; observacao: string }
+  dados: { valorRecebido: number | null; valorDoBoleto?: number | null; data: string; contaEmpresa: Registro; observacao: string }
 ): string | null {
   if (t.status !== 'aberto' && t.status !== 'parcial') return null
   const saldo = arred(num(t.saldoDevedor))
   const recebido = dados.valorRecebido != null && dados.valorRecebido > 0 ? arred(dados.valorRecebido) : saldo
   const principal = Math.min(saldo, recebido)
   if (principal <= 0) return null
-  const juros = arred(Math.max(0, recebido - principal))
+  const excedente = arred(Math.max(0, recebido - principal))
+  const credito = arred(Math.min(excedente, Math.max(0, num(dados.valorDoBoleto) - saldo)))
+  const juros = arred(excedente - credito)
+  const id = novoId()
+  const contaDeCredito = credito > 0 ? creditoPorBoletoAMais(banco, t, credito, id) : null
   const baixa: Baixa = {
-    id: novoId(),
+    id,
     pagoEm: dados.data,
     valorPrincipal: principal,
     valorJuros: juros,
     valorMulta: 0,
     valorDesconto: 0,
-    valorTotalPago: arred(principal + juros),
+    valorTotalPago: arred(principal + juros + credito),
+    ...(contaDeCredito ? { valorCredito: credito, creditoId: String(contaDeCredito.id) } : {}),
     canceladaEm: null,
     observacao: dados.observacao,
     createdAt: new Date().toISOString(),
@@ -405,6 +416,17 @@ export async function tratarBaixas(
             `A baixa do título ${t.codigo} já foi conciliada com o extrato do banco. Desvincule a conciliação (Financeiro › Conciliação bancária) antes de estornar.`,
             409
           )
+        }
+        // O que foi pago a mais virou crédito do cliente: o estorno tira o crédito, se ainda não foi usado.
+        const credito = baixa.creditoId ? colecao(banco, 'contasAPagar').find((c) => c.id === baixa.creditoId) : undefined
+        if (credito && credito.status !== 'cancelado') {
+          if (credito.status !== 'aberto' || num(credito.saldoDevedor) + 0.004 < num(baixa.valorCredito)) {
+            return falha(`O cliente já usou o crédito ${credito.codigo}, gerado por esta baixa. Não dá para estornar.`, 409)
+          }
+          credito.status = 'cancelado'
+          credito.saldoDevedor = 0
+          credito.observacao = `${credito.observacao ?? ''} Cancelado: a baixa do título ${t.codigo} foi estornada.`.trim()
+          credito.updatedAt = new Date().toISOString()
         }
         baixa.canceladaEm = new Date().toISOString()
         t.valorPagoPrincipal = arred(num(t.valorPagoPrincipal) - baixa.valorPrincipal)

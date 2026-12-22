@@ -355,33 +355,78 @@ export function lancarDevolucaoNoFinanceiro(
   }
   let reembolso: Registro | null = null
   if (restante > 0) {
-    const contasPagar = colecao(banco, 'contasAPagar')
-    const pessoa = pessoaDoCliente(banco, pedido)
-    reembolso = {
-      ...novaConta({
-        codigo: proximoCodigo(banco, contasPagar, 'CP'),
-        pessoa,
-        plano: plano(banco, /devolu|reembolso/i, '2.9'),
-        numeroDocumento: `DEV ${devolucao.numero}`,
-        vencimento: hojeLocal(),
-        valor: restante,
-        pago: false,
-        observacao: `Crédito do cliente pela devolução nº ${devolucao.numero} (pedido nº ${pedido.numero}). Pode ser usado como pagamento nos próximos orçamentos.`,
-        origem: 'devolucao_venda',
-        origemId: devolucao.id,
-      }),
-      // Tipo "crédito": o cliente usa nas próximas compras; ao usar, é baixado daqui.
-      tipo: 'credito',
-      creditoCliente: true,
+    reembolso = criarCreditoDoCliente(banco, {
+      pessoa: pessoaDoCliente(banco, pedido),
+      numeroDocumento: `DEV ${devolucao.numero}`,
+      valor: restante,
+      observacao: `Crédito do cliente pela devolução nº ${devolucao.numero} (pedido nº ${pedido.numero}). Pode ser usado como pagamento nos próximos orçamentos.`,
+      origem: 'devolucao_venda',
+      origemId: devolucao.id,
       // Como a venda devolvida foi paga: a regra de custo da forma decide onde o crédito entra.
       origemPagamento: origemDoCredito(pedido.pagamento as Parameters<typeof origemDoCredito>[0], custoDaCondicaoDe(banco, pedido)),
-      numeroNota: null,
-      valorImpostoRetido: 0,
-      tipoTributo: null,
-      codigoReceita: null,
-      numeroReferencia: null,
-    }
-    contasPagar.push(reembolso)
+    })
   }
   return { abatido, reembolso }
+}
+
+/** Crédito do cliente: conta a pagar do tipo "crédito", que ele usa nas próximas compras. */
+function criarCreditoDoCliente(
+  banco: Banco,
+  dados: {
+    pessoa: ReturnType<typeof pessoaDoCliente>
+    numeroDocumento: string
+    valor: number
+    observacao: string
+    origem: string
+    origemId: string
+    origemPagamento: ReturnType<typeof origemDoCredito>
+  }
+): Registro {
+  const contasPagar = colecao(banco, 'contasAPagar')
+  const credito: Registro = {
+    ...novaConta({
+      codigo: proximoCodigo(banco, contasPagar, 'CP'),
+      pessoa: dados.pessoa,
+      plano: plano(banco, /devolu|reembolso/i, '2.9'),
+      numeroDocumento: dados.numeroDocumento,
+      vencimento: hojeLocal(),
+      valor: dados.valor,
+      pago: false,
+      observacao: dados.observacao,
+      origem: dados.origem,
+      origemId: dados.origemId,
+    }),
+    // Tipo "crédito": o cliente usa nas próximas compras; ao usar, é baixado daqui.
+    tipo: 'credito',
+    creditoCliente: true,
+    origemPagamento: dados.origemPagamento,
+    numeroNota: null,
+    valorImpostoRetido: 0,
+    tipoTributo: null,
+    codigoReceita: null,
+    numeroReferencia: null,
+  }
+  contasPagar.push(credito)
+  return credito
+}
+
+/**
+ * O cliente pagou no banco um boleto com valor maior que o saldo do título (houve devolução ou
+ * baixa depois de o boleto sair): o que passou é dele e vira crédito, não juros.
+ */
+export function creditoPorBoletoAMais(banco: Banco, titulo: Registro, valor: number, baixaId: string): Registro {
+  const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === titulo.origemId)
+  const daConta = titulo.pessoa as ReturnType<typeof pessoaDoCliente> | null
+  return criarCreditoDoCliente(banco, {
+    // O crédito é achado pelo CPF/CNPJ: título sem o documento gravado busca no cadastro.
+    pessoa: daConta?.documento
+      ? daConta
+      : pessoaDoCliente(banco, { id: '', clienteId: titulo.pessoaId ?? daConta?.id ?? null, clienteNome: daConta?.nome ?? '' }),
+    numeroDocumento: `BOL ${titulo.codigo}`,
+    valor: arred(valor),
+    observacao: `Crédito do cliente: o boleto do título ${titulo.codigo} foi pago com valor maior que o devido (o título tinha sido abatido depois da emissão). Pode ser usado como pagamento nos próximos orçamentos.`,
+    origem: 'boleto_a_mais',
+    origemId: baixaId,
+    origemPagamento: origemDoCredito({ forma: 'boleto' } as Parameters<typeof origemDoCredito>[0], pedido ? custoDaCondicaoDe(banco, pedido) : null),
+  })
 }

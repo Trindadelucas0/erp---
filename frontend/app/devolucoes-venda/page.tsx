@@ -22,6 +22,7 @@ import { formatarMoeda } from '@/lib/rh/folha'
 import { cn } from '@/lib/utils'
 import {
   freteDisponivel,
+  impedimentoDaDevolucao,
   montarDevolucao,
   pedidoTotalmenteDevolvido,
   ROTULO_STATUS_DEVOLUCAO,
@@ -245,6 +246,7 @@ function ConteudoDevolucoes() {
                   )}
                   {encontrados.map((p) => {
                     const tudo = pedidoTotalmenteDevolvido(p, devolucoes.itens)
+                    const impedimento = impedimentoDaDevolucao(p)
                     const qtdDev = devolucoes.itens.filter((d) => d.pedidoId === p.id).length
                     const selecionado = p.id === pedidoId
                     return (
@@ -254,18 +256,18 @@ function ConteudoDevolucoes() {
                         <td className="px-2 py-2">{p.clienteNome}</td>
                         <td className="px-2 py-2 text-right tabular-nums">{formatarMoeda(Number(p.total) || 0)}</td>
                         <td className="px-2 py-2 text-muted-foreground">
-                          {tudo ? 'Todo devolvido' : qtdDev ? `${qtdDev} devolução(ões) parcial(is)` : 'Nenhuma'}
+                          {impedimento || (tudo ? 'Todo devolvido' : qtdDev ? `${qtdDev} devolução(ões) parcial(is)` : 'Nenhuma')}
                         </td>
                         <td className="px-2 py-2 text-right">
                           <Button
                             type="button"
                             variant={selecionado ? 'default' : 'outline'}
                             size="sm"
-                            disabled={tudo}
+                            disabled={tudo || !!impedimento}
                             aria-label={`Selecionar pedido ${p.numero} de ${p.clienteNome}`}
                             onClick={() => escolherPedido(p.id)}
                           >
-                            {selecionado ? 'Selecionado' : tudo ? 'Sem saldo' : 'Selecionar'}
+                            {selecionado ? 'Selecionado' : impedimento ? 'Não se devolve' : tudo ? 'Sem saldo' : 'Selecionar'}
                           </Button>
                         </td>
                       </tr>

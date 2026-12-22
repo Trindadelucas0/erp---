@@ -12,7 +12,9 @@ vi.mock('@/lib/servidor/banco-json', async (original) => {
   }
 })
 
-import { ErroRecebimento, gerarContasDaVenda } from '@/lib/servidor/financeiro-vendas'
+import { ErroRecebimento, gerarContasDaVenda, lancarDevolucaoNoFinanceiro } from '@/lib/servidor/financeiro-vendas'
+import { saldoDeCredito } from '@/lib/servidor/credito-cliente'
+import { tratarBaixas } from '@/lib/servidor/baixas'
 import { emitirBoletosDaVenda, tratarParametrosBoleto } from '@/lib/servidor/recebimento'
 import {
   atualizarBoleto,
@@ -133,6 +135,73 @@ async function venderNoBoleto() {
   await emitirBoletosPendentes(gerados.map((g) => g.contaReceberId))
   return gerados
 }
+
+describe('Título abatido depois de o boleto sair (devolução, baixa parcial)', () => {
+  let fake: ReturnType<typeof bancoDeMentira>
+  let desfazer: () => void
+
+  beforeEach(async () => {
+    memoria.banco = bancoBase()
+    fake = bancoDeMentira()
+    desfazer = trocarConectorParaTeste('inter', fake.conector)
+    configuracaoBoletos.esperaMs = 0
+    await venderNoBoleto()
+    // Devolução de R$ 50: abate da última parcela (150 → 100).
+    lancarDevolucaoNoFinanceiro(memoria.banco as Banco, { id: 'd1', numero: '1', pedidoId: 'ped1', total: 50 }, pedido())
+  })
+  afterEach(() => desfazer())
+
+  it('cancela o boleto antigo no banco e emite outro com o saldo que ficou', async () => {
+    const r = await sincronizarBoletos({ soAlterados: true })
+    expect(r).toMatchObject({ cancelados: 1, enviados: 1, erros: [] })
+    expect(fake.cancelados).toEqual(['sol-2'])
+    expect(fake.emitidos.map((e) => e.valor)).toEqual([150, 150, 100])
+    expect(boleto(1)).toMatchObject({ status: 'emitido', valor: 100, idNoBanco: 'sol-3' })
+    expect(String(boleto(1).aviso)).toMatch(/Substitui o boleto de R\$ 150,00/)
+    expect(contas()[1].boletosAnteriores).toMatchObject([{ idNoBanco: 'sol-2', status: 'cancelado' }])
+    // A outra parcela não foi tocada, e uma nova rodada não troca de novo.
+    expect(boleto(0)).toMatchObject({ idNoBanco: 'sol-1', status: 'emitido' })
+    await sincronizarBoletos()
+    expect(fake.emitidos).toHaveLength(3)
+  })
+
+  it('o banco não aceita o novo (vencido): fica cancelado com o motivo escrito', async () => {
+    contas()[1].vencimento = '2020-01-01'
+    await sincronizarBoletos({ soAlterados: true })
+    expect(fake.emitidos).toHaveLength(2)
+    expect(boleto(1).status).toBe('cancelado')
+    expect(String(boleto(1).aviso)).toMatch(/o novo não saiu: .*venceu/)
+  })
+
+  it('em homologação não troca boleto de verdade', async () => {
+    memoria.banco.homologacao = { ativo: true }
+    await sincronizarBoletos({ soAlterados: true })
+    expect(fake.cancelados).toEqual([])
+  })
+
+  it('cliente pagou o boleto antigo antes da troca: a diferença é crédito dele; só o que passa do boleto é juros', async () => {
+    fake.situacoes.set('sol-2', { situacao: 'pago', situacaoOriginal: 'RECEBIDO', valorRecebido: 153, dataSituacao: hoje() })
+    await sincronizarBoletos()
+    expect(contas()[1]).toMatchObject({ status: 'pago', saldoDevedor: 0, valorPagoPrincipal: 100, totalJurosBaixas: 3 })
+    const baixa = (contas()[1].baixas as Registro[])[0]
+    expect(baixa).toMatchObject({ valorPrincipal: 100, valorJuros: 3, valorCredito: 50, valorTotalPago: 153 })
+    const creditos = memoria.banco.contasAPagar as Registro[]
+    expect(creditos).toHaveLength(1)
+    expect(creditos[0]).toMatchObject({ tipo: 'credito', creditoCliente: true, saldoDevedor: 50, status: 'aberto', origem: 'boleto_a_mais' })
+    expect(saldoDeCredito(memoria.banco as Banco, '12345678000195')).toBe(50)
+
+    // Estorno da baixa: tira o crédito; se já foi usado, recusa.
+    creditos[0].status = 'parcial'
+    creditos[0].saldoDevedor = 20
+    const adm = { id: 'adm', nome: 'Pessoa' } as Registro
+    expect((await tratarBaixas('POST', ['contas-a-receber', 'baixas', String(baixa.id), 'cancelar'], {}, adm))?.status).toBe(409)
+    creditos[0].status = 'aberto'
+    creditos[0].saldoDevedor = 50
+    expect((await tratarBaixas('POST', ['contas-a-receber', 'baixas', String(baixa.id), 'cancelar'], {}, adm))?.status).toBeUndefined()
+    expect(creditos[0]).toMatchObject({ status: 'cancelado', saldoDevedor: 0 })
+    expect(contas()[1]).toMatchObject({ status: 'aberto', saldoDevedor: 100 })
+  })
+})
 
 describe('Boleto em banco integrado', () => {
   let fake: ReturnType<typeof bancoDeMentira>

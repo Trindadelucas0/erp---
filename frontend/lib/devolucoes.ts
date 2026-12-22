@@ -7,6 +7,8 @@
  *  - Valor devolvido de cada item = valor líquido pago por unidade (com desconto) × quantidade.
  */
 
+import { etapaDoPedido } from '@/lib/logistica'
+
 export type ItemPedidoParaDevolucao = {
   id: string
   codigo?: string | null
@@ -152,6 +154,19 @@ export type PedidoDeDevolucao = {
   itens: { itemId: string; quantidade: number }[]
   devolverFrete: boolean
   motivo?: string
+}
+
+/**
+ * Por que este pedido não pode ser devolvido (texto), ou ''. Cancelado ou ainda não pago no caixa
+ * não tem o que devolver: a devolução viraria crédito de um dinheiro que não entrou.
+ */
+export function impedimentoDaDevolucao(pedido: Record<string, unknown>): string {
+  const etapa = etapaDoPedido(pedido)
+  if (etapa === 'cancelado') return `O pedido nº ${pedido.numero} está cancelado: não há o que devolver.`
+  if (etapa === 'aguardando_pagamento' && !pedido.pagamento) {
+    return `O pedido nº ${pedido.numero} ainda não foi pago no caixa. Em vez de devolver, cancele o recebimento no orçamento dele e ajuste os itens.`
+  }
+  return ''
 }
 
 export type SaldoItem = { vendida: number; devolvida: number; saldo: number }

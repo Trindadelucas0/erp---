@@ -13,6 +13,8 @@
  */
 import {
   ROTULO_STATUS_DEVOLUCAO,
+  freteDisponivel,
+  impedimentoDaDevolucao,
   montarDevolucao,
   rotuloCondicao,
   saldoDosItens,
@@ -130,8 +132,9 @@ export function devolverPorPrazoDeRetirada(banco: Banco, pedido: Registro, hoje:
   const itens = doPedido.itens
     .map((i) => ({ itemId: i.id, quantidade: saldos[i.id]?.saldo ?? 0 }))
     .filter((i) => i.quantidade > 0)
-  if (!itens.length) return null
-  const calculo = montarDevolucao(doPedido, devolucoes, { itens, devolverFrete: true })
+  if (!itens.length || impedimentoDaDevolucao(venda)) return null
+  // Pedido sem frete (ou com o frete já devolvido): pedir o frete seria recusado.
+  const calculo = montarDevolucao(doPedido, devolucoes, { itens, devolverFrete: freteDisponivel(doPedido, devolucoes) > 0 })
   if (calculo.erros.length || !calculo.itens.length) return null
   const sistema: Registro = { id: 'sistema', nome: 'Sistema (prazo de retirada)' }
   const motivo = `Cliente não retirou a mercadoria até ${String(pedido.retirarAte).split('-').reverse().join('/')} (Parâmetros de vendas).`
@@ -366,6 +369,8 @@ export function tratarDevolucoes(
   if (metodo === 'POST' && !id) {
     const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === corpo.pedidoId)
     if (!pedido) throw new ErroDevolucao('Pedido de venda não encontrado.', 404)
+    const impedimento = impedimentoDaDevolucao(pedido)
+    if (impedimento) throw new ErroDevolucao(impedimento, 409)
     const calculo = montarDevolucao(pedido as unknown as PedidoParaDevolucao, devolucoes, {
       itens: Array.isArray(corpo.itens) ? (corpo.itens as { itemId: string; quantidade: number }[]) : [],
       devolverFrete: corpo.devolverFrete === true,
