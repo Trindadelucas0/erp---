@@ -38,6 +38,8 @@ export type PerfilDoUsuario = {
   bloqueiosEfetivos?: string[]
   /** Limite de desconto do cargo em % (null = sem limite, só o Administrador; cargo em branco vem 0). */
   descontoMaximo?: number | null
+  /** Primeira tela escolhida no cargo; null = padrão do sistema. Ver lib/tela-inicial. */
+  telaInicial?: string | null
   empresas: EmpresaDaSessao[]
   /** Jornada que pede o ponto para entrar e a pessoa ainda não bateu hoje: texto do aviso. */
   avisoPonto?: string | null

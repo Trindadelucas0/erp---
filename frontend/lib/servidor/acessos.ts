@@ -13,6 +13,7 @@ import { LIBERACAO_AUTORIZAR_LINK_CARTAO } from '@/lib/financeiro/link-cartao'
 import { hojeLocal } from '@/lib/logistica'
 import { funcionarioDoCpf } from '@/lib/rh/admissao'
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
+import { normalizarTelaInicial } from '@/lib/tela-inicial'
 import { acessoParaGravar, converterAcessoAntigo, normalizarPermitidas, type AcessoGravado } from '@/lib/permissoes'
 import { ITENS_DIVIDIDOS } from '@/lib/liberacoes'
 import type { ExcecaoAcesso } from '@/lib/excecoes-acesso'
@@ -522,6 +523,8 @@ export function montarPerfilPessoa(banco: Banco, f: Registro) {
     permissoesEfetivas: ehAdmin ? [] : acesso.permissoes,
     /** Detalhe por tela: itens bloqueados ("tela/item"). Ver lib/liberacoes. */
     bloqueiosEfetivos: ehAdmin ? [] : acesso.bloqueios ?? [],
+    /** Só uma preferência: quem não tem acesso a ela entra no padrão (services/autenticacao). */
+    telaInicial: normalizarTelaInicial(cargo?.telaInicial),
     empresas: colecao(banco, 'empresas')
       .filter((e) => e.active !== false && (ehAdmin || !empresaIds.length || empresaIds.includes(String(e.id))))
       .map((e) => ({ company: { id: e.id, name: e.name, cnpj: e.cnpj, active: e.active !== false } })),

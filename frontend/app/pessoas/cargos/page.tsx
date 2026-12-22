@@ -24,7 +24,10 @@ import { FONTES_METRICA, validarCargo, type Cargo, type FonteMetrica, type Metri
 import type { Funcionario } from '@/lib/funcionarios'
 import { regraDoCargo, type RegraSalario } from '@/lib/rh/folha'
 import { EditorPermissoes } from '@/components/pessoas/editor-permissoes'
+import { TelaInicialDoCargo } from '@/components/pessoas/tela-inicial-do-cargo'
 import { diferencaPermitidas, normalizarPermitidas, permitidasDoCargo, resumoPermitidas } from '@/lib/permissoes'
+import { paginasPermitidas } from '@/lib/perfil-design-cliente'
+import { paginasParaInicio, rotuloTelaInicial, telaPadrao } from '@/lib/tela-inicial'
 import { Abas } from '@/components/ui/abas'
 import { lerLimiteDesconto, limiteDoCargo, textoDoLimite } from '@/lib/descontos'
 import { rotuloAtividade, type FuncaoLogisticaCadastro } from '@/lib/funcoes-logistica'
@@ -54,7 +57,7 @@ type LimitesTexto = Record<CampoLimite, string>
 const LIMITES_TEXTO_VAZIO: LimitesTexto = { pagamento: '', pedidoCompra: '', estorno: '' }
 const ID_FORM = 'form-cargo'
 const ACESSO_VAZIO: AcessoForm = { administrador: false, permitidas: [] }
-const CARGO_VAZIO: FormCargo = { nome: '', descricao: '', metricas: [], acesso: ACESSO_VAZIO, funcoes: [], cbo: '', escopo: normalizarEscopo({}) }
+const CARGO_VAZIO: FormCargo = { nome: '', descricao: '', metricas: [], acesso: ACESSO_VAZIO, funcoes: [], cbo: '', escopo: normalizarEscopo({}), telaInicial: null }
 
 function resumoAcesso(a: Cargo['acesso'] | undefined): string {
   if (!a) return 'Sem acesso'
@@ -152,6 +155,12 @@ function ConteudoCargos() {
     JSON.stringify(form) !== JSON.stringify(original.form) || descontoTexto !== original.desconto || JSON.stringify(limitesTexto) !== JSON.stringify(original.limites)
   const resumo = useMemo(() => resumoPermitidas(form.acesso.permitidas), [form.acesso.permitidas])
   const telasComAcesso = resumo.length
+  const paginasDoCargo = useMemo(
+    () => (form.acesso.administrador ? paginasPermitidas : paginasPermitidas.filter((p) => resumo.some((r) => r.tela.chave === p.chave))),
+    [form.acesso.administrador, resumo]
+  )
+  /** A escolhida só vale enquanto o cargo tem acesso a ela. */
+  const telaInicial = paginasParaInicio(paginasDoCargo).some((p) => p.chave === form.telaInicial) ? form.telaInicial ?? null : null
   const conflitos = useMemo(() => (form.acesso.administrador ? [] : conflitosDasPermitidas(form.acesso.permitidas)), [form.acesso])
 
   function abrir(c?: Cargo) {
@@ -165,6 +174,7 @@ function ConteudoCargos() {
           cbo: c.cbo ?? '',
           // Já com a regra de partida (cargo de vendedor sem escolha gravada = só os meus).
           escopo: escopoCompletoDoCargo(c),
+          telaInicial: c.telaInicial ?? null,
         }
       : { ...CARGO_VAZIO, acesso: { ...ACESSO_VAZIO }, metricas: [novaMetrica('assiduidade')], escopo: normalizarEscopo({}) }
     const desconto = c?.descontoMaximo != null ? String(c.descontoMaximo).replace('.', ',') : ''
@@ -307,7 +317,7 @@ function ConteudoCargos() {
       }
       const admin = form.acesso.administrador
       const limites = Object.fromEntries(LIMITES_VALOR.map(({ campo }) => [campo, admin ? null : lerValorLimite(limitesTexto[campo]).valor]))
-      const corpo = { ...form, acesso, nome: form.nome.trim(), descontoMaximo: admin ? null : limite.valor, limites, escopo: normalizarEscopo(form.escopo) }
+      const corpo = { ...form, acesso, nome: form.nome.trim(), descontoMaximo: admin ? null : limite.valor, limites, escopo: normalizarEscopo(form.escopo), telaInicial }
       if (idEdicao) await clienteHttp.put(`/cargos/${idEdicao}`, corpo)
       else await clienteHttp.post('/cargos', corpo)
       fechar()
@@ -459,6 +469,14 @@ function ConteudoCargos() {
 
         {aba === 'resumo' && (
           <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <p>
+                Primeira tela ao entrar no sistema: <strong>{telaInicial ? rotuloTelaInicial(telaInicial) : `${telaPadrao(paginasDoCargo)} (padrão)`}</strong>
+              </p>
+              <Button type="button" variant="outline" size="sm" name="mudar-tela-inicial" onClick={() => setAba('dados')}>
+                Mudar a primeira tela
+              </Button>
+            </div>
             {form.acesso.administrador ? (
               <Aviso>Este cargo é Administrador: acesso total a todas as telas, inclusive funcionários, cargos e acessos.</Aviso>
             ) : resumo.length === 0 ? (
@@ -816,6 +834,8 @@ function ConteudoCargos() {
               aoMudar={(v) => setForm((f) => ({ ...f, descricao: v }))}
               placeholder="O que a pessoa faz neste cargo"
             />
+
+            <TelaInicialDoCargo paginas={paginasDoCargo} valor={form.telaInicial ?? null} aoMudar={(v) => setForm((f) => ({ ...f, telaInicial: v }))} />
 
             <fieldset className="space-y-3 rounded-md border border-border p-3">
               <legend className="px-1 text-sm font-medium">Dados trabalhistas</legend>

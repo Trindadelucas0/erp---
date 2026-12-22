@@ -20,6 +20,7 @@ import {
 import { textoDoLimite, limiteDoCargo } from '@/lib/descontos'
 import { LIMITES_VALOR, ROTULO_ESCOPO, TELAS_COM_ESCOPO, escopoCompletoDoCargo, normalizarEscopo, normalizarLimites, textoLimiteValor } from '@/lib/regras-cargo'
 import { colecao, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { normalizarTelaInicial, rotuloTelaInicial } from '@/lib/tela-inicial'
 
 export type EntradaHistorico = {
   id: string
@@ -43,7 +44,7 @@ export function registrarHistorico(banco: Banco, entrada: Omit<EntradaHistorico,
   if (lista.length > LIMITE_HISTORICO) lista.splice(0, lista.length - LIMITE_HISTORICO)
 }
 
-/** Linhas do histórico para uma mudança no cargo (acesso e desconto máximo). */
+/** Linhas do histórico para uma mudança no cargo (acesso, limites, escopo e primeira tela). */
 export function linhasDaMudancaDoCargo(antes: Registro | undefined, depois: Record<string, unknown>): string[] {
   const linhas: string[] = []
   if (!antes) linhas.push('Cargo criado.')
@@ -78,6 +79,11 @@ export function linhasDaMudancaDoCargo(antes: Registro | undefined, depois: Reco
       const para = d[chave] ?? 'todos'
       if (de !== para) linhas.push(`Escopo em ${rotulo}: de "${ROTULO_ESCOPO[de]}" para "${ROTULO_ESCOPO[para]}".`)
     }
+  }
+  if ('telaInicial' in depois) {
+    const de = normalizarTelaInicial(antes?.telaInicial)
+    const para = normalizarTelaInicial(depois.telaInicial)
+    if (de !== para) linhas.push(`Primeira tela ao entrar: de "${rotuloTelaInicial(de)}" para "${rotuloTelaInicial(para)}".`)
   }
   return linhas
 }

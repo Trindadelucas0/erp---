@@ -28,6 +28,7 @@ import {
   type Sessao,
 } from '@/lib/servidor/banco-json'
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
+import { normalizarTelaInicial } from '@/lib/tela-inicial'
 import { avisoQuantidadeForaDoMultiplo, faltaEnderecoDeEntrega, entregaSemFrete, exigeObservacaoInterna, faltaObservacaoInterna, tipoEntregaDoItem } from '@/lib/orcamento-layout'
 import { ehPedidoDividido } from '@/lib/pedido-dividido'
 import { formaDoTitulo } from '@/lib/contas-a-receber'
@@ -3070,6 +3071,7 @@ async function tratarRequisicao(req: NextRequest, contexto: { params: Promise<{ 
   if (segmentos[0] === 'cargos' && (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH')) {
     if ('limites' in corpo) corpo.limites = normalizarLimites(corpo.limites)
     if ('escopo' in corpo) corpo.escopo = normalizarEscopo(corpo.escopo)
+    if ('telaInicial' in corpo) corpo.telaInicial = normalizarTelaInicial(corpo.telaInicial)
   }
   // Administradores: ninguém se exclui, e o sistema nunca fica sem nenhum (lib/servidor/acessos).
   const travaDoAdministrador = recusaPorAdministrador(banco, req.method, segmentos, corpo, { id: String(usuario.id), ehAdmin: perfil.ehAdmin && !viaAgente })

@@ -21,6 +21,17 @@ describe('resolverRotaAposLogin', () => {
     expect(resolverRotaAposLogin(perfil({ paginasPermitidas: [pagina('orcamentos'), pagina('clientes')] }))).toBe('/orcamentos')
   })
 
+  it('entra na tela escolhida no cargo, também o Administrador', () => {
+    expect(resolverRotaAposLogin(perfil({ telaInicial: 'orcamentos', paginasPermitidas: [pagina('pendencias'), pagina('orcamentos')] }))).toBe('/orcamentos')
+    expect(resolverRotaAposLogin(perfil({ ehAdmin: true, telaInicial: 'dashboard', paginasPermitidas: [pagina('pendencias'), pagina('dashboard')] }))).toBe('/dashboard')
+    expect(resolverRotaAposLogin(perfil({ telaInicial: 'minha-missao', paginasPermitidas: [pagina('pendencias'), pagina('separacao')] }))).toBe('/separacao/missao')
+  })
+
+  it('sem acesso à tela escolhida, vale o padrão', () => {
+    expect(resolverRotaAposLogin(perfil({ telaInicial: 'dashboard', paginasPermitidas: [pagina('clientes'), pagina('pendencias')] }))).toBe('/pendencias')
+    expect(resolverRotaAposLogin(perfil({ telaInicial: 'minha-missao', paginasPermitidas: [pagina('clientes')] }))).toBe('/clientes')
+  })
+
   it('sem tela nenhuma, vai para o início', () => {
     expect(resolverRotaAposLogin(perfil({}))).toBe(CAMINHO_INICIO)
   })

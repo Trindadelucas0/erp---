@@ -1,4 +1,5 @@
 import { clienteHttp } from '@/services/api'
+import { paginasParaInicio } from '@/lib/tela-inicial'
 import type { PerfilDoUsuario } from '@/types/sessao'
 
 export const CAMINHO_INICIO = '/inicio'
@@ -11,10 +12,14 @@ export async function buscarPerfilDoUsuario(): Promise<PerfilDoUsuario> {
 export const CAMINHO_PENDENCIAS = '/pendencias'
 
 /**
- * Primeira tela depois do login: Pendências (o que a pessoa tem a fazer agora).
+ * Primeira tela depois do login: a escolhida no cargo, se a pessoa tiver acesso a ela.
+ * Sem escolha, Pendências (o que a pessoa tem a fazer agora).
  * Quem não tem essa tela no cargo cai na primeira tela que o cargo libera.
  */
 export function resolverRotaAposLogin(perfil: PerfilDoUsuario): string {
+  const escolhida = perfil.telaInicial && paginasParaInicio(perfil.paginasPermitidas).find((pagina) => pagina.chave === perfil.telaInicial)
+  if (escolhida) return escolhida.caminho
+
   if (perfil.ehAdmin || perfil.paginasPermitidas.some((pagina) => pagina.chave === 'pendencias')) {
     return CAMINHO_PENDENCIAS
   }

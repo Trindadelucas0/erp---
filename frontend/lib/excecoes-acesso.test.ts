@@ -104,6 +104,8 @@ describe('servidor: exceções e histórico', () => {
       expect.stringMatching(/^Desconto máximo: de .* para .*5/),
     ])
     expect(linhasDaMudancaDoCargo(vendedor as never, { nome: 'Vendedor', acesso: vendedor.acesso })).toEqual([])
+    expect(linhasDaMudancaDoCargo(vendedor as never, { telaInicial: null })).toEqual([])
+    expect(linhasDaMudancaDoCargo(vendedor as never, { telaInicial: 'relatorio-vendas' })).toEqual(['Primeira tela ao entrar: de "Padrão do sistema" para "Relatório: Vendas".'])
   })
 
   it('acessos extras antigos viram exceções sem ganhar nem perder acesso', () => {

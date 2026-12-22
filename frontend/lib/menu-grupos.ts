@@ -48,6 +48,7 @@ import {
   Smartphone,
 } from 'lucide-react'
 import { TELAS_DO_COLETOR } from '@/lib/funcoes-logistica'
+import { PAGINA_MINHA_MISSAO } from '@/lib/tela-inicial'
 import type { PaginaDoSistema } from '@/types/sessao'
 
 export type GrupoDoMenu = {
@@ -154,8 +155,7 @@ export const TELA_PRINCIPAL_DE: Readonly<Record<string, string>> = {
  */
 export const TELAS_FORA_DO_MENU: readonly string[] = ['guardar-mercadorias']
 
-/** Item do menu que não é uma tela do cargo: aparece para quem tem alguma tela do coletor. */
-export const PAGINA_MINHA_MISSAO: PaginaDoSistema = { chave: 'minha-missao', caminho: '/separacao/missao', rotulo: 'Minha missão' }
+export { PAGINA_MINHA_MISSAO }
 
 const CHAVES_AVULSAS = [
   'pendencias',

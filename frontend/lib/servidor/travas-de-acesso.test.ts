@@ -256,6 +256,16 @@ describe('Administrador protegido (23)', () => {
   })
 })
 
+describe('primeira tela do cargo', () => {
+  it('grava só tela que existe e chega no perfil de quem entra', async () => {
+    expect((await chamar('vend', 'GET', '/auth/me')).json.telaInicial).toBeNull()
+    expect((await chamar('adm', 'PUT', '/cargos/cg-vend', { telaInicial: 'orcamentos' })).status).toBe(200)
+    expect((await chamar('vend', 'GET', '/auth/me')).json.telaInicial).toBe('orcamentos')
+    expect((await chamar('adm', 'PUT', '/cargos/cg-vend', { telaInicial: 'https://outro.site' })).status).toBe(200)
+    expect(achar('cargos', 'cg-vend')!.telaInicial).toBeNull()
+  })
+})
+
 describe('aprovação de compra (44)', () => {
   it('gravar como aprovado pede a permissão de aprovar', async () => {
     expect((await chamar('compras', 'PUT', '/pedidos-compra/pc1', { status: 'aprovado' })).status).toBe(403)

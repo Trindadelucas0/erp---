@@ -55,6 +55,8 @@ export type Cargo = {
   limites?: LimitesCargo | null
   /** Escopo de dados por tela ("meus" ou "todos"). Ver lib/regras-cargo. */
   escopo?: EscopoCargo | null
+  /** Primeira tela ao entrar no sistema (chave da tela); null/ausente = padrão. Ver lib/tela-inicial. */
+  telaInicial?: string | null
   /** Funções de logística (ex.: "separacao"): a distribuição automática de tarefas usa isto. */
   funcoes?: string[]
   /** Código CBO da ocupação (obrigatório no eSocial), ex.: 5211-10. */
