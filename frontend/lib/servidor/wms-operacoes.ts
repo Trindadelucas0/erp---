@@ -21,6 +21,7 @@
  */
 import { arredQtd, compararEnderecos } from '@/lib/missoes-separacao'
 import { normalizarCodigo } from '@/lib/logistica'
+import { numeroRecebido } from '@/lib/numero-brasileiro'
 import { colecao, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
 import { cadastroDoEndereco, comparadorDoCaminho, enderecosNoCaminho, parametrosCaminho, tipoEnderecoValido } from '@/lib/servidor/caminho-wms'
@@ -448,7 +449,7 @@ export function tratarOperacoesWms(
     if (pendente <= 0) {
       throw new ErroEndereco(`${produto.nomeVenda ?? 'O produto'} não tem mercadoria sem endereço esperando guarda (o que havia já tem ordem aberta).`, 409)
     }
-    const informada = corpo.quantidade == null || String(corpo.quantidade).trim() === '' ? pendente : numero(corpo.quantidade)
+    const informada = corpo.quantidade == null || String(corpo.quantidade).trim() === '' ? pendente : numeroRecebido(corpo.quantidade)
     if (!Number.isFinite(informada) || informada <= 0) throw new ErroEndereco('Informe a quantidade a guardar (maior que zero).')
     if (informada > pendente + 1e-9) throw new ErroEndereco(`Só há ${pendente} sem endereço para guardar.`, 409)
     const criadas = gerarGuarda(banco, produto, informada, 'mercadoria sem endereço')

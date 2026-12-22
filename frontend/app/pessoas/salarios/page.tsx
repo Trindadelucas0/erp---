@@ -41,7 +41,7 @@ import type { SalarioMinimoOficial } from '@/lib/rh/salario-minimo-bc'
 import { PainelComissaoVendas } from '@/components/pessoas/painel-comissao-vendas'
 import { PainelPremiacoes } from '@/components/pessoas/painel-premiacoes'
 import type { RegraPremiacao } from '@/lib/rh/premiacoes'
-import { numeroRecebido } from '@/lib/numero-brasileiro'
+import { numeroRecebido, textoDoNumero } from '@/lib/numero-brasileiro'
 
 /** AAAA-MM-DD → DD/MM/AAAA */
 const dataBr = (iso: string) => iso.split('-').reverse().join('/')
@@ -607,10 +607,10 @@ function AbaValoresLegais({ config, aoSalvar }: { config: ConfigFolha; aoSalvar:
     minimo: formatarValor(config.salarioMinimo),
     faixas: config.tabelaInss.map((f) => ({ ate: formatarValor(f.ate), aliquota: textoNumero(f.aliquota) })),
     irrf: config.tabelaIrrf.map((f) => ({ ate: formatarValor(f.ate), aliquota: textoNumero(f.aliquota), deducao: formatarValor(f.deducao) })),
-    divisor: String(config.divisorHora),
-    adicional: String(config.adicionalHoraExtra),
-    adicional100: String(config.adicionalHoraExtra100),
-    noturno: String(config.adicionalNoturno),
+    divisor: textoDoNumero(config.divisorHora),
+    adicional: textoDoNumero(config.adicionalHoraExtra),
+    adicional100: textoDoNumero(config.adicionalHoraExtra100),
+    noturno: textoDoNumero(config.adicionalNoturno),
     fgts: textoNumero(config.aliquotaFgts),
     vt: textoNumero(config.percentualValeTransporte),
     dependente: formatarValor(config.deducaoDependenteIrrf),

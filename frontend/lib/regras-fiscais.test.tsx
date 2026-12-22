@@ -20,7 +20,7 @@ describe('Regras Fiscais', () => {
     mocks.get.mockResolvedValue({ data: { regras: { ...padrao, mercadoria: { modo: 'pre_definida', aliquota: 12.5 } } } })
     render(<PainelRegrasFiscais />)
     await waitFor(() => expect(screen.getByRole('group', { name: 'Crédito de ICMS da mercadoria' })).toBeTruthy())
-    await waitFor(() => expect(within(screen.getByRole('group', { name: 'Crédito de ICMS da mercadoria' })).getByLabelText(/Alíquota \(%\)/)).toHaveValue('12.5'))
+    await waitFor(() => expect(within(screen.getByRole('group', { name: 'Crédito de ICMS da mercadoria' })).getByLabelText(/Alíquota \(%\)/)).toHaveValue('12,5'))
   })
   it('falha no salvamento preserva o formulário e alíquota zero é válida', async () => {
     mocks.put.mockRejectedValue(new Error('Falha'))
