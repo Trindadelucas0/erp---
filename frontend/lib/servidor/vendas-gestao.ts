@@ -5,6 +5,7 @@
  *   GET     /relatorios/vendas?inicio&fim      → vendas do período (totais, por dia, vendedor, produto, cliente, pagamento)
  *   GET|PUT /configuracoes/metas-vendas?competencia=AAAA-MM → metas geral e por vendedor, com o realizado (Administrador)
  *   GET     /metas-vendas/minha                → meta e realizado do mês de quem está logado
+ *   GET     /metas-vendas/minha-comissao       → comissão do mês de quem está logado (nunca a de outra pessoa)
  *   GET     /promocoes                         → promoções (com a situação)
  *   GET     /promocoes/vigentes                → preço promocional por produto, hoje
  *   POST|PUT|DELETE /promocoes[/:id]           → Administrador; preço nunca abaixo do custo
@@ -209,6 +210,7 @@ export async function tratarVendasGestao(
   }
   if (recurso === 'configuracoes' && id === 'metas-vendas') return tratarConfigMetas(metodo, query, corpo, usuario)
   if (recurso === 'metas-vendas' && id === 'minha' && metodo === 'GET') return minhaMeta(usuario)
+  if (recurso === 'metas-vendas' && id === 'minha-comissao' && !acao && metodo === 'GET') return { corpo: minhaComissao(await lerBanco(), String(usuario.id)) }
   if (recurso === 'promocoes') return tratarPromocoes(metodo, id, corpo, usuario)
   if (recurso === 'relatorios' && ['dre', 'comissao', 'estoque', 'vendas'].includes(id ?? '') && metodo === 'GET') {
     const banco = await lerBanco()
@@ -1218,6 +1220,35 @@ export function comissaoDoMes(
   // Cargo sem regra de salário e sem venda nem desconto no mês (ex.: financeiro): nada de linha "Comissão R$ 0,00".
   const semNada = escolha === undefined && !vendas?.pedidos.length && !saldo.trazido && !saldo.sobra
   return { ...saldo, regra: semNada ? null : calculo.regra, base: Math.max(0, arred(calculo.baseRegra + calculo.baseEspecial)) }
+}
+
+export type MinhaComissao = {
+  competencia: string
+  comissao: number
+  /** Valor das vendas que entrou na conta, já sem as devoluções. */
+  base: number
+  /** Regra em palavras; vazio quando a pessoa não tem regra de comissão. */
+  regra: string
+  semRegra: string
+  sobra: SobraComissao
+  contrachequeFechado: boolean
+}
+
+/** Comissão do mês, até agora, da própria pessoa (quadro da meta em Orçamentos). Mesmo cálculo do contracheque. */
+export function minhaComissao(banco: Banco, pessoaId: string, competencia = hoje().slice(0, 7)): MinhaComissao {
+  const { comissao, base, comissaoDoMes: doMes, trazido, sobra } = comissaoDoMes(banco, pessoaId, competencia)
+  const config = completarConfigComissao(banco.configComissaoVendas as Partial<ConfigComissaoVendas>)
+  const escolha = escolhaComissaoDoCargo(banco, pessoaId)
+  const regra = regraEfetiva(config, pessoaId, escolha)
+  return {
+    competencia,
+    comissao,
+    base,
+    regra: regra ? `${descreverRegra(regra)}. A venda conta ${regra.momento === 'pago' ? 'quando o cliente paga' : 'na data do pedido, depois de paga'}.` : '',
+    semRegra: regra ? '' : textoSemRegra(escolha),
+    sobra: { comissaoDoMes: doMes, trazido, sobra },
+    contrachequeFechado: colecao(banco, 'contracheques').some((c) => c.status === 'fechado' && c.competencia === competencia && c.funcionarioId === pessoaId),
+  }
 }
 
 /** O mesmo, ou null quando não há comissão no mês. */

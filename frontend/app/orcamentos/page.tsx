@@ -15,6 +15,7 @@ import { diaBrasilia } from '@/lib/data-brasilia'
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
 import { ReguaMetaVendedor, type MinhaMeta } from '@/components/orcamentos/regua-meta-vendedor'
+import { MinhaComissao } from '@/components/orcamentos/minha-comissao'
 import { ModalCopiarOrcamento } from '@/components/orcamentos/modal-copiar-orcamento'
 import { PainelDoOrcamento } from '@/components/orcamentos/painel-do-orcamento'
 import { Copy, Plus } from 'lucide-react'
@@ -647,6 +648,7 @@ function ConteudoDaPagina() {
           ) : (
             <p className="mt-1 text-sm text-muted-foreground">Nenhuma meta cadastrada para você neste mês. Ela é definida em Configurações › Vendas › Metas de Vendas.</p>
           )}
+          <MinhaComissao />
         </div>
         <div className="p-4">
           <p className="text-xs text-muted-foreground">Em negociação</p>

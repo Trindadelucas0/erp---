@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { comissaoDoFuncionario, comissaoDoMes } from './vendas-gestao'
+import { comissaoDoFuncionario, comissaoDoMes, minhaComissao } from './vendas-gestao'
 import type { Banco } from './banco-json'
 
 /** Banco em memória: dois pedidos da Ana fechados e recebidos em dezembro, um para cada cliente. */
@@ -53,6 +53,16 @@ describe('Comissão do funcionário (contracheque e relatório)', () => {
     expect(comissaoDoFuncionario(banco as unknown as Banco, 'ana', '2027-01')).toMatchObject({ base: 2000, comissao: 30 })
     // Bia: regra "fechado" → conta em dezembro (data do fechamento), só o pedido já recebido.
     expect(comissaoDoFuncionario(banco as unknown as Banco, 'bia', '2026-12')).toMatchObject({ base: 1000, comissao: 20 })
+  })
+
+  it('quadro da meta em Orçamentos: só a comissão da própria pessoa, com a regra em palavras', () => {
+    const banco = bancoDeTeste(true)
+    expect(minhaComissao(banco, 'ana', '2026-12')).toMatchObject({ comissao: 30, base: 1500, regra: '2% sobre as vendas. A venda conta na data do pedido, depois de paga.', semRegra: '', contrachequeFechado: false })
+    // Quem ainda não vendeu vê zero e a regra dele, nunca o valor de outra pessoa.
+    expect(minhaComissao(banco, 'bia', '2026-12')).toMatchObject({ comissao: 0, base: 0, semRegra: '' })
+    // Cargo com regra de salário "Sem comissão".
+    Object.assign(banco, { funcionarios: [{ id: 'ana', nome: 'Ana', cargoId: 'cg' }], regrasSalario: [{ id: 'r', cargoId: 'cg', regraComissaoId: null }] })
+    expect(minhaComissao(banco, 'ana', '2026-12')).toMatchObject({ comissao: 0, regra: '', semRegra: 'Sem comissão (regra de salário do cargo)' })
   })
 
   it('cliente marcado "sim" ou sem a marcação: entra normalmente', () => {
