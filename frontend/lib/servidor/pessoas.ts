@@ -18,7 +18,7 @@
  *   POST    /contracheques/gerar         → calcula os contracheques da competência
  *   POST    /contracheques/:id/fechar    → trava o contracheque
  */
-import { pendenciasDaAdmissao, vinculoEncerrado, type Admissao } from '@/lib/rh/admissao'
+import { aindaTrabalha, pendenciasDaAdmissao, vinculoEncerrado, type Admissao } from '@/lib/rh/admissao'
 import { faltasNoPeriodo, periodosAquisitivos, validarProgramacao, type ProgramacaoFerias } from '@/lib/rh/ferias'
 import {
   CONFIG_FOLHA_PADRAO,
@@ -276,7 +276,7 @@ export async function tratarPessoas(
       const banco = await lerBanco()
       const linhas = linhasTransporte(banco)
       const funcionarios = colecao(banco, 'funcionarios')
-        .filter((f) => !f.externo && !f.dataDesligamento)
+        .filter((f) => !f.externo && aindaTrabalha(f, agoraLocal().data))
         .map((f) => {
           const vt = completarVt(f.valeTransporte as Partial<ValeTransporteFuncionario> | undefined)
           return {
@@ -518,6 +518,9 @@ export async function tratarPessoas(
     if (new Set(desejadas).size !== desejadas.length) return falha('Há marcações repetidas.')
     const pedidoAbono = corpo.abono as { tipo?: string; motivo?: string } | null | undefined
     if (pedidoAbono && !TIPOS_ABONO.some((t) => t.valor === pedidoAbono.tipo)) return falha('Escolha o tipo do abono.')
+    // O que a tela mostrava ao abrir o dia. Quem não envia (agente, telas antigas) segue sem esta conferência.
+    const vistas = Array.isArray(corpo.batidasVistas) ? ordenarBatidas((corpo.batidasVistas as unknown[]).map(String)) : null
+    let mudouNaTela = false
     let mensagemErro = ''
     const registro = await alterarBanco((banco) => {
       if (!colecao(banco, 'funcionarios').some((f) => f.id === funcionarioId)) {
@@ -536,6 +539,11 @@ export async function tratarPessoas(
       const atuais = ordenarBatidas((r?.batidas as string[]) ?? [])
       const mudancas = planejarAjustes(atuais, ordenarBatidas(desejadas))
       const abonoAtual = (r?.abono as { tipo?: string } | null | undefined) ?? null
+      if (vistas && (vistas.join() !== atuais.join() || ((corpo.abonoVisto as string | null | undefined) ?? null) !== (abonoAtual?.tipo ?? null))) {
+        mudouNaTela = true
+        mensagemErro = `O ponto deste dia mudou depois que você abriu a tela (marcações agora: ${atuais.join(', ') || 'nenhuma'}). Nada foi salvo. Confira e ajuste de novo.`
+        return null
+      }
       const mudaAbono = (abonoAtual?.tipo ?? null) !== (pedidoAbono?.tipo ?? null)
       if (!mudancas.length && !mudaAbono) {
         mensagemErro = 'Nada mudou neste dia.'
@@ -580,6 +588,7 @@ export async function tratarPessoas(
     })
     if (!registro) {
       const status = mensagemErro === 'Funcionário não encontrado.' ? 404 : mensagemErro.startsWith('O contracheque') ? 409 : mensagemErro.startsWith(SEM_LIBERACAO) ? 403 : 400
+      if (mudouNaTela) return { corpo: { mensagem: mensagemErro, pontoMudou: true }, status: 409 }
       return falha(mensagemErro, status)
     }
     return { corpo: { registro } }
@@ -807,6 +816,8 @@ export async function tratarPessoas(
       const fechados = new Set(
         contracheques.filter((c) => c.competencia === competencia && c.status === 'fechado').map((c) => c.funcionarioId)
       )
+      // O motivo de cada reabertura passa para o contracheque gerado de novo.
+      const reaberturas = new Map(contracheques.filter((c) => c.competencia === competencia && c.reaberturas).map((c) => [c.funcionarioId, c.reaberturas]))
       banco.contracheques = contracheques.filter((c) => !(c.competencia === competencia && c.status !== 'fechado'))
       const lista = colecao(banco, 'contracheques')
       const regras = colecao(banco, 'regrasSalario') as unknown as RegraSalario[]
@@ -877,6 +888,7 @@ export async function tratarPessoas(
           ...calculado,
           id: novoId(),
           status: 'rascunho',
+          ...(reaberturas.has(f.id) ? { reaberturas: reaberturas.get(f.id) } : {}),
           geradoEm: new Date().toISOString(),
           ativo: true,
         }

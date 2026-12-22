@@ -32,6 +32,7 @@ import {
   type PeriodoAquisitivo,
   type ProgramacaoFerias,
 } from '@/lib/rh/ferias'
+import { aindaTrabalha } from '@/lib/rh/admissao'
 import type { Funcionario } from '@/lib/funcionarios'
 import type { Jornada } from '@/lib/rh/jornadas'
 import type { RegistroPonto } from '@/lib/rh/ponto'
@@ -66,7 +67,7 @@ function ConteudoFerias() {
   const resumo = useMemo(
     () =>
       funcionarios.itens
-        .filter((f) => f.dataAdmissao && !f.dataDesligamento)
+        .filter((f) => f.dataAdmissao && aindaTrabalha(f, hoje))
         .map((f) => {
           const progs = ferias.itens.filter((p) => p.funcionarioId === f.id)
           const jornada = jornadas.itens.find((j) => j.id === f.jornadaId) ?? null

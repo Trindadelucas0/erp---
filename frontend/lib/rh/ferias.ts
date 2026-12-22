@@ -171,6 +171,14 @@ export function validarProgramacao(
   if (totalGozo >= periodo.direito && !partes.some((d) => d >= 14)) {
     erros.push('Uma das partes precisa ter pelo menos 14 dias (art. 134 §1º).')
   }
+  // Ainda sobra saldo, mas a parte de 14 dias não cabe mais nele: recusa agora, enquanto dá para corrigir.
+  const restante = periodo.direito - totalGozo
+  if (periodo.direito >= 14 && restante > 0 && !partes.some((d) => d >= 14) && (restante < 14 || partes.length >= 3)) {
+    erros.push(
+      `Assim sobrariam ${restante} dia${restante > 1 ? 's' : ''} e nenhuma parte teria 14 dias, como a lei exige (art. 134 §1º). ` +
+        'Programe agora pelo menos 14 dias, ou menos dias, deixando 14 ou mais para outra parte.'
+    )
+  }
   if (nova.inicio) {
     const [a, m, d] = nova.inicio.split('-').map(Number)
     const diaSemana = new Date(Date.UTC(a, m - 1, d)).getUTCDay()

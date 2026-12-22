@@ -144,3 +144,60 @@ describe('turno que passa da meia-noite (item 5)', () => {
     expect((await ajustar(['02:00', '03:00', '06:00', '22:00'])).status).toBe(200)
   })
 })
+describe('ajustar com a tela aberta há tempo (item 78)', () => {
+  const ajustar = (corpo: Corpo) => chamar('POST', 'registros-ponto/ajustar', { funcionarioId: 'f1', data: '2026-10-01', motivo: 'esqueceu', ...corpo })
+  beforeEach(() => {
+    agoraE('2026-10-01T14:00:00')
+    // A tela foi aberta às 9h, com [08:00]; depois disso bateram 12:00 e 13:00.
+    memoria.banco.registrosPonto = [{ id: 'p1', funcionarioId: 'f1', data: '2026-10-01', batidas: ['08:00', '12:00', '13:00'], originais: ['08:00', '12:00', '13:00'], ajustes: [], abono: null }]
+  })
+
+  it('recusa e não mexe nas batidas novas', async () => {
+    const r = await ajustar({ batidas: ['08:00'], abono: { tipo: 'atestado_medico' }, batidasVistas: ['08:00'], abonoVisto: null })
+    expect(r.status).toBe(409)
+    expect(r.corpo).toMatchObject({ pontoMudou: true })
+    expect(String(r.corpo.mensagem)).toMatch(/08:00, 12:00, 13:00/)
+    expect(colecao('registrosPonto')[0]).toMatchObject({ batidas: ['08:00', '12:00', '13:00'], ajustes: [], abono: null })
+  })
+
+  it('recusa também se outra pessoa abonou no meio tempo', async () => {
+    colecao('registrosPonto')[0].abono = { tipo: 'atestado_medico', motivo: 'x', por: 'y', em: 'z' }
+    expect((await ajustar({ batidas: ['08:00', '12:00', '13:00', '17:00'], batidasVistas: ['08:00', '12:00', '13:00'], abonoVisto: null })).status).toBe(409)
+  })
+
+  it('com a tela em dia (ou sem o campo, como o agente) salva', async () => {
+    expect((await ajustar({ batidas: ['08:00', '12:00', '13:00', '17:00'], batidasVistas: ['13:00', '08:00', '12:00'], abonoVisto: null })).status).toBe(200)
+    expect((await ajustar({ batidas: ['08:00', '12:00', '13:00', '17:10'] })).status).toBe(200)
+  })
+})
+
+describe('contracheque gerado de novo e AEJ (item 120)', () => {
+  it('o motivo da reabertura continua no contracheque', async () => {
+    agoraE('2026-10-05T10:00:00')
+    const c = await gerar('2026-09')
+    await chamar('POST', `contracheques/${c.id}/fechar`)
+    await chamar('POST', `contracheques/${c.id}/reabrir`, { motivo: 'hora extra errada' })
+    expect((await gerar('2026-09')).reaberturas).toMatchObject([{ motivo: 'hora extra errada' }])
+    expect((await gerar('2026-09')).reaberturas).toHaveLength(1)
+  })
+
+  it('AEJ: só é original o que foi feito no registrador, e cada marcação sai uma vez', async () => {
+    agoraE('2026-10-05T10:00:00')
+    const ajuste = (tipo: string, hora: string) => ({ tipo, hora, motivo: 'ajuste', por: 'RH', em: '2026-10-01T18:00:00.000Z' })
+    Object.assign(memoria.banco, {
+      empresas: [{ id: 'e1', cnpj: '11222333000181', razaoSocial: 'Empresa Teste' }],
+      configRepP: { empresaId: 'e1' },
+      registrosPonto: [
+        {
+          id: 'p1', funcionarioId: 'f1', data: '2026-10-01', batidas: ['08:00', '12:00', '18:00'], originais: ['08:00', '12:00', '12:01'], abono: null,
+          // 17:00 incluída por engano e retirada; 18:00 retirada e reincluída; 12:00 (original) idem; 12:01 desconsiderada.
+          ajustes: [ajuste('inclusao', '17:00'), ajuste('desconsiderada', '17:00'), ajuste('inclusao', '18:00'), ajuste('desconsiderada', '18:00'), ajuste('inclusao', '18:00'),
+            ajuste('desconsiderada', '12:00'), ajuste('inclusao', '12:00'), ajuste('desconsiderada', '12:01')],
+        },
+      ],
+    })
+    const r = await tratarPontoRep('GET', ['ponto', 'aej'], new URLSearchParams({ inicio: '2026-10-01', fim: '2026-10-01' }), {}, RH)
+    const linhas = Buffer.from(String((r!.corpo as Corpo).conteudoBase64), 'base64').toString('latin1').split('\r\n').filter((l) => l.startsWith('05|')).map((l) => l.split('|'))
+    expect(linhas.map((c) => `${c[2].slice(11, 16)} ${c[4]} ${c[6]}`).sort()).toEqual(['08:00 E O', '12:00 S O', '12:01 D O', '17:00 D I', '18:00 E I'])
+  })
+})

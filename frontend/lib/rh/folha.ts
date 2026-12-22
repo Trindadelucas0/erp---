@@ -419,6 +419,15 @@ export function calcularContracheque(e: EntradaContracheque): Omit<Contracheque,
     )
   }
 
+  // O dia (ou turno) que ainda não terminou não é marcação esquecida.
+  const semMarcacao = apuracao?.dias.filter((d) => d.incompleto && !d.emAberto && !d.futuro && !d.foraDoContrato).length ?? 0
+  if (semMarcacao) {
+    const n = semMarcacao
+    avisos.push(
+      `Marcação de ponto faltando em ${n} dia${n > 1 ? 's' : ''}: as horas desse${n > 1 ? 's' : ''} dia${n > 1 ? 's' : ''} podem ter sido descontadas ou não pagas. ` +
+        'Acerte em Pessoas › Controle de ponto e gere o contracheque de novo.'
+    )
+  }
   if (apuracao?.diasFerias) {
     avisos.push(
       `Férias: ${apuracao.diasFerias} dia${apuracao.diasFerias > 1 ? 's' : ''} neste mês, sem contar falta nem VA/VT. ` +

@@ -298,6 +298,12 @@ export function vinculoEncerrado(f: Record<string, unknown>, hoje: string): bool
   return !!data && data <= hoje
 }
 
+/** Ainda trabalha hoje: sem desligamento, em aviso prévio (data futura) ou no último dia. */
+export function aindaTrabalha(f: object, hoje: string): boolean {
+  const data = String((f as { dataDesligamento?: string | null }).dataDesligamento ?? '').slice(0, 10)
+  return !data || data >= hoje
+}
+
 /**
  * Cadastro de funcionário de um CPF. Quem foi recontratado tem mais de um:
  * vale o vínculo em vigor e, sem nenhum em vigor, o mais recente.

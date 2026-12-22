@@ -127,7 +127,7 @@ function ConteudoPonto() {
   const [filtro, setFiltro] = useState<FiltroPendencia>('todas')
   const [todasPendencias, setTodasPendencias] = useState(false)
   const [mensagem, setMensagem] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null)
-  const [edicao, setEdicao] = useState<{ funcionario: Funcionario; data: string } | null>(null)
+  const [edicao, setEdicao] = useState<{ funcionario: Funcionario; data: string; batidasVistas: string[]; abonoVisto: string | null } | null>(null)
   const [batidasForm, setBatidasForm] = useState<string[]>([])
   const [abono, setAbono] = useState<TipoAbono | ''>('')
   const [motivo, setMotivo] = useState('')
@@ -207,9 +207,10 @@ function ConteudoPonto() {
   const diaSeguinte = edicao ? somarDias(edicao.data, 1) : ''
   const originais = registroEdicao?.originais ?? registroEdicao?.batidas ?? []
 
-  function abrirDia(funcionario: Funcionario, data: string) {
-    const r = registros.itens.find((x) => x.funcionarioId === funcionario.id && x.data === data)
-    setEdicao({ funcionario, data })
+  function abrirDia(funcionario: Funcionario, data: string, lista = registros.itens) {
+    const r = lista.find((x) => x.funcionarioId === funcionario.id && x.data === data)
+    // Guarda o que foi mostrado: o servidor recusa se alguém bateu o ponto (ou abonou) no meio tempo.
+    setEdicao({ funcionario, data, batidasVistas: r?.batidas ?? [], abonoVisto: r?.abono?.tipo ?? null })
     setBatidasForm(r?.batidas?.length ? [...r.batidas] : pode.marcacao ? [''] : [])
     setAbono((r?.abono?.tipo as TipoAbono) ?? '')
     setMotivo('')
@@ -232,11 +233,22 @@ function ConteudoPonto() {
         batidas: ordenarBatidas(preenchidas),
         abono: abono ? { tipo: abono } : null,
         motivo: motivo.trim(),
+        batidasVistas: edicao.batidasVistas,
+        abonoVisto: edicao.abonoVisto,
       })
       setMensagem({ tipo: 'sucesso', texto: `Ponto de ${edicao.funcionario.nome} em ${dataBr(edicao.data)} ajustado.` })
       setEdicao(null)
       await registros.recarregar()
     } catch (err) {
+      // Bateram o ponto com a janela aberta: traz as marcações de agora para conferir (o motivo digitado fica).
+      if ((err as { response?: { data?: { pontoMudou?: boolean } } })?.response?.data?.pontoMudou) {
+        const { data } = await clienteHttp.get<{ registros?: RegistroPonto[] }>('/registros-ponto').catch(() => ({ data: {} as { registros?: RegistroPonto[] } }))
+        if (data.registros) {
+          registros.setItens(data.registros)
+          abrirDia(edicao.funcionario, edicao.data, data.registros)
+          setMotivo(motivo)
+        }
+      }
       setErroEdicao(mensagemDeErroApi(err, 'Não foi possível salvar o ajuste.'))
     } finally {
       setSalvando(false)

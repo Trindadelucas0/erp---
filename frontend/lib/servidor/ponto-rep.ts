@@ -57,7 +57,7 @@ import type { Jornada } from '@/lib/rh/jornadas'
 import { batidasEfetivas, ordenarBatidas, type AjustePonto } from '@/lib/rh/ponto'
 import { alterarBanco, colecao, lerBanco, novoId, senhaBate, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { hojeLocal } from '@/lib/logistica'
-import { funcionarioDoCpf } from '@/lib/rh/admissao'
+import { aindaTrabalha, funcionarioDoCpf } from '@/lib/rh/admissao'
 
 type Resposta = { corpo: unknown; status?: number }
 
@@ -370,18 +370,22 @@ function montarAej(banco: Banco, config: ConfigRepP, emp: Empregador, inicio: st
     const ajustes = (r.ajustes as AjustePonto[]) ?? []
     const codigoHorario = String(funcionario.jornadaId ?? '')
     efetivas.forEach((hora, i) => {
-      const incluida = ajustes.find((a) => a.tipo === 'inclusao' && a.hora === hora)
+      // Feita no registrador é original, mesmo que tenha sido desconsiderada e reincluída.
+      const incluida = originais.includes(hora) ? undefined : ajustes.find((a) => a.tipo === 'inclusao' && a.hora === hora)
       marcacoes.push({
         funcionarioId: String(funcionario.id),
         dataHora: `${r.data}T${hora}:00${fuso}`,
         ...(papelNoTurno.get(`${funcionario.id} ${r.data} ${hora}`) ?? { tipo: i % 2 === 0 ? 'E' : 'S', sequencia: Math.floor(i / 2) + 1 }),
-        fonte: originais.includes(hora) && !incluida ? 'O' : 'I',
+        fonte: originais.includes(hora) ? 'O' : 'I',
         codigoHorario,
         motivo: incluida?.motivo ?? '',
       })
     })
-    for (const a of ajustes.filter((x) => x.tipo === 'desconsiderada')) {
-      marcacoes.push({ funcionarioId: String(funcionario.id), dataHora: `${r.data}T${a.hora}:00${fuso}`, tipo: 'D', sequencia: 0, fonte: 'O', codigoHorario, motivo: a.motivo })
+    // Desconsideradas: uma vez cada (vale o último motivo). A que foi incluída de novo já saiu acima.
+    const desconsideradas = new Map(ajustes.filter((x) => x.tipo === 'desconsiderada' && !efetivas.includes(x.hora)).map((a) => [a.hora, a.motivo]))
+    for (const [hora, motivo] of desconsideradas) {
+      const fonte = originais.includes(hora) ? 'O' : 'I'
+      marcacoes.push({ funcionarioId: String(funcionario.id), dataHora: `${r.data}T${hora}:00${fuso}`, tipo: 'D', sequencia: 0, fonte, codigoHorario, motivo })
     }
   }
   return gerarAej({
@@ -721,7 +725,7 @@ export async function tratarTerminalPonto(
     const funcionarios = colecao(banco, 'funcionarios')
     const ativos = (colecao(banco, 'digitaisPonto') as unknown as CadastroDigital[]).filter((c) => {
       const f = funcionarios.find((x) => x.id === c.funcionarioId)
-      return f && !f.externo && !f.dataDesligamento && (c.modo !== 'simulador' || config.permitirSimulador)
+      return f && !f.externo && aindaTrabalha(f, hojeLocal()) && (c.modo !== 'simulador' || config.permitirSimulador)
     })
     return {
       corpo: {

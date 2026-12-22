@@ -1,7 +1,7 @@
 /** Férias e ponto juntos: dia de férias não é falta, e as faltas que reduzem o direito são só as de verdade. */
 import { describe, expect, it } from 'vitest'
 import { calcularContracheque, CONFIG_FOLHA_PADRAO, type RegraSalario } from './folha'
-import { faltasNoPeriodo, inicioDoUsoDoPonto, periodosAquisitivos } from './ferias'
+import { faltasNoPeriodo, inicioDoUsoDoPonto, periodosAquisitivos, validarProgramacao, type ProgramacaoFerias } from './ferias'
 import { feriadosDoAno, datasDeFolga } from './feriados'
 import { JORNADA_VAZIA, diaDaSemana } from './jornadas'
 import { apurarMes, diasDaCompetencia } from './ponto'
@@ -90,5 +90,40 @@ describe('faltas que reduzem as férias (item 4)', () => {
     const registros = doAno('2025-01-01').filter((x) => x.data < '2025-06-02' || x.data > '2025-07-01')
     expect(contar(registros, { ferias: [{ inicio: '2025-06-02', dias: 30 }] })).toBe(0)
     expect(contar(registros)).toBeGreaterThan(14)
+  })
+})
+describe('divisão das férias (item 120)', () => {
+  const programar = (dias: number, anteriores: number[] = [], abonoDias = 0, faltas = 0) => {
+    const outras: ProgramacaoFerias[] = anteriores.map((d, i) => ({ id: `p${i}`, funcionarioId: 'f1', periodoAquisitivoInicio: '2024-01-01', inicio: `2025-0${i + 2}-03`, dias: d, abonoDias: 0 }))
+    const [p] = periodosAquisitivos('2024-01-01', '2025-01-15', outras, null, () => faltas)
+    return validarProgramacao({ funcionarioId: 'f1', periodoAquisitivoInicio: '2024-01-01', inicio: '2025-08-04', dias, abonoDias }, p, outras).join(' ')
+  }
+  it('10 + 10 é recusado já na segunda parte, dizendo por quê', () => {
+    expect(programar(10)).toBe('')
+    expect(programar(10, [10])).toMatch(/sobrariam 10 dias.*14 dias/)
+  })
+  it('as divisões que a lei aceita continuam passando', () => {
+    expect(programar(14, [10])).toBe('')
+    expect(programar(20, [10])).toBe('')
+    expect(programar(6, [10, 14])).toBe('')
+    expect(programar(10, [14])).toBe('')
+    expect(programar(20, [], 10)).toBe('')
+  })
+  it('três partes pequenas também não fecham', () => {
+    expect(programar(5, [5, 5])).toMatch(/14 dias/)
+  })
+  it('direito menor que 14 dias: a regra nova não entra', () => {
+    expect(programar(6, [], 0, 25)).toBe('')
+  })
+})
+
+describe('marcação faltando (item 76)', () => {
+  it('o contracheque avisa quantos dias; o dia de hoje em andamento não conta', () => {
+    const registros = [{ data: '2026-09-01', batidas: ['08:00', '12:00', '13:00'] }, { data: '2026-09-02', batidas: ['08:00'] }]
+    const opcoes = { admissao: '2026-09-01' }
+    const c = contracheque(apurarMes('2026-09', registros, jornada, { ...opcoes, hoje: '2026-09-03' }))
+    expect(c.avisos.join(' ')).toMatch(/Marcação de ponto faltando em 2 dias/)
+    expect(contracheque(apurarMes('2026-09', registros, jornada, { ...opcoes, hoje: '2026-09-02' })).avisos.join(' ')).toMatch(/faltando em 1 dia:/)
+    expect(contracheque(apurarMes('2026-09', [], jornada, { ...opcoes, hoje: '2026-09-03' })).avisos.join(' ')).not.toMatch(/faltando/)
   })
 })
