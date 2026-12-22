@@ -15,7 +15,7 @@ import { ConfirmacaoComSenha, cabecalhoConfirmacao } from '@/components/comparti
 import { useLiberacao } from '@/hooks/use-permissao'
 import { clienteHttp } from '@/services/api'
 import { formatarMoeda } from '@/lib/rh/folha'
-import { ROTULO_STATUS_SEFAZ, envioIncerto, validarMotivoCancelamento, type NotaFiscal } from '@/lib/notas-fiscais'
+import { envioIncerto, rotuloSefaz, validarMotivoCancelamento, type NotaFiscal } from '@/lib/notas-fiscais'
 
 export function ListaNotas({
   notas,
@@ -303,7 +303,7 @@ function SituacaoSefazCelula({ nota }: { nota: NotaFiscal }) {
           : 'text-amber-700'
   return (
     <div className="space-y-0.5">
-      <span className={`font-medium ${cor}`}>{envioIncerto(s) ? 'Envio sem confirmação' : ROTULO_STATUS_SEFAZ[s.status]}</span>
+      <span className={`font-medium ${cor}`}>{rotuloSefaz(s)}</span>
       {s.status !== 'autorizada' && s.status !== 'pendente' && <span className="block text-xs text-muted-foreground">{s.mensagem}</span>}
       {s.chave && <span className="block break-all text-xs text-muted-foreground">Chave {s.chave}</span>}
     </div>

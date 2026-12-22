@@ -7,7 +7,7 @@
  *            conforme a região; 4% para produto importado — origem 1, 2, 3 ou 8)
  *   PIS    = (valor − ICMS) × 1,65%  (não cumulativo; ICMS fora da base — STF Tema 69)
  *   COFINS = (valor − ICMS) × 7,6%
- * O frete da venda entra como mais uma base, com as mesmas alíquotas.
+ * O frete da venda é dividido entre os itens e segue a regra do NCM de cada um.
  *
  * Apuração (mês): débitos das notas de saída − créditos (notas de entrada geradas aqui
  * + créditos de compras informados) − saldo credor anterior de ICMS.
@@ -147,6 +147,11 @@ export const ROTULO_STATUS_SEFAZ: Record<StatusSefaz, string> = {
   erro_envio: 'Não enviada (erro)',
 }
 
+/** Situação na SEFAZ por escrito, para telas e impressão. */
+export function rotuloSefaz(s: SituacaoSefaz): string {
+  return envioIncerto(s) ? 'Envio sem confirmação' : ROTULO_STATUS_SEFAZ[s.status]
+}
+
 export type ItemEntradaNota = {
   produtoId?: string | null
   codigo: string
@@ -158,9 +163,21 @@ export type ItemEntradaNota = {
   valorUnitario: number
   /** Valor total do item já com desconto (se ausente: quantidade × valor unitário). */
   valorTotal?: number
+  /** Frete próprio do item (devolução: o que a nota de compra trouxe). Ausente = parte do frete da nota. */
+  valorFrete?: number
+  /** Outras despesas do item que somam na nota (devolução de compra: seguro, despesas e ST cobrado). */
+  outrasDespesas?: number
+  /** Devolução: IPI que o fornecedor cobrou, na proporção devolvida, e quanto do item volta (%). */
+  ipiDevolvido?: number
+  percentualDevolvido?: number
 }
 
+/** Parte do frete que cabe ao item, com os impostos dela (na regra do NCM do item). */
+export type FreteDoItem = { valor: number; baseIcms: number; valorIcms: number; basePisCofins: number; valorPis: number; valorCofins: number }
+
 export type ItemNota = ItemEntradaNota & {
+  /** Notas antigas não têm: nelas o frete foi calculado de uma vez só, em `freteIcms`. */
+  frete?: FreteDoItem
   numeroItem: number
   cfop: string
   valorTotal: number
@@ -178,6 +195,9 @@ export type ItemNota = ItemEntradaNota & {
 export type TotaisNota = {
   valorProdutos: number
   valorFrete: number
+  /** Só na devolução de compra. */
+  valorOutrasDespesas?: number
+  valorIpiDevolvido?: number
   valorNota: number
   baseIcms: number
   valorIcms: number
@@ -222,6 +242,17 @@ export type NotaFiscal = {
 
 const arred = (v: number) => Math.round(v * 100) / 100
 
+/** Reparte `total` (centavos) proporcionalmente aos pesos; a sobra de arredondamento vai no maior. */
+export function ratear(total: number, pesos: number[]): number[] {
+  const soma = pesos.reduce((s, p) => s + p, 0)
+  if (!total || !soma) return pesos.map(() => 0)
+  const partes = pesos.map((p) => Math.floor((total * p) / soma))
+  let sobra = total - partes.reduce((s, p) => s + p, 0)
+  const ordem = pesos.map((p, i) => [p, i] as const).sort((a, b) => b[0] - a[0])
+  for (let k = 0; sobra > 0; k = (k + 1) % ordem.length, sobra--) partes[ordem[k][1]]++
+  return partes
+}
+
 export type EntradaCalculoNota = {
   natureza: NaturezaOperacao
   emitente: ParticipanteNota
@@ -265,12 +296,33 @@ export function calcularNota(e: EntradaCalculoNota) {
     }
   }
 
+  // Frete: cada item leva a sua parte e paga os impostos dela na regra do próprio NCM. Assim a
+  // apuração, que soma os totais, bate com a nota transmitida, que leva o frete dentro dos itens.
+  const centavos = (v: unknown) => Math.round((Number(v) || 0) * 100)
+  const valores = e.itens.map((item) => arred(item.valorTotal ?? item.quantidade * item.valorUnitario))
+  const freteProprio = e.itens.some((i) => i.valorFrete !== undefined)
+  const pesos = valores.map(centavos)
+  const fretes = freteProprio
+    ? e.itens.map((i) => Math.max(0, centavos(i.valorFrete)))
+    : ratear(Math.max(0, centavos(e.valorFrete)), pesos.some((p) => p > 0) ? pesos : pesos.map(() => 1))
+  const valorFrete = arred(fretes.reduce((s, f) => s + f, 0) / 100)
+
   const itens: ItemNota[] = e.itens.map((item, i) => {
-    const valorTotal = arred(item.valorTotal ?? item.quantidade * item.valorUnitario)
+    const valorTotal = valores[i]
     const parametros = e.ncms?.[item.ncm.replace(/\D/g, '')] ?? PARAMETROS_NCM_PADRAO
     const t = impostos(valorTotal, item.origem, parametros)
+    const comFrete = impostos(valorTotal + fretes[i] / 100, item.origem, parametros)
+    const frete: FreteDoItem = {
+      valor: fretes[i] / 100,
+      baseIcms: arred(comFrete.baseIcms - t.baseIcms),
+      valorIcms: arred(comFrete.valorIcms - t.valorIcms),
+      basePisCofins: arred(comFrete.basePisCofins - t.basePisCofins),
+      valorPis: arred(comFrete.valorPis - t.valorPis),
+      valorCofins: arred(comFrete.valorCofins - t.valorCofins),
+    }
     return {
       ...item,
+      ...(valorFrete > 0 ? { frete } : {}),
       numeroItem: i + 1,
       cfop,
       valorTotal,
@@ -285,16 +337,24 @@ export function calcularNota(e: EntradaCalculoNota) {
     }
   })
 
-  const valorFrete = arred(Math.max(0, Number(e.valorFrete) || 0))
-  const freteCalculado = valorFrete > 0 ? impostos(valorFrete, itens[0]?.origem) : { aliquota: 0, baseIcms: 0, valorIcms: 0, basePisCofins: 0, valorPis: 0, valorCofins: 0 }
-  const { baseIcms: baseIcmsFrete, ...freteIcms } = freteCalculado
-
   const soma = (f: (i: ItemNota) => number) => arred(itens.reduce((s, i) => s + f(i), 0))
+  const baseIcmsFrete = soma((i) => i.frete?.baseIcms ?? 0)
+  const freteIcms = {
+    aliquota: valorFrete > 0 ? itens.find((i) => i.aliquotaIcms > 0)?.aliquotaIcms ?? 0 : 0,
+    valorIcms: soma((i) => i.frete?.valorIcms ?? 0),
+    basePisCofins: soma((i) => i.frete?.basePisCofins ?? 0),
+    valorPis: soma((i) => i.frete?.valorPis ?? 0),
+    valorCofins: soma((i) => i.frete?.valorCofins ?? 0),
+  }
+  const valorOutrasDespesas = soma((i) => arred(i.outrasDespesas ?? 0))
+  const valorIpiDevolvido = soma((i) => arred(i.ipiDevolvido ?? 0))
   const valorProdutos = soma((i) => i.valorTotal)
   const totais: TotaisNota = {
     valorProdutos,
     valorFrete,
-    valorNota: arred(valorProdutos + valorFrete),
+    ...(valorOutrasDespesas ? { valorOutrasDespesas } : {}),
+    ...(valorIpiDevolvido ? { valorIpiDevolvido } : {}),
+    valorNota: arred(valorProdutos + valorFrete + valorOutrasDespesas + valorIpiDevolvido),
     baseIcms: arred(soma((i) => i.baseIcms ?? 0) + baseIcmsFrete),
     valorIcms: arred(soma((i) => i.valorIcms) + freteIcms.valorIcms),
     basePisCofins: arred(soma((i) => i.basePisCofins) + freteIcms.basePisCofins),

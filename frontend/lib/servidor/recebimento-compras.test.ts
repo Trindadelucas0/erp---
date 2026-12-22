@@ -25,6 +25,8 @@ import {
   type ItemRecebimento,
 } from './recebimento-compras'
 import { tratarEntradaNotas } from './entrada-notas'
+import { montarNotaFocus } from '@/lib/focus-nfe-nota'
+import type { NotaFiscal } from '@/lib/notas-fiscais'
 import { sugerirEnderecoGuarda } from './wms-operacoes'
 
 const CHAVE = '35261212345678000195550010000012341000012345'
@@ -245,6 +247,26 @@ describe('diferença resolvida com nota de devolução', () => {
     expect(arquivo?.binario).toMatchObject({ nomeArquivo: 'canhoto.jpg', base64: 'A'.repeat(400) })
     // As contas a pagar saem pelo valor cheio da nota; a devolução fica na conta a receber.
     expect((b.contasAPagar as Registro[]).map((c) => c.valorTotal)).toEqual([1300])
+  })
+
+  it('a nota de devolução e a cobrança do fornecedor saem com o mesmo valor (item 52)', () => {
+    const b = comFiscal()
+    // Cimento: 40 sacos por 1.200 com desconto de 40, frete de 20, IPI de 60 e ST de 80.
+    const comImpostos = XML.replace('<vProd>1200.00</vProd></prod>', '<vProd>1200.00</vProd><vDesc>40.00</vDesc><vFrete>20.00</vFrete></prod><imposto><ICMS><ICMS10><vICMSST>80.00</vICMSST></ICMS10></ICMS><IPI><IPITrib><vIPI>60.00</vIPI></IPITrib></IPI></imposto>')
+    const r = importarNota(b, comImpostos, usuario)
+    ligarItem(b, r, itens(r)[1].id, { produtoId: 'p2', fator: '100' }, usuario)
+    liberar(r, usuario)
+    contar(r, [36, 200])
+    concluirConferencia(b, r, usuario)
+    aceitarContagem(b, r, { motivo: 'Mercadoria recusada na conferência', resolucao: 'devolucao' }, usuario)
+    const nota = (b.notasFiscais as unknown as NotaFiscal[])[0]
+    // Voltam 4 de 40 sacos: 10% de cada parcela. 120 − 4 + 2 + 8 + 6 = 132.
+    expect(nota.totais).toMatchObject({ valorProdutos: 116, valorFrete: 2, valorOutrasDespesas: 8, valorIpiDevolvido: 6, valorNota: 132 })
+    expect(nota.itens[0]).toMatchObject({ percentualDevolvido: 10 })
+    expect((b.contasAReceber as Registro[])[0].valorTotal).toBe(132)
+    expect(r.devolucao).toMatchObject({ valor: 132 })
+    const naFocus = montarNotaFocus(nota, { homologacao: true, emitente: { cnpj: '11222333000181', nome: 'Loja', inscricaoEstadual: '1', regimeTributario: '3', uf: 'SP' } }) as Record<string, any>
+    expect(naFocus).toMatchObject({ valor_produtos: 120, valor_desconto: 4, valor_frete: 2, valor_outras_despesas: 8, valor_ipi_devolvido: 6, valor_total: 132 })
   })
 
   it('desistir da devolução cancela a conta a receber e volta a decidir a diferença', () => {

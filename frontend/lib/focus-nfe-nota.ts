@@ -4,7 +4,7 @@
  *
  * Regras usadas:
  *  - Frete: rateado entre os itens pelo valor (vFrete do item); o ICMS e o PIS/COFINS do
- *    frete entram na base dos itens tributados, para os totais baterem com a soma dos itens.
+ *    frete seguem a regra de cada item, para os totais baterem com a soma dos itens.
  *  - Desconto: diferença entre quantidade × preço e o valor do item já com desconto.
  *  - Devolução (de venda ou de compra): finalidade 4, pagamento "90" e a chave da nota original.
  *  - Homologação: o nome do destinatário vai com o texto exigido pela SEFAZ.
@@ -13,7 +13,9 @@
  *    sistema ainda não calcula: a nota não é montada e a tela explica.
  */
 import { PARAMETROS_NCM_PADRAO, type ParametrosFiscaisNcm } from '@/lib/ncm'
-import { ALIQUOTA_COFINS, ALIQUOTA_PIS, type NotaFiscal, type ParticipanteNota } from '@/lib/notas-fiscais'
+import { ALIQUOTA_COFINS, ALIQUOTA_PIS, ratear, type NotaFiscal, type ParticipanteNota } from '@/lib/notas-fiscais'
+
+export { ratear }
 
 export const NOME_DESTINATARIO_HOMOLOGACAO = 'NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL'
 
@@ -106,17 +108,6 @@ export function indicadorIeDestinatario(d: ParticipanteNota): string {
   return ie ? '1' : '9'
 }
 
-/** Reparte `total` (centavos) proporcionalmente aos pesos; a sobra de arredondamento vai no maior. */
-export function ratear(total: number, pesos: number[]): number[] {
-  const soma = pesos.reduce((s, p) => s + p, 0)
-  if (!total || !soma) return pesos.map(() => 0)
-  const partes = pesos.map((p) => Math.floor((total * p) / soma))
-  let sobra = total - partes.reduce((s, p) => s + p, 0)
-  const ordem = pesos.map((p, i) => [p, i] as const).sort((a, b) => b[0] - a[0])
-  for (let k = 0; sobra > 0; k = (k + 1) % ordem.length, sobra--) partes[ordem[k][1]]++
-  return partes
-}
-
 const NATUREZAS_DEVOLUCAO = new Set(['devolucao-venda', 'devolucao-compra'])
 
 /** O que falta para a nota ser aceita (texto para a tela), ou lista vazia. */
@@ -174,21 +165,25 @@ export function montarNotaFocus(nota: NotaFiscal, ctx: ContextoNotaFocus): Recor
   const saida = nota.tipo === 'saida'
   const agora = dataHoraComFuso(ctx.agora ?? new Date())
 
-  // Frete rateado pelo valor dos itens; ICMS/PIS/COFINS do frete vão para os itens tributados.
+  // Cada item já traz a sua parte do frete, com os impostos dela.
+  const fretes = nota.itens.every((i) => i.frete) ? nota.itens.map((i) => i.frete!) : null
+  // Notas antigas (frete calculado de uma vez só): rateado pelo valor; os impostos vão para os itens tributados.
   const pesos = nota.itens.map((i) => centavos(i.valorTotal))
-  const freteItem = ratear(centavos(nota.totais.valorFrete), pesos)
+  const freteItem = fretes ? fretes.map((f) => centavos(f.valor)) : ratear(centavos(nota.totais.valorFrete), pesos)
   const comIcms = nota.itens.map((i) => (i.aliquotaIcms > 0 ? centavos(i.valorTotal) : 0))
   const comPis = nota.itens.map((i) => (i.basePisCofins > 0 ? centavos(i.valorTotal) : 0))
   const frete = nota.freteIcms
   const valorFrete = centavos(nota.totais.valorFrete)
   const icmsFreteBase = ratear(frete.aliquota > 0 ? valorFrete : 0, comIcms)
-  const icmsFreteValor = ratear(centavos(frete.valorIcms), comIcms)
-  const pisFreteBase = ratear(centavos(frete.basePisCofins), comPis)
-  const pisFreteValor = ratear(centavos(frete.valorPis), comPis)
-  const cofinsFreteValor = ratear(centavos(frete.valorCofins), comPis)
+  const icmsFreteValor = fretes ? fretes.map((f) => centavos(f.valorIcms)) : ratear(centavos(frete.valorIcms), comIcms)
+  const pisFreteBase = fretes ? fretes.map((f) => centavos(f.basePisCofins)) : ratear(centavos(frete.basePisCofins), comPis)
+  const pisFreteValor = fretes ? fretes.map((f) => centavos(f.valorPis)) : ratear(centavos(frete.valorPis), comPis)
+  const cofinsFreteValor = fretes ? fretes.map((f) => centavos(f.valorCofins)) : ratear(centavos(frete.valorCofins), comPis)
 
   let totBruto = 0
   let totDesconto = 0
+  let totOutras = 0
+  let totIpiDevolvido = 0
   let totBaseIcms = 0
   let totIcms = 0
   let totPis = 0
@@ -219,11 +214,22 @@ export function montarNotaFocus(nota: NotaFiscal, ctx: ContextoNotaFocus): Recor
     if (params.cest) linha.cest = digitos(params.cest)
     if (desconto) linha.valor_desconto = reais(desconto)
     if (freteItem[k]) linha.valor_frete = reais(freteItem[k])
+    // Devolução de compra: despesas e ST que o fornecedor cobrou, e o IPI devolvido.
+    const outras = centavos(item.outrasDespesas ?? 0)
+    if (outras) linha.valor_outras_despesas = reais(outras)
+    const ipiDevolvido = centavos(item.ipiDevolvido ?? 0)
+    if (ipiDevolvido) {
+      linha.percentual_devolvido = item.percentualDevolvido ?? 100
+      linha.valor_ipi_devolvido = reais(ipiDevolvido)
+    }
+    totOutras += outras
+    totIpiDevolvido += ipiDevolvido
 
     // ICMS
     const cst = item.cstIcms ?? '00'
     if ((cst === '00' || cst === '20') && item.aliquotaIcms > 0) {
-      const base = centavos(item.baseIcms ?? item.valorTotal) + (cst === '20' ? Math.round(icmsFreteBase[k] * (1 - params.reducaoBaseIcms / 100)) : icmsFreteBase[k])
+      const baseDoFrete = fretes ? centavos(fretes[k].baseIcms) : cst === '20' ? Math.round(icmsFreteBase[k] * (1 - params.reducaoBaseIcms / 100)) : icmsFreteBase[k]
+      const base = centavos(item.baseIcms ?? item.valorTotal) + baseDoFrete
       const valor = centavos(item.valorIcms) + icmsFreteValor[k]
       totBaseIcms += base
       totIcms += valor
@@ -265,7 +271,7 @@ export function montarNotaFocus(nota: NotaFiscal, ctx: ContextoNotaFocus): Recor
     return linha
   })
 
-  const valorTotal = totBruto - totDesconto + valorFrete
+  const valorTotal = totBruto - totDesconto + valorFrete + totOutras + totIpiDevolvido
   const consumidorFinal = ind === '9' || doc.length === 11 ? 1 : 0
 
   const corpo: Record<string, unknown> = {
@@ -314,6 +320,8 @@ export function montarNotaFocus(nota: NotaFiscal, ctx: ContextoNotaFocus): Recor
     valor_frete: reais(valorFrete),
     valor_produtos: reais(totBruto),
     valor_desconto: reais(totDesconto),
+    valor_outras_despesas: totOutras ? reais(totOutras) : undefined,
+    valor_ipi_devolvido: totIpiDevolvido ? reais(totIpiDevolvido) : undefined,
     valor_total: reais(valorTotal),
     icms_base_calculo: reais(totBaseIcms),
     icms_valor_total: reais(totIcms),

@@ -867,13 +867,23 @@ function gerarDevolucao(banco: Banco, r: Registro, usuario: Registro): Devolucao
     // Volta para a unidade da nota (ex.: faltaram 100 parafusos = 1 caixa).
     const quantidade = Math.round((-d.diferenca / (d.item.fator || 1)) * 10000) / 10000
     const parte = d.item.quantidade > 0 ? quantidade / d.item.quantidade : 0
+    const valorUnitario = d.item.valorUnitario || (quantidade > 0 ? (d.item.valorTotal * parte) / quantidade : 0)
+    // O que a compra custou de fato (desconto, frete, despesas, ST e IPI do item), na proporção que
+    // volta. A nota leva essas mesmas parcelas, e a cobrança do fornecedor é o total da nota.
+    const custo = d.item.detalheCusto
+    // Nota importada antes de guardar as parcelas: só se sabe o custo total do item.
+    const semDetalhe = custo ? 0 : dinheiro((Number(d.item.custoTotal) || d.item.valorTotal) - d.item.valorTotal)
+    const naParte = (v: number) => dinheiro((Number(v) || 0) * parte)
     return {
       item: d.item,
       produto,
       quantidade,
-      valorProdutos: dinheiro(d.item.valorTotal * parte),
-      // O que a compra custou de fato: com IPI, ST e frete do item.
-      valor: dinheiro((Number(d.item.custoTotal) || d.item.valorTotal) * parte),
+      valorUnitario,
+      percentual: Math.min(100, dinheiro(parte * 100)),
+      valorProdutos: dinheiro(dinheiro(quantidade * valorUnitario) - naParte(custo ? custo.desconto : Math.max(0, -semDetalhe))),
+      frete: naParte(custo?.frete ?? 0),
+      outras: naParte(custo ? custo.outras + custo.st : Math.max(0, semDetalhe)),
+      ipi: naParte(custo?.ipi ?? 0),
     }
   })
   const gerada = gerarNotaDevolucaoCompra(banco, {
@@ -890,12 +900,15 @@ function gerarDevolucao(banco: Banco, r: Registro, usuario: Registro): Devolucao
       origem: String(l.produto?.codigoOrigem ?? '0'),
       unidade: l.item.unidade,
       quantidade: l.quantidade,
-      valorUnitario: l.item.valorUnitario || (l.quantidade > 0 ? l.valorProdutos / l.quantidade : 0),
+      valorUnitario: l.valorUnitario,
       valorTotal: l.valorProdutos,
+      valorFrete: l.frete,
+      ...(l.outras ? { outrasDespesas: l.outras } : {}),
+      ...(l.ipi ? { ipiDevolvido: l.ipi, percentualDevolvido: l.percentual } : {}),
     })),
   })
   if ('aviso' in gerada) throw new ErroRecebimentoCompra(`Não deu para gerar a nota de devolução: ${gerada.aviso} Corrija e tente de novo, ou escolha resolver com o fornecedor.`)
-  const valor = dinheiro(linhas.reduce((s, l) => s + l.valor, 0))
+  const valor = gerada.nota.totais.valorNota
   const contas = colecao(banco, 'contasAReceber')
   const conta = novaConta({
     codigo: proximoCodigo(banco, contas, 'CR'),
@@ -922,7 +935,7 @@ function gerarDevolucao(banco: Banco, r: Registro, usuario: Registro): Devolucao
     valor,
     contaId: conta.id,
     contaCodigo: String(conta.codigo),
-    itens: linhas.map((l) => ({ descricao: l.item.descricao, quantidade: l.quantidade, unidade: l.item.unidade, valor: l.valor })),
+    itens: linhas.map((l) => ({ descricao: l.item.descricao, quantidade: l.quantidade, unidade: l.item.unidade, valor: dinheiro(l.valorProdutos + l.frete + l.outras + l.ipi) })),
     comprovante: null,
   }
 }

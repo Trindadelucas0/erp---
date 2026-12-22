@@ -3,7 +3,7 @@
 /** Espelho da nota fiscal (dados, itens com impostos e totais) para conferir ou imprimir. */
 import { formatarMoeda } from '@/lib/rh/folha'
 import { dataBr } from '@/components/pessoas/comum'
-import type { NotaFiscal, ParticipanteNota } from '@/lib/notas-fiscais'
+import { rotuloSefaz, type NotaFiscal, type ParticipanteNota } from '@/lib/notas-fiscais'
 
 const pct = (n: number) => `${n.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`
 const qtd = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 3 })
@@ -24,6 +24,8 @@ function Bloco({ titulo, p }: { titulo: string; p: ParticipanteNota }) {
 
 export function DetalheNota({ nota }: { nota: NotaFiscal }) {
   const t = nota.totais
+  // A situação de verdade na SEFAZ: esta tela também é impressa.
+  const naSefaz = nota.sefaz ? `SEFAZ: ${rotuloSefaz(nota.sefaz)}${nota.sefaz.ambiente === 'homologacao' ? ' (homologação, sem valor fiscal)' : ''}` : 'não transmitida à SEFAZ'
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-sm">
@@ -36,9 +38,10 @@ export function DetalheNota({ nota }: { nota: NotaFiscal }) {
           {nota.naturezaRotulo} · CFOP {nota.cfop}
         </span>
         <span className={nota.status === 'cancelada' ? 'font-semibold text-destructive' : 'font-semibold text-emerald-700'}>
-          {nota.status === 'cancelada' ? 'CANCELADA' : 'Gerada (não transmitida à SEFAZ)'}
+          {nota.status === 'cancelada' ? 'CANCELADA' : `Gerada — ${naSefaz}`}
         </span>
       </div>
+      {nota.sefaz?.chave && <p className="break-all text-sm">Chave de acesso: {nota.sefaz.chave}</p>}
       {nota.status === 'cancelada' && nota.motivoCancelamento && (
         <p className="text-sm text-destructive">Motivo do cancelamento: {nota.motivoCancelamento}</p>
       )}
@@ -108,6 +111,18 @@ export function DetalheNota({ nota }: { nota: NotaFiscal }) {
           <dt className="text-xs text-muted-foreground">Frete</dt>
           <dd className="tabular-nums">{formatarMoeda(t.valorFrete)}</dd>
         </div>
+        {t.valorOutrasDespesas ? (
+          <div>
+            <dt className="text-xs text-muted-foreground">Outras despesas (inclui ST)</dt>
+            <dd className="tabular-nums">{formatarMoeda(t.valorOutrasDespesas)}</dd>
+          </div>
+        ) : null}
+        {t.valorIpiDevolvido ? (
+          <div>
+            <dt className="text-xs text-muted-foreground">IPI devolvido</dt>
+            <dd className="tabular-nums">{formatarMoeda(t.valorIpiDevolvido)}</dd>
+          </div>
+        ) : null}
         <div>
           <dt className="text-xs text-muted-foreground">Base ICMS / ICMS</dt>
           <dd className="tabular-nums">

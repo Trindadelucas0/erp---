@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { CONFIG_FISCAL_PADRAO, calcularNota, naturezaPorCodigo, type NotaFiscal, type ParticipanteNota } from '@/lib/notas-fiscais'
+import { PARAMETROS_NCM_PADRAO, type ParametrosFiscaisNcm } from '@/lib/ncm'
 import {
   NOME_DESTINATARIO_HOMOLOGACAO,
   codigoFormaPagamento,
@@ -111,6 +112,40 @@ describe('Nota no formato da Focus NFe', () => {
     expect(soma('pis_valor')).toBe(n.totais.valorPis)
     expect(soma('cofins_valor')).toBe(n.totais.valorCofins)
     expect(p.valor_total).toBe(n.totais.valorNota)
+  })
+
+  it('frete segue a regra do NCM de cada item: a apuração bate com a nota (item 49)', () => {
+    const isento = { ...PARAMETROS_NCM_PADRAO, cstIcms: '60' as const, regimePisCofins: 'monofasico' as const }
+    const calcular = (ncms: Record<string, ParametrosFiscaisNcm>) =>
+      calcularNota({
+        natureza: naturezaPorCodigo('venda')!,
+        emitente: { nome: emitente.nome, documento: emitente.cnpj, uf: 'SP' },
+        destinatario: cliente,
+        valorFrete: 10,
+        config: CONFIG_FISCAL_PADRAO,
+        ncms,
+        itens: [
+          { codigo: 'A1', descricao: 'Martelo', ncm: '82052000', unidade: 'UN', quantidade: 1, valorUnitario: 100 },
+          { codigo: 'B2', descricao: 'Serrote', ncm: '82022000', unidade: 'UN', quantidade: 1, valorUnitario: 100 },
+        ],
+      })
+    // Tudo com ICMS já retido: o frete também não destaca imposto.
+    const soIsentos = calcular({ '82052000': isento, '82022000': isento })
+    expect(soIsentos.totais).toMatchObject({ valorNota: 210, baseIcms: 0, valorIcms: 0, valorPis: 0, valorCofins: 0 })
+    // Metade isenta: só a parte do frete do item tributado paga.
+    const misto = calcular({ '82052000': isento })
+    expect(misto.totais).toMatchObject({ baseIcms: 105, valorIcms: 18.9 })
+    const p = montarNotaFocus({ ...nota(), itens: misto.itens, freteIcms: misto.freteIcms, totais: misto.totais }, { ...ctx, ncms: { '82052000': isento } }) as Record<string, any>
+    expect([p.icms_valor_total, p.valor_pis, p.valor_cofins, p.valor_total]).toEqual([misto.totais.valorIcms, misto.totais.valorPis, misto.totais.valorCofins, 210])
+    expect(p.items.map((i: any) => i.valor_frete)).toEqual([5, 5])
+  })
+
+  it('nota antiga, sem o frete por item, continua sendo montada', () => {
+    const n = nota('venda', cliente, 10)
+    const antiga = { ...n, itens: n.itens.map(({ frete: _frete, ...i }) => i) }
+    const p = montarNotaFocus(antiga, ctx) as Record<string, any>
+    expect(p.valor_total).toBe(n.totais.valorNota)
+    expect(p.icms_valor_total).toBe(n.totais.valorIcms)
   })
 
   it('devolução exige a chave da nota original e vai com finalidade 4 e pagamento 90', () => {
