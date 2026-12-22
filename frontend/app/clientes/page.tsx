@@ -1172,8 +1172,13 @@ function ConteudoDaPaginaDeClientes() {
     try {
       const corpo = montarCorpo()
       if (modoEdicao) {
+        const estavaReprovado = clienteEmVisualizacao?.statusAprovacao === 'reprovado'
         await clienteHttp.put(`/clientes/${idEmEdicao}`, corpo)
-        setMensagemDeSucesso('Cliente atualizado!')
+        setMensagemDeSucesso(
+          estavaReprovado
+            ? 'Cliente atualizado! O cadastro estava reprovado e voltou para a Aprovação de clientes.'
+            : 'Cliente atualizado!'
+        )
       } else {
         const { data } = await clienteHttp.post<{ statusAprovacao?: string }>('/clientes', corpo)
         setMensagemDeSucesso(

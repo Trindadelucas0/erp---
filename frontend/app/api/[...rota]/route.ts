@@ -827,6 +827,8 @@ function consultarPorDocumento(banco: Banco, rotaAtual: string, documento: strin
   }
 }
 
+const MENSAGEM_CPF_DE_FUNCIONARIO = 'CPF já cadastrado como funcionário, com o vínculo em vigor.'
+
 /**
  * Impede dois funcionários com o mesmo CPF e o vínculo em vigor. Cadastro de vínculo
  * encerrado (ex-funcionário) não conta: a recontratação cria um cadastro novo.
@@ -1300,7 +1302,7 @@ async function rotaEspecial(
         'dataDesligamento' in corpo ? corpo.dataDesligamento : existente?.dataDesligamento
       )
     ) {
-      return erro('CPF já cadastrado como funcionário, com o vínculo em vigor.', 409)
+      return erro(MENSAGEM_CPF_DE_FUNCIONARIO, 409)
     }
     // Acesso ao sistema: mescla com o salvo (a senha nunca volta da tela) e valida CPF/senha.
     const problema = prepararAcessoDoCorpo(corpo, existente)
@@ -2499,11 +2501,29 @@ async function crud(
     if (invalido) return erro(invalido, 400)
   }
 
+  // O CPF/CNPJ repetido já foi conferido antes; aqui de novo, dentro da gravação, para valer com dois
+  // cadastros enviados ao mesmo tempo (o segundo só entra na fila depois de o primeiro estar gravado).
+  let documentoRepetido = ''
+  const conferirDocumentoRepetido = (banco: Banco, atual?: Registro): string => {
+    if (!ehColecaoDePessoa(recurso.colecao)) return ''
+    const depois = { ...(atual ?? {}), ...corpo } as Registro
+    if (recurso.colecao === 'funcionarios') {
+      if (atual && corpo.cpf === undefined && !('dataDesligamento' in corpo)) return ''
+      return cpfDeFuncionarioDuplicado(banco, depois.cpf, atual ? String(atual.id) : undefined, depois.dataDesligamento) ? MENSAGEM_CPF_DE_FUNCIONARIO : ''
+    }
+    const documento = documentoDaPessoa(depois)
+    if (atual && documento === documentoDaPessoa(atual)) return ''
+    const repetido = repetidoNoMesmoPapel(banco, recurso.colecao, documento, atual ? String(atual.id) : undefined)
+    return repetido ? mensagemDeRepetido(recurso.colecao, documento, repetido) : ''
+  }
+
   if (metodo === 'POST' && !id) {
     if (CRIACAO_PELO_FLUXO[recurso.colecao]) return erro(CRIACAO_PELO_FLUXO[recurso.colecao], 409)
     // Situação, número e liberação de desconto são do sistema: o que vier no corpo não vale.
     if (recurso.colecao === 'orcamentos') for (const campo of CAMPOS_DE_FLUXO.orcamentos) delete corpo[campo]
     const item = await alterarBanco((banco) => {
+      documentoRepetido = conferirDocumentoRepetido(banco)
+      if (documentoRepetido) return null
       const itens = colecao(banco, recurso.colecao)
       const agora = new Date().toISOString()
       if (ehColecaoDePessoa(recurso.colecao)) prepararContatoEEndereco(banco, recurso.colecao, undefined, corpo)
@@ -2549,6 +2569,7 @@ async function crud(
       if (contasEnviadas !== undefined) gravarContasDaPessoa(banco, documentoDaPessoa(novo), contasEnviadas)
       return paraTela(banco, novo)
     })
+    if (!item) return erro(documentoRepetido, 409)
     const limpo = limpar(item)
     return json({ ...limpo, [recurso.singular]: limpo }, 201)
   }
@@ -2630,7 +2651,7 @@ async function crud(
   const atualizado = await alterarBanco((banco) => {
     const item = colecao(banco, recurso.colecao).find((i) => i.id === id)
     if (!item) return null
-    travadoNaEdicao = travaDeFluxo(item, banco)
+    travadoNaEdicao = travaDeFluxo(item, banco) || (acao ? '' : conferirDocumentoRepetido(banco, item))
     if (travadoNaEdicao) return null
     const liquidoAntes = ehTitulo ? liquidoDoTitulo(item) : 0
     const documentoAntes = ehColecaoDePessoa(recurso.colecao) ? documentoDaPessoa(item) : ''
@@ -2669,6 +2690,11 @@ async function crud(
     if (recurso.colecao === 'clientes' && !acao && item.aprovacaoAutomatica && !ehPessoaFisica(item)) {
       item.statusAprovacao = 'pendente_aprovacao'
       item.aprovacaoAutomatica = false
+    }
+    // Cliente reprovado e corrigido: volta para a fila da Aprovação de clientes.
+    if (recurso.colecao === 'clientes' && !acao && item.statusAprovacao === 'reprovado') {
+      item.statusAprovacao = 'pendente_aprovacao'
+      item.motivoReprovacao = null
     }
     if (recurso.colecao === 'pedidosCompra' && !acao) {
       if (item.concluir && item.status === 'rascunho') item.status = 'enviado'

@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
  * Cadastros de pessoas pela API, num banco de teste em pasta temporária: indicador de IE, contatos,
- * endereços e ponto do mapa entre os papéis do mesmo CNPJ.
+ * endereços e ponto do mapa entre os papéis do mesmo CNPJ, reprovação e CPF/CNPJ repetido.
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -178,5 +178,32 @@ describe('campo opcional apagado (item 40)', () => {
     usarBanco({ clientes: [cliente({ observacoes: 'x', nomeFantasia: 'LOJA' })] })
     await chamar('PUT', '/clientes/c1', { observacoes: null, nomeFantasia: null })
     expect(registro('clientes', 'c1')).toMatchObject({ observacoes: null, nomeFantasia: null })
+  })
+})
+
+describe('cliente reprovado (item 73)', () => {
+  it('editado, volta para a fila da aprovação; aprovado continua aprovado', async () => {
+    usarBanco({ clientes: [cliente({ statusAprovacao: 'reprovado', motivoReprovacao: 'Endereço errado' })] })
+    await chamar('PUT', '/clientes/c1', { nome: 'CORRIGIDO' })
+    expect(registro('clientes', 'c1')).toMatchObject({ statusAprovacao: 'pendente_aprovacao', motivoReprovacao: null })
+    usarBanco({ clientes: [cliente()] })
+    await chamar('PUT', '/clientes/c1', { nome: 'OUTRO' })
+    expect(registro('clientes', 'c1').statusAprovacao).toBe('ativo')
+  })
+})
+
+describe('dois cadastros ao mesmo tempo (item 119)', () => {
+  it('o mesmo CNPJ entra uma vez só', async () => {
+    const corpo = { tipo: 'PJ', nome: 'COMERCIAL TESTE LTDA', cnpj: CNPJ }
+    const respostas = await Promise.all([1, 2, 3].map(() => chamar('POST', '/clientes', corpo)))
+    expect(respostas.map((r) => r.status).sort()).toEqual([201, 409, 409])
+    expect(String(respostas.find((r) => r.status === 409)!.json.mensagem)).toMatch(/já cadastrado como cliente/)
+    expect(lista('clientes')).toHaveLength(1)
+  })
+
+  it('o mesmo CPF de funcionário entra uma vez só', async () => {
+    const respostas = await Promise.all([1, 2].map(() => chamar('POST', '/funcionarios', { nome: 'FULANO TESTE', cpf: CPF })))
+    expect(respostas.map((r) => r.status).sort()).toEqual([201, 409])
+    expect(lista('funcionarios').filter((f) => f.cpf === CPF)).toHaveLength(1)
   })
 })
