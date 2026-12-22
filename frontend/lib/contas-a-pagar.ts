@@ -145,6 +145,14 @@ export function formContaPagarVazio(agora = new Date()): FormContaPagar {
   }
 }
 
+/**
+ * Valor gravado → texto do campo, com vírgula. Os campos leem o ponto como milhar: "150.75"
+ * voltaria como 15.075.
+ */
+export function valorParaCampo(valor: number | string | null | undefined): string {
+  return valor == null ? '' : String(valor).replace('.', ',')
+}
+
 export function contaParaForm(conta: ContaPagarLista): FormContaPagar {
   return {
     tipo: (conta.tipo === 'tributos' || conta.tipo === 'credito' ? conta.tipo : 'duplicata') as TipoContaPagar,
@@ -156,11 +164,11 @@ export function contaParaForm(conta: ContaPagarLista): FormContaPagar {
     numeroDocumento: conta.numeroDocumento ?? '',
     dataEmissao: dataCivilDoIso(conta.dataEmissao) ?? '',
     vencimento: dataCivilDoIso(conta.vencimento) ?? '',
-    valorTotal: String(conta.valorTotal ?? ''),
-    valorDesconto: String(conta.valorDesconto ?? 0),
-    valorJuros: String(conta.valorJuros ?? 0),
-    valorMulta: String(conta.valorMulta ?? 0),
-    valorImpostoRetido: String(conta.valorImpostoRetido ?? 0),
+    valorTotal: valorParaCampo(conta.valorTotal ?? null),
+    valorDesconto: valorParaCampo(conta.valorDesconto ?? 0),
+    valorJuros: valorParaCampo(conta.valorJuros ?? 0),
+    valorMulta: valorParaCampo(conta.valorMulta ?? 0),
+    valorImpostoRetido: valorParaCampo(conta.valorImpostoRetido ?? 0),
     observacao: conta.observacao ?? '',
     meioPagamento: conta.meioPagamento ?? '',
     linhaDigitavel: conta.linhaDigitavel ?? '',
@@ -172,6 +180,7 @@ export function rotuloOrigemContaPagar(origem: string): string {
   if (origem === 'cte') return 'CT-e'
   if (origem === 'manual') return 'Manual'
   if (origem === 'devolucao_venda') return 'Devolução de venda'
+  if (origem === 'boleto_a_mais') return 'Boleto pago a mais'
   return origem
 }
 

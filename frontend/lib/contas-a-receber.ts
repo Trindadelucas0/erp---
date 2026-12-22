@@ -1,4 +1,4 @@
-import { type GrupoVencimento, contaEmAberto, dataCivilDoIso, grupoDoVencimento, saldoDaConta as saldoEmAberto } from '@/lib/contas-a-pagar'
+import { type GrupoVencimento, contaEmAberto, dataCivilDoIso, grupoDoVencimento, saldoDaConta as saldoEmAberto, valorParaCampo } from '@/lib/contas-a-pagar'
 
 export type TipoContaReceber = 'duplicata' | 'credito'
 
@@ -166,11 +166,11 @@ export function contaParaForm(conta: ContaReceberLista): FormContaReceber {
     numeroDocumento: conta.numeroDocumento ?? '',
     dataEmissao: conta.dataEmissao ? conta.dataEmissao.slice(0, 10) : '',
     vencimento: conta.vencimento ? conta.vencimento.slice(0, 10) : '',
-    valorTotal: String(conta.valorTotal ?? ''),
-    valorDesconto: String(conta.valorDesconto ?? 0),
-    valorJuros: String(conta.valorJuros ?? 0),
-    valorMulta: String(conta.valorMulta ?? 0),
-    valorComissao: String(conta.valorComissao ?? 0),
+    valorTotal: valorParaCampo(conta.valorTotal ?? null),
+    valorDesconto: valorParaCampo(conta.valorDesconto ?? 0),
+    valorJuros: valorParaCampo(conta.valorJuros ?? 0),
+    valorMulta: valorParaCampo(conta.valorMulta ?? 0),
+    valorComissao: valorParaCampo(conta.valorComissao ?? 0),
     observacao: conta.observacao ?? '',
   }
 }
