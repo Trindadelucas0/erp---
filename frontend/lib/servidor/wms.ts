@@ -14,6 +14,7 @@ import {
 } from '@/lib/endereco-wms'
 import { alterarBanco, colecao, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { TIPOS_ENDERECO, tipoEnderecoValido } from '@/lib/servidor/caminho-wms'
+import { acompanharEnderecosRenomeados, limparSaldosZerados, usoDoEndereco } from '@/lib/servidor/enderecos-em-uso'
 
 const NIVEIS = ['departamento', 'rua', 'predio', 'nivel'] as const
 type Nivel = (typeof NIVEIS)[number]
@@ -114,6 +115,7 @@ function recalcularApartamentos(banco: Banco) {
     })
   }
   atualizarEnderecosDosProdutos(banco, renomeados)
+  acompanharEnderecosRenomeados(banco, renomeados)
 }
 
 /** Produtos guardam o código completo: acompanha quando o endereço é renomeado ou movido. */
@@ -137,14 +139,6 @@ function idsDescendentes(banco: Banco, id: string): string[] {
     for (const filho of nos(banco)) if (filho.parentId === ids[i]) ids.push(filho.id)
   }
   return ids
-}
-
-function apartamentoEmUso(banco: Banco, ap: Registro): boolean {
-  return colecao(banco, 'produtos').some((p) =>
-    ((p.enderecosEstoque as Record<string, unknown>[] | undefined) ?? []).some(
-      (e) => e.enderecoId === ap.id || e.codigoCompleto === ap.codigoCompleto || e.endereco === ap.codigoCompleto
-    )
-  )
 }
 
 function proximaSequencia(lista: Registro[]): number {
@@ -394,13 +388,11 @@ export async function tratarWms(
         if (!nos(banco).some((n) => n.id === id)) throw new ErroWms('Item não encontrado.', 404)
         const ids = idsDescendentes(banco, id)
         const apsAbaixo = aps(banco).filter((a) => ids.includes(String(a.nivelId)))
-        const emUso = apsAbaixo.filter((a) => apartamentoEmUso(banco, a))
-        if (emUso.length) {
-          throw new ErroWms(
-            `Há produto vinculado em ${emUso.map((a) => a.codigoCompleto).slice(0, 3).join(', ')}. Realoque antes de excluir.`,
-            409
-          )
+        const usos = apsAbaixo.map((a) => usoDoEndereco(banco, a)).filter(Boolean)
+        if (usos.length) {
+          throw new ErroWms(`Não dá para excluir: ${usos.slice(0, 3).join('; ')}${usos.length > 3 ? ` e mais ${usos.length - 3} endereço(s)` : ''}. Realoque antes de excluir.`, 409)
         }
+        limparSaldosZerados(banco, apsAbaixo)
         banco.estruturaWms = nos(banco).filter((n) => !ids.includes(n.id))
         banco.enderecosWms = aps(banco).filter((a) => !ids.includes(String(a.nivelId)))
       })
@@ -496,9 +488,9 @@ export async function tratarWms(
       await alterarBanco((banco) => {
         const ap = aps(banco).find((a) => a.id === id)
         if (!ap) throw new ErroWms('Endereço não encontrado.', 404)
-        if (apartamentoEmUso(banco, ap)) {
-          throw new ErroWms(`Há produto em ${ap.codigoCompleto}. Realoque antes de excluir.`, 409)
-        }
+        const uso = usoDoEndereco(banco, ap)
+        if (uso) throw new ErroWms(`Não dá para excluir: ${uso}. Realoque antes de excluir.`, 409)
+        limparSaldosZerados(banco, [ap])
         banco.enderecosWms = aps(banco).filter((a) => a.id !== id)
       })
       return { corpo: { ok: true } }
