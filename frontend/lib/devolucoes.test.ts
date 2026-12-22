@@ -42,6 +42,15 @@ describe('devolução de vendas', () => {
     expect(ok.erros).toEqual([])
   })
 
+  it('o mesmo item em duas linhas soma antes de conferir o saldo (item 111)', () => {
+    const linhas = (a: number, b: number) => ({ itens: [{ itemId: 'torneira', quantidade: a }, { itemId: 'torneira', quantidade: b }], devolverFrete: false })
+    expect(montarDevolucao(pedido, [], linhas(2, 2)).erros[0]).toMatch(/saldo para devolver é 3; você informou 4/)
+    expect(montarDevolucao(pedido, [], linhas(-1, 2)).erros[0]).toMatch(/Quantidade inválida/)
+    const ok = montarDevolucao(pedido, [], linhas(1, 2))
+    expect(ok.itens.map((i) => i.quantidade)).toEqual([3])
+    expect(ok.total).toBe(270)
+  })
+
   it('valor devolvido usa o preço líquido (com desconto); frete só quando marcado', () => {
     const r = montarDevolucao(pedido, [], { itens: [{ itemId: 'torneira', quantidade: 1 }, { itemId: 'fita', quantidade: 0 }], devolverFrete: false })
     expect(r.itens).toHaveLength(1)

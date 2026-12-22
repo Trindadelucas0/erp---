@@ -221,7 +221,7 @@ export function gerarNotaDeDevolucao(
   if (!cliente) return { aviso: `Nota de entrada não gerada: ${devolucao.clienteNome} não tem cadastro de cliente. Gere em Notas Fiscais › Gerar nota manual.` }
   const produtos = colecao(banco, 'produtos')
   const itens: ItemEntradaNota[] = devolucao.itens.map((i) => {
-    const produto = produtos.find((p) => p.sku === i.codigo)
+    const produto = produtos.find((p) => p.id === i.produtoId) ?? produtos.find((p) => p.sku === i.codigo)
     return {
       produtoId: (produto?.id as string) ?? null,
       codigo: i.codigo,

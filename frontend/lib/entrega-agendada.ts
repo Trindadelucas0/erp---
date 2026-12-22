@@ -208,7 +208,7 @@ export function retiradaVencida(pedido: Record<string, unknown>, hoje: string): 
   const ate = typeof pedido.retirarAte === 'string' ? pedido.retirarAte : ''
   if (!ate || ate >= hoje) return false
   if (pedido.saidaEstoque || pedido.estoqueBaixado) return false
-  if (pedido.status === 'cancelado' || pedido.devolvidoPorPrazo || pedido.retiradaLiberada) return false
+  if (pedido.status === 'cancelado' || pedido.status === 'devolvido' || pedido.devolvidoPorPrazo || pedido.retiradaLiberada) return false
   // O cliente já veio buscar (pediu a retirada no totem/balcão): não está mais "sem retirar".
   if (pedido.retiradaSolicitadaEm) return false
   return true

@@ -31,9 +31,9 @@ import {
 } from '@/lib/logistica'
 import { ATIVIDADES_DO_DEPOSITO, rotuloAtividade, type AtividadeLogistica } from '@/lib/funcoes-logistica'
 import { atividadesDaPessoa, atividadesDoCargo } from '@/lib/servidor/funcoes-logistica'
-import { faltaDeEstoque, itensQueSaem, saldosDoProduto } from '@/lib/servidor/estoque'
+import { faltaDeEstoque, itensQueSaem, produtoDoItem, saldosDoProduto } from '@/lib/servidor/estoque'
 import { itensPorSeparar, textoPorSeparar } from '@/lib/servidor/cobertura-separacao'
-import { aoGuardarDevolucao, pendenciaDaGuardaComProblema, reencaminharGuardaDaDevolucao } from '@/lib/servidor/devolucoes'
+import { aoCancelarGuardaDaDevolucao, aoGuardarDevolucao, pendenciaDaGuardaComProblema, reencaminharGuardaDaDevolucao } from '@/lib/servidor/devolucoes'
 import { validarQualidade } from '@/lib/devolucoes'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { acharPedidoDaLogistica, pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
@@ -94,10 +94,6 @@ function evento(req: Registro, acao: string, para: string, usuario: Registro | n
   req.eventos = eventos
   req.status = para
   req.updatedAt = agora()
-}
-
-function produtoDoItem(banco: Banco, item: Record<string, unknown>) {
-  return colecao(banco, 'produtos').find((p) => p.id === item.produtoId || (item.codigo && p.sku === item.codigo))
 }
 
 function enderecoDoProduto(produto: Registro | undefined): string | null {
@@ -446,7 +442,7 @@ export function separacaoPendente(banco: Banco, pedido: Registro): string {
 export function ajustarSeparacaoAposDevolucao(
   banco: Banco,
   pedido: Registro,
-  itens: { codigo?: string | null; descricao?: string | null; quantidade: number }[],
+  itens: { produtoId?: string | null; codigo?: string | null; descricao?: string | null; quantidade: number }[],
   devolucaoNumero: string,
   usuario: Registro | null
 ): string[] {
@@ -457,8 +453,8 @@ export function ajustarSeparacaoAposDevolucao(
   for (const item of itens) {
     let resto = arredQtd(Number(item.quantidade) || 0)
     if (resto <= 0) continue
-    const produto = produtoDoItem(banco, { codigo: item.codigo })
-    const doProduto = ordens.filter((r) => (produto?.id && r.produtoId === produto.id) || (!!item.codigo && r.produtoSku === item.codigo))
+    const produto = produtoDoItem(banco, item)
+    const doProduto = ordens.filter((r) => (produto?.id && r.produtoId ? r.produtoId === produto.id : !!item.codigo && r.produtoSku === item.codigo))
     if (!doProduto.length) continue
     const nome = String(item.descricao ?? produto?.nomeVenda ?? item.codigo ?? 'item')
     // 1º: o que ainda não foi pego (ordens abertas ou em falta), começando pelas menos adiantadas.
@@ -954,6 +950,7 @@ export function tratarRequisicoes(
         criarDevolucaoAoEndereco(banco, r, `ordem de separação nº ${r.numero} cancelada (${motivo}).`)
         aoConcluirSeparacao(banco, r, usuario)
       }
+      if (r.devolucaoId) aoCancelarGuardaDaDevolucao(banco, r, usuario, motivo)
       distribuirSeparacoes(banco)
       break
     }

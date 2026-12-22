@@ -201,6 +201,7 @@ describe('Prazo para o cliente retirar (pedido "A retirar")', () => {
     expect(retiradaVencida({ ...base, prazoEntrega: 'entregar' }, '2026-12-02')).toBe(false)
     expect(retiradaVencida({ ...base, estoqueBaixado: true }, '2026-12-02')).toBe(false)
     expect(retiradaVencida({ ...base, status: 'cancelado' }, '2026-12-02')).toBe(false)
+    expect(retiradaVencida({ ...base, status: 'devolvido' }, '2026-12-02')).toBe(false)
     expect(retiradaVencida({ ...base, retiradaLiberada: { em: 'x' } }, '2026-12-02')).toBe(false)
     expect(retiradaVencida({ ...base, devolvidoPorPrazo: { em: 'x' } }, '2026-12-02')).toBe(false)
     expect(retiradaVencida({ ...base, retiradaSolicitadaEm: 'x' }, '2026-12-02')).toBe(false)

@@ -68,6 +68,17 @@ function acharDevolucao(banco: Banco, id: string): DevolucaoVenda {
   return d
 }
 
+/** Devolução antiga só tem o código do item: acha o produto pelo item do pedido de venda. */
+function completarProdutos(banco: Banco, d: DevolucaoVenda) {
+  if (d.itens.every((i) => i.produtoId)) return
+  const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === d.pedidoId)
+  const doPedido = (pedido?.itens as { id?: string; produtoId?: string | null }[] | undefined) ?? []
+  d.itens = d.itens.map((i) => {
+    const produtoId = i.produtoId ?? doPedido.find((x) => x.id === i.itemId)?.produtoId
+    return produtoId ? { ...i, produtoId } : i
+  })
+}
+
 function exigirSolicitada(d: DevolucaoVenda) {
   const status = statusDaDevolucao(d)
   if (status !== 'solicitada') throw new ErroDevolucao(`A devolução nº ${d.numero} está "${ROTULO_STATUS_DEVOLUCAO[status]}".`, 409)
@@ -98,7 +109,7 @@ function aplicarEfeitos(banco: Banco, d: DevolucaoVenda, pedido: Registro, usuar
   if (fisico.estoqueBaixado) {
     for (const item of d.itens) {
       movimentar(banco, {
-        item: { codigo: item.codigo },
+        item,
         quantidade: item.quantidade,
         tipoMovimento: 'devolucao_venda',
         origem: `Devolução nº ${d.numero} (pedido nº ${d.pedidoNumero})`,
@@ -262,7 +273,7 @@ function gerarGuardar(banco: Banco, d: DevolucaoVenda, usuario: Registro): numbe
   const requisicoes = colecao(banco, 'requisicoes')
   const numeros: number[] = []
   for (const item of d.itens) {
-    const produto = produtoDoItem(banco, { codigo: item.codigo })
+    const produto = produtoDoItem(banco, item)
     const qualidade = d.conferencia?.[item.itemId]?.qualidade
     const sugestao = destinoDaMercadoriaDevolvida(banco, produto, item.quantidade, qualidade?.condicao)
     const destino = sugestao.endereco
@@ -320,6 +331,18 @@ export function aoGuardarDevolucao(banco: Banco, requisicao: Registro, usuario: 
   if (!d) return
   const q = requisicao.qualidade as ConferenciaQualidade | undefined
   registrar(d, usuario, 'guardar', `${requisicao.produtoNome} guardado em ${requisicao.destinoCodigo ?? '—'} (${rotuloCondicao(q?.condicao)}).`)
+  concluirSemGuardaAberta(banco, d)
+}
+
+/** Guarda de devolução cancelada: registra e não deixa a devolução presa em "Recebida — guardando". */
+export function aoCancelarGuardaDaDevolucao(banco: Banco, requisicao: Registro, usuario: Registro, motivo: string) {
+  const d = (colecao(banco, 'devolucoesVenda') as unknown as DevolucaoVenda[]).find((x) => x.id === requisicao.devolucaoId)
+  if (!d) return
+  registrar(d, usuario, 'guarda-cancelada', `Guarda nº ${requisicao.numero} de ${requisicao.produtoNome} cancelada: ${motivo}`)
+  concluirSemGuardaAberta(banco, d)
+}
+
+function concluirSemGuardaAberta(banco: Banco, d: DevolucaoVenda) {
   const abertas = colecao(banco, 'requisicoes').filter(
     (r) => r.devolucaoId === d.id && !['concluida', 'cancelada'].includes(String(r.status))
   )
@@ -347,6 +370,7 @@ export function tratarDevolucoes(
       .sort((a, b) => Number(a.numero) - Number(b.numero))
       .map((d) => {
         const comFotos = semFotos(d)
+        completarProdutos(banco, d)
         return {
           id: d.id,
           numero: d.numero,
@@ -355,7 +379,7 @@ export function tratarDevolucoes(
           clienteNome: d.clienteNome,
           solicitadaPor: d.registradoPor ?? '',
           itens: d.itens.map((i) => {
-            const produto = produtoDoItem(banco, { codigo: i.codigo })
+            const produto = produtoDoItem(banco, i)
             const c = comFotos.conferencia?.[i.itemId]
             return {
               itemId: i.itemId,
@@ -450,6 +474,7 @@ export function tratarDevolucoes(
   }
 
   const d = acharDevolucao(banco, id)
+  completarProdutos(banco, d)
 
   if (metodo === 'POST' && acao === 'cancelar') {
     exigirSolicitada(d)
@@ -465,7 +490,7 @@ export function tratarDevolucoes(
     exigirSolicitada(d)
     const valor = String(corpo.valor ?? '').trim()
     if (!valor) throw new ErroDevolucao('Bipe o código de barras do produto.')
-    const candidatos = d.itens.filter((i) => confereProduto(valor, produtoDoItem(banco, { codigo: i.codigo })))
+    const candidatos = d.itens.filter((i) => confereProduto(valor, produtoDoItem(banco, i)))
     if (!candidatos.length) throw new ErroDevolucao(`PRODUTO INCORRETO: o código "${valor}" não é de nenhum produto desta devolução.`, 409)
     const item = candidatos.find((i) => (d.conferencia?.[i.itemId]?.conferida ?? 0) < i.quantidade)
     if (!item) throw new ErroDevolucao(`Quantidade de ${candidatos[0].descricao} já conferida (${candidatos[0].quantidade}). Não receba a mais.`, 409)

@@ -11,6 +11,7 @@ import { etapaDoPedido } from '@/lib/logistica'
 
 export type ItemPedidoParaDevolucao = {
   id: string
+  produtoId?: string | null
   codigo?: string | null
   descricao: string
   unidade?: string | null
@@ -31,6 +32,8 @@ export type PedidoParaDevolucao = {
 
 export type ItemDevolvido = {
   itemId: string
+  /** Produto do cadastro (o código/SKU pode mudar depois da venda). Devolução antiga não tem. */
+  produtoId?: string
   codigo: string
   descricao: string
   unidade: string
@@ -237,10 +240,16 @@ export function montarDevolucao(
   const errosPorItem: Record<string, string> = {}
   const itens: ItemDevolvido[] = []
 
-  for (const pedida of pedidoDevolucao.itens) {
-    const quantidade = Number(pedida.quantidade)
+  // O mesmo item em duas linhas soma antes de conferir: cada linha sozinha passaria pelo saldo.
+  const pedidas = new Map<string, number>()
+  for (const linha of pedidoDevolucao.itens) {
+    const quantidade = Number(linha.quantidade)
     if (!quantidade) continue
-    const item = pedido.itens.find((i) => i.id === pedida.itemId)
+    const anterior = pedidas.get(linha.itemId) ?? 0
+    pedidas.set(linha.itemId, quantidade < 0 || anterior < 0 ? -1 : arredQtd(anterior + quantidade))
+  }
+  for (const [itemId, quantidade] of pedidas) {
+    const item = pedido.itens.find((i) => i.id === itemId)
     if (!item) {
       erros.push('Item não pertence a este pedido.')
       continue
@@ -257,6 +266,7 @@ export function montarDevolucao(
       const valorUnitario = valorUnitarioLiquido(item)
       itens.push({
         itemId: item.id,
+        ...(item.produtoId ? { produtoId: item.produtoId } : {}),
         codigo: String(item.codigo ?? ''),
         descricao: item.descricao,
         unidade: String(item.unidade ?? ''),

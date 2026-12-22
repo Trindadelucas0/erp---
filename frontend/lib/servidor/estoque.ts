@@ -47,7 +47,8 @@ const arredQtd = (v: number) => Math.round(v * 1000) / 1000
 
 export function produtoDoItem(banco: Banco, item: { produtoId?: unknown; codigo?: unknown }): Registro | undefined {
   const produtos = colecao(banco, 'produtos')
-  return produtos.find((p) => (item.produtoId && p.id === item.produtoId) || (item.codigo && p.sku === item.codigo))
+  // O id manda; o código (SKU) só vale sem ele, porque pode ter mudado ou passado para outro produto.
+  return (item.produtoId ? produtos.find((p) => p.id === item.produtoId) : undefined) ?? (item.codigo ? produtos.find((p) => p.sku === item.codigo) : undefined)
 }
 
 const controla = (p: Registro) => p.controlaEstoque !== false
