@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import { classesCampo } from '@/components/ui/classes-campo'
 import { clienteHttp } from '@/services/api'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
+import { CHAVE_DISPONIVEL } from '@/lib/sessao-local'
 import { ROTULO_MODALIDADE, type ModalidadeEntrega } from '@/lib/logistica'
 import {
   MOTIVOS_FALTA,
@@ -57,7 +58,6 @@ type RespostaMinha = {
   metas: MetasSeparacao
 }
 
-const CHAVE_DISPONIVEL = 'separacao-disponivel'
 /** Leituras ainda não confirmadas pelo servidor: ficam no aparelho (sobrevivem a recarregar a tela). */
 const CHAVE_FILA = 'missao-leituras-pendentes-v1'
 /** Sem resposta neste tempo, a leitura fica na fila e é reenviada. */

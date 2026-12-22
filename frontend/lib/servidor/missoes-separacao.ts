@@ -288,6 +288,7 @@ function devolverAFila(banco: Banco, m: MissaoRegistro, motivo: string, automati
   }
   soltarItens(banco, m, automatica ? 'convocacao_expirada' : 'recusar', usuario, motivo)
   m.status = 'aguardando'
+  m.ultimaSoma = null
   m.responsavelId = null
   m.responsavelNome = null
   m.convocadaEm = null
@@ -819,6 +820,8 @@ function tirarDoOperador(banco: Banco, m: MissaoRegistro, para: string | null, m
   m.reatribuicoes = [...(m.reatribuicoes ?? []), { de: m.responsavelNome, para, motivo, por: String(usuario.nome ?? ''), em: iso }]
   soltarItens(banco, m, 'devolver', usuario, `Supervisor: ${motivo}`)
   m.status = 'aguardando'
+  // O "Desfazer" é da leitura de quem saiu: quem recebe a missão não pode apagá-la.
+  m.ultimaSoma = null
   m.responsavelId = null
   m.responsavelNome = null
   m.convocadaEm = null
@@ -1060,6 +1063,11 @@ function acaoDaConferencia(banco: Banco, m: MissaoRegistro, acao: string, corpo:
 
 // ─── Painel ──────────────────────────────────────────────────────────────────
 
+/** Faltas esperando decisão. Ordem cancelada (à mão ou pela devolução do item) não precisa mais dela. */
+function faltasAbertas(banco: Banco, m: MissaoRegistro) {
+  return (m.faltas ?? []).filter((f) => !f.resolucao && colecao(banco, 'requisicoes').some((r) => r.id === f.requisicaoId && r.status === 'falta'))
+}
+
 function alertasDoPainel(banco: Banco, lista: MissaoRegistro[], metas: MetasSeparacao, agora: Date) {
   const alertas: { tipo: string; texto: string }[] = []
   const fila = lista.filter((m) => m.status === 'aguardando')
@@ -1084,7 +1092,7 @@ function alertasDoPainel(banco: Banco, lista: MissaoRegistro[], metas: MetasSepa
       })
     }
   }
-  const faltas = lista.flatMap((m) => (m.faltas ?? []).filter((f) => !f.resolucao))
+  const faltas = lista.flatMap((m) => faltasAbertas(banco, m))
   if (faltas.length) alertas.push({ tipo: 'faltas', texto: `${faltas.length} item(ns) em falta aguardando sua decisão (abaixo).` })
   const divergentes = lista.filter((m) => m.conferencia?.status === 'divergente')
   if (divergentes.length) alertas.push({ tipo: 'divergencia', texto: `${divergentes.length} conferência(s) com divergência (abaixo).` })
@@ -1254,12 +1262,10 @@ export function tratarMissoesSeparacao(
           : [],
         faltas: podeSupervisionar
           ? lista.flatMap((m) =>
-              (m.faltas ?? [])
-                .filter((f) => !f.resolucao)
-                .map((f) => {
+              faltasAbertas(banco, m).map((f) => {
                   const inv = f.inventarioRequisicaoId ? colecao(banco, 'requisicoes').find((r) => r.id === f.inventarioRequisicaoId) : null
                   return { ...f, missaoId: m.id, missaoNumero: m.numero, pedidoNumero: colecao(banco, 'requisicoes').find((r) => r.id === f.requisicaoId)?.pedidoVendaNumero ?? null, inventario: inv ? { numero: inv.numero, status: inv.status } : null }
-                })
+              })
             )
           : [],
         conferencias: podeSupervisionar

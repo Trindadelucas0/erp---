@@ -7,9 +7,8 @@ import { clienteHttp } from '@/services/api'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
 import { Button } from '@/components/ui/button'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
+import { CHAVE_DISPONIVEL } from '@/lib/sessao-local'
 
-/** Mesma chave da tela Minha missão: a pessoa ligou "disponível" neste aparelho. */
-const CHAVE_DISPONIVEL = 'separacao-disponivel'
 const INTERVALO_MS = 5000
 /** A tela Minha missão escuta este evento para se atualizar na hora. */
 export const EVENTO_CONVOCACAO = 'logistica:convocacao'

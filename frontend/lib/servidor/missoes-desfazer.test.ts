@@ -1,7 +1,9 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Banco, Registro } from '@/lib/servidor/banco-json'
 import type { MissaoRegistro } from '@/lib/missoes-separacao'
 import { convocarEquipe } from '@/lib/servidor/convocacao'
+import { limparSessaoLocal } from '@/lib/sessao-local'
+import { tratarRequisicoes } from '@/lib/servidor/logistica'
 import { marcarPresenca, tirarPresenca, tratarMissoesSeparacao, type MissaoTela } from '@/lib/servidor/missoes-separacao'
 
 const T0 = new Date('2026-12-03T13:00:00.000Z')
@@ -81,6 +83,37 @@ describe('Minha missão: desfazer a última leitura', () => {
     expect(saldo(b)).toBe(saldoComCaixa + (saldoComCaixa < 20 ? 6 : 0))
     expect(desfeita.desfazer).toBeNull()
     expect(missoesDe(b)[0].estornos).toBe(1)
+  })
+
+  it('missão devolvida pelo supervisor: quem recebe não desfaz a leitura de quem saiu (item 113)', () => {
+    const { b, id } = missaoAceita()
+    acao(b, id, 'bipar', { valor: 'B-01-10' }, mais(20))
+    acao(b, id, 'bipar', { valor: '789001' }, mais(21))
+    const chefe: Registro = { id: 's1', nome: 'Chefe' }
+    tratarMissoesSeparacao(b, 'POST', ['missoes-separacao', id, 'devolver'], new URLSearchParams(), { motivo: 'trocou o turno' }, chefe, { supervisor: true, verEquipe: true }, mais(22))
+    expect(missoesDe(b)[0].ultimaSoma).toBeNull()
+    expect(feito(b)).toBe(1)
+  })
+
+  it('sair do sistema desliga o "disponível" do aparelho (item 113)', () => {
+    sessionStorage.setItem('separacao-disponivel', '1')
+    // Este ambiente de teste não tem localStorage.
+    vi.stubGlobal('localStorage', { removeItem: () => {} })
+    limparSessaoLocal()
+    vi.unstubAllGlobals()
+    expect(sessionStorage.getItem('separacao-disponivel')).toBeNull()
+  })
+
+  it('falta cuja ordem foi cancelada sai da lista e do alerta do supervisor (item 67)', () => {
+    const { b, id } = missaoAceita()
+    const chefe: Registro = { id: 's1', nome: 'Chefe' }
+    const painel = () =>
+      tratarMissoesSeparacao(b, 'GET', ['missoes-separacao', 'indicadores'], new URLSearchParams(), {}, chefe, { supervisor: true, verEquipe: true }, mais(30)).corpo as { faltas: unknown[]; alertas: { tipo: string }[] }
+    acao(b, id, 'falta', { requisicaoId: 'r1', motivo: 'nao_encontrado' }, mais(25))
+    expect(painel().faltas).toHaveLength(1)
+    tratarRequisicoes(b, 'POST', ['requisicoes', 'r1', 'cancelar'], new URLSearchParams(), { motivo: 'cliente desistiu' }, chefe)
+    expect(painel().faltas).toHaveLength(0)
+    expect(painel().alertas.some((a) => a.tipo === 'faltas')).toBe(false)
   })
 
   it('só desfaz uma vez, e não desfaz depois de informar falta', () => {

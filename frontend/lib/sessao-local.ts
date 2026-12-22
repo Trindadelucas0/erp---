@@ -6,8 +6,12 @@ export function salvarTokenNaSessao(token: string) {
   document.cookie = `erp_token=${encodeURIComponent(token)}; path=/; max-age=${8 * 3600}; SameSite=Strict${seguro}`
 }
 
-/** Remove token e empresa ativa do armazenamento local. */
+/** "Estou disponível" no coletor (Minha missão), guardado na aba do navegador. */
+export const CHAVE_DISPONIVEL = 'separacao-disponivel'
+
+/** Remove token, empresa ativa e o "disponível" do coletor: quem entrar depois não herda a fila. */
 export function limparSessaoLocal() {
+  sessionStorage.removeItem(CHAVE_DISPONIVEL)
   localStorage.removeItem('token')
   localStorage.removeItem('empresaAtivaId')
   document.cookie = 'erp_token=; Max-Age=0; path=/'
