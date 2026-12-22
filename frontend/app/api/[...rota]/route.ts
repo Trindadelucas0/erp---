@@ -3229,7 +3229,10 @@ async function rotear(
     }
   }
 
-  const notasFiscais = await tratarNotasFiscais(req.method, segmentos, corpo, req.nextUrl.searchParams, usuario)
+  // Gerar a nota não basta para transmitir: é outra liberação do cargo.
+  const podeTransmitirNota =
+    segmentos[0] !== 'notas-fiscais' || !autorizarRota(perfilParaAutorizar(montarPerfilPessoa(await lerBanco(), usuario)), 'POST', ['notas-fiscais', 'nota', 'transmitir'])
+  const notasFiscais = await tratarNotasFiscais(req.method, segmentos, corpo, req.nextUrl.searchParams, usuario, podeTransmitirNota)
   if (notasFiscais) return json(notasFiscais.corpo, notasFiscais.status)
 
   // Relatórios › Dashboard (só leitura).

@@ -12,6 +12,7 @@ import { classesCampo } from '@/components/ui/classes-campo'
 import { Aviso, LinhaVazia, LinhasCarregando, Th, dataBr, mensagemDeErroApi } from '@/components/pessoas/comum'
 import { DetalheNota } from '@/components/notas-fiscais/detalhe-nota'
 import { ConfirmacaoComSenha, cabecalhoConfirmacao } from '@/components/compartilhado/confirmacao-com-senha'
+import { useLiberacao } from '@/hooks/use-permissao'
 import { clienteHttp } from '@/services/api'
 import { formatarMoeda } from '@/lib/rh/folha'
 import { ROTULO_STATUS_SEFAZ, envioIncerto, validarMotivoCancelamento, type NotaFiscal } from '@/lib/notas-fiscais'
@@ -28,6 +29,9 @@ export function ListaNotas({
   /** ok = false: a mensagem é de erro (mostrar como erro). */
   aoMudar: (mensagem: string, ok?: boolean) => void
 }) {
+  const alteraNotas = useLiberacao('emissao-nf', 'edit')
+  const podeTransmitir = useLiberacao('emissao-nf', 'transmitir') && alteraNotas
+  const podeCancelar = useLiberacao('emissao-nf', 'cancelar') && alteraNotas
   const [vendo, setVendo] = useState<NotaFiscal | null>(null)
   const [cancelando, setCancelando] = useState<NotaFiscal | null>(null)
   const [motivo, setMotivo] = useState('')
@@ -85,6 +89,11 @@ export function ListaNotas({
 
   return (
     <>
+      {(!podeTransmitir || !podeCancelar) && (
+        <p className="mb-2 text-sm text-muted-foreground">
+          Seu cargo não {!podeTransmitir && !podeCancelar ? 'transmite nem cancela' : !podeTransmitir ? 'transmite' : 'cancela'} notas fiscais. Peça a quem tem essa liberação em Emissão de nota fiscal.
+        </p>
+      )}
       <div className="overflow-x-auto rounded-md border border-border">
         <table className="w-full min-w-[1100px] text-sm">
           <caption className="sr-only">Notas fiscais</caption>
@@ -134,7 +143,7 @@ export function ListaNotas({
                 </td>
                 <td className="px-2 py-2">
                   <div className="flex flex-wrap justify-end gap-2">
-                    {n.status === 'gerada' && n.sefaz?.status !== 'autorizada' && n.sefaz?.status !== 'processando' && (
+                    {podeTransmitir && n.status === 'gerada' && n.sefaz?.status !== 'autorizada' && n.sefaz?.status !== 'processando' && (
                       <Button
                         type="button"
                         size="sm"
@@ -182,7 +191,7 @@ export function ListaNotas({
                     <Button type="button" variant="outline" size="sm" aria-label={`Ver nota ${n.numero}`} onClick={() => setVendo(n)}>
                       Ver
                     </Button>
-                    {n.status === 'gerada' && (
+                    {podeCancelar && n.status === 'gerada' && (
                       <Button
                         type="button"
                         variant="outline"

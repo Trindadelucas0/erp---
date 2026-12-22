@@ -248,6 +248,15 @@ function executaPorOutraTela(perfil: PerfilAutorizacao): boolean {
   return ['separacao', 'guardar-mercadorias'].some((t) => perfil.paginas.includes(t) && !soConsulta(perfil, t))
 }
 
+/** Gerar do pedido, transmitir, cancelar e parâmetros: Emissão. Nota manual e Apuração: a tela delas. */
+function recusaDaNotaFiscal(perfil: PerfilAutorizacao, segmentos: string[]): string {
+  const [, id, acao] = segmentos
+  const telas = id === 'manual' ? ['nota-manual'] : id === 'apuracao' ? ['apuracao-impostos'] : acao === 'consultar' ? ['emissao-nf', 'nota-manual'] : ['emissao-nf']
+  const abertas = telas.filter((t) => perfil.paginas.includes(t))
+  if (!abertas.length) return `Sem acesso à tela ${telas.map((t) => telaDoCatalogo(t)?.rotulo ?? t).join(' ou ')}.`
+  return abertas.some((t) => !soConsulta(perfil, t)) ? '' : soConsulta(perfil, abertas[0])
+}
+
 /** Motivo da recusa, ou '' se pode. */
 export function autorizarRota(perfil: PerfilAutorizacao, metodo: string, segmentos: string[], corpo: Record<string, unknown> = {}): string {
   if (perfil.ehAdmin) return ''
@@ -285,6 +294,8 @@ export function autorizarRota(perfil: PerfilAutorizacao, metodo: string, segment
   if (recurso === 'receber-pagamento' && metodo === 'GET' && (!segmentos[1] || segmentos[1] === 'a-receber') && !temTela(perfil, ['receber-pagamento'])) {
     return 'Sem acesso à tela Receber pagamento.'
   }
+  // Notas fiscais: cada gravação é da sua tela (ter outra tela de notas não basta).
+  if (recurso === 'notas-fiscais' && metodo !== 'GET') return recusaDaNotaFiscal(perfil, segmentos)
   // Conciliação bancária: gravar é só de quem tem a tela (além da permissão de Financeiro).
   if (recurso === 'conciliacao-bancaria' && metodo !== 'GET' && segmentos[1] !== 'banco' && !temTela(perfil, ['conciliacao-bancaria'])) {
     return 'Sem acesso à tela Conciliação bancária.'

@@ -15,6 +15,8 @@ import { InputPadrao } from '@/components/ui/input-padrao'
 import { classesCampo } from '@/components/ui/classes-campo'
 import { Aviso, LinhaVazia, LinhasCarregando, Th, dataBr, mensagemDeErroApi, useColecao } from '@/components/pessoas/comum'
 import { ListaNotas } from '@/components/notas-fiscais/lista-notas'
+import { useLiberacao } from '@/hooks/use-permissao'
+import { impedimentoDaNotaDeVenda } from '@/lib/logistica'
 import { clienteHttp } from '@/services/api'
 import { formatarMoeda } from '@/lib/rh/folha'
 import { CONFIG_FISCAL_PADRAO, ROTULO_MOMENTO_NOTA, momentoDaNota, type ConfigFiscal, type NotaFiscal } from '@/lib/notas-fiscais'
@@ -27,6 +29,8 @@ type Pedido = {
   total?: number
   valorFrete?: number
   prazoEntrega?: string | null
+  status?: string | null
+  pagamento?: unknown
   saidaEstoque?: { em: string } | null
   /** Pedido com mais de um tipo de entrega: cada tipo tem a sua nota. */
   dividido?: boolean
@@ -42,6 +46,8 @@ const normalizar = (t: unknown) =>
     .toLowerCase()
 
 function ConteudoEmissao() {
+  const alteraNotas = useLiberacao('emissao-nf', 'edit')
+  const podeGerar = useLiberacao('emissao-nf', 'gerar') && alteraNotas
   const pedidos = useColecao<Pedido>('/pedidos-venda', 'pedidos')
   const notas = useColecao<NotaFiscal>('/notas-fiscais', 'notas')
   const [busca, setBusca] = useState('')
@@ -176,6 +182,7 @@ function ConteudoEmissao() {
               className={classesCampo}
             />
           </div>
+          {!podeGerar && <p className="text-sm text-muted-foreground">Seu cargo não gera nota a partir do pedido.</p>}
           <div className="overflow-x-auto rounded-md border border-border">
             <table className="w-full min-w-[720px] text-sm">
               <caption className="sr-only">Pedidos de venda e situação da nota</caption>
@@ -195,6 +202,7 @@ function ConteudoEmissao() {
                 {!pedidos.carregando && pedidosFiltrados.length === 0 && <LinhaVazia colunas={7}>Nenhum pedido de venda encontrado.</LinhaVazia>}
                 {pedidosFiltrados.map((p) => {
                   const nota = notaDoPedido.get(p.id)
+                  const impedimento = nota ? '' : impedimentoDaNotaDeVenda(p)
                   return (
                     <tr key={p.id} className="border-b border-border last:border-0">
                       <td className="px-2 py-2 font-medium">
@@ -206,17 +214,17 @@ function ConteudoEmissao() {
                       <td className="px-2 py-2 text-right tabular-nums">{formatarMoeda(Number(p.total) || 0)}</td>
                       <td className="px-2 py-2 text-muted-foreground">
                         {ROTULO_MOMENTO_NOTA[momentoDaNota(p.prazoEntrega)]}
-                        {!nota && momentoDaNota(p.prazoEntrega) === 'saida_estoque' && !p.saidaEstoque && (
+                        {!nota && !impedimento && momentoDaNota(p.prazoEntrega) === 'saida_estoque' && !p.saidaEstoque && (
                           <span className="block text-xs">aguardando saída</span>
                         )}
                       </td>
-                      <td className="px-2 py-2">{nota ? <span className="text-emerald-700">Nota nº {nota.numero}</span> : <span className="text-muted-foreground">Sem nota</span>}</td>
+                      <td className="px-2 py-2">{nota ? <span className="text-emerald-700">Nota nº {nota.numero}</span> : <span className="text-muted-foreground">Sem nota{impedimento ? `: o pedido ${impedimento}` : ''}</span>}</td>
                       <td className="px-2 py-2 text-right">
                         <Button
                           type="button"
                           size="sm"
                           variant={nota ? 'outline' : 'default'}
-                          disabled={!!nota || gerandoId !== null}
+                          disabled={!!nota || !!impedimento || !podeGerar || gerandoId !== null}
                           aria-label={`Gerar nota do pedido ${p.numero}${p.parte ? ` (${p.parte})` : ''}`}
                           onClick={() => void gerar(p)}
                         >

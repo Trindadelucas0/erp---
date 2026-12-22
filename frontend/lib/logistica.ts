@@ -75,6 +75,17 @@ export function pedidoRecebido(pedido: Record<string, unknown>): boolean {
   return etapa !== 'aguardando_pagamento' && etapa !== 'cancelado'
 }
 
+/**
+ * Por que o pedido não pode ter nota de venda ('' = pode): cancelado ou ainda não pago. O pedido
+ * que acabou de ser recebido pode estar sem etapa, mas já tem o pagamento.
+ */
+export function impedimentoDaNotaDeVenda(pedido: Record<string, unknown>): string {
+  const etapa = etapaDoPedido(pedido)
+  if (etapa === 'cancelado') return 'está cancelado'
+  if (etapa === 'aguardando_pagamento' && !pedido.pagamento) return 'ainda não foi pago'
+  return ''
+}
+
 /** Normaliza um código bipado ou digitado (espaços, caixa). */
 export function normalizarCodigo(valor: unknown): string {
   return String(valor ?? '')

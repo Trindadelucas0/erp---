@@ -12,6 +12,7 @@
  *   PUT    /notas-fiscais/apuracao/:competencia  → salva os créditos/lucro informados do mês
  */
 import { alterarBanco, colecao, lerBanco, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { impedimentoDaNotaDeVenda } from '@/lib/logistica'
 import { ehParteDePedido, ehPedidoDividido } from '@/lib/pedido-dividido'
 import { acharPedidoDaLogistica, idDoPedidoDeVenda, nomeDoPedido } from '@/lib/servidor/partes-pedido'
 import { ncmsAtivos, parametrosPorNcm } from '@/lib/servidor/ncms'
@@ -150,6 +151,9 @@ export function gerarNotaDoPedido(
   if (ehPedidoDividido(pedido)) {
     return { aviso: `O pedido nº ${pedido.numero} tem mais de um tipo de entrega: a nota de cada parte sai no pagamento (no ato) ou na saída do estoque dela.`, status: 409 }
   }
+  const principal = parteId ? colecao(banco, 'pedidosVenda').find((p) => p.id === pedidoId) : undefined
+  const impedimento = (principal && impedimentoDaNotaDeVenda(principal)) || impedimentoDaNotaDeVenda(pedido)
+  if (impedimento) return { aviso: `O ${nomeDoPedido(pedido)} ${impedimento}: não dá para gerar a nota de venda.`, status: 409 }
   const jaTem = notas(banco).find((n) => n.pedidoId === pedidoId && (n.parteId ?? null) === parteId && n.status === 'gerada' && n.tipo === 'saida')
   if (jaTem) return { aviso: `O ${nomeDoPedido(pedido)} já tem a nota nº ${jaTem.numero}. Cancele-a para gerar outra.`, status: 409 }
   const emitente = emitenteDoBanco(banco)
@@ -291,7 +295,9 @@ export async function tratarNotasFiscais(
   segmentos: string[],
   corpo: Record<string, unknown>,
   params: URLSearchParams,
-  usuario: Registro
+  usuario: Registro,
+  /** Pode "Transmitir a nota à Sefaz"? Sem isso, a nota gerada na tela espera quem pode. */
+  podeTransmitir = true
 ): Promise<Resposta | null> {
   if (segmentos[0] !== 'notas-fiscais') return null
   const [, id, acao] = segmentos
@@ -375,9 +381,10 @@ export async function tratarNotasFiscais(
       const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === pedidoId) ?? acharPedidoDaLogistica(banco, pedidoId)
       if (!pedido) return falha('Pedido de venda não encontrado.', 404)
       const r = gerarNotaDoPedido(banco, pedido, quem)
+      if ('nota' in r && !podeTransmitir) segurarEnvio(r.nota)
       return 'nota' in r ? { corpo: { nota: r.nota }, status: 201 } : falha(r.aviso, r.status ?? 400)
     })
-    return comTransmissao(gerada)
+    return comTransmissao(gerada, podeTransmitir)
   }
 
   if (metodo === 'POST' && id === 'manual') {
@@ -429,9 +436,10 @@ export async function tratarNotasFiscais(
         geradaPor: quem,
         chaveReferenciada: chaveReferenciada || null,
       })
+      if (!podeTransmitir) segurarEnvio(nota)
       return { corpo: { nota }, status: 201 }
     })
-    return comTransmissao(gerada)
+    return comTransmissao(gerada, podeTransmitir)
   }
 
   if (metodo === 'POST' && id && acao === 'transmitir') {
@@ -483,9 +491,17 @@ export async function tratarNotasFiscais(
   return falha('Nota gerada não pode ser alterada nem excluída; cancele e gere outra.', 405)
 }
 
+/** Quem gerou não pode transmitir: a nota não entra na fila de envio e espera alguém que possa. */
+function segurarEnvio(nota: NotaFiscal) {
+  nota.sefaz = null
+}
+
 /** Depois de gerar pela tela: envia já à SEFAZ (homologação) e devolve a nota com o resultado. */
-async function comTransmissao(gerada: Resposta): Promise<Resposta> {
+async function comTransmissao(gerada: Resposta, podeTransmitir: boolean): Promise<Resposta> {
   const nota = (gerada.corpo as { nota?: NotaFiscal } | null)?.nota
+  if (nota && !podeTransmitir) {
+    return { corpo: { nota, transmissao: { ok: true, mensagem: 'nota ainda não transmitida. Seu cargo não transmite notas: peça a quem transmite para enviar em Notas Fiscais › Emissão de nota fiscal.' } }, status: gerada.status }
+  }
   if (!nota || nota.sefaz?.status !== 'pendente') return gerada
   const r = await transmitirNota(nota.id)
   return { corpo: { nota: r.nota ?? nota, transmissao: { ok: r.ok, mensagem: r.mensagem } }, status: gerada.status }

@@ -148,6 +148,20 @@ describe('permissões divididas', () => {
     const p = perfil(tudo(['emissao-nf', 'entrada-notas'], ['emissao-nf/transmitir', 'entrada-notas/dar-entrada']))
     expect(autorizarRota(p, 'POST', ['notas-fiscais', 'de-pedido'])).toBe('')
     expect(autorizarRota(p, 'POST', ['notas-fiscais', 'nf-1', 'transmitir'])).toMatch(/Transmitir/)
+    // Cada gravação de nota é da sua tela: Apuração e Nota manual não transmitem nem cancelam.
+    const soApuracao = perfil(tudo(['apuracao-impostos']))
+    const soManual = perfil(tudo(['nota-manual']))
+    for (const acao of ['transmitir', 'cancelar']) {
+      expect(autorizarRota(soApuracao, 'POST', ['notas-fiscais', 'nf-1', acao])).toMatch(/Emissão de nota fiscal/)
+      expect(autorizarRota(soManual, 'POST', ['notas-fiscais', 'nf-1', acao])).toMatch(/Emissão de nota fiscal/)
+    }
+    expect(autorizarRota(soApuracao, 'PUT', ['notas-fiscais', 'config'])).not.toBe('')
+    expect(autorizarRota(soApuracao, 'POST', ['notas-fiscais', 'manual'])).toMatch(/nota manual/)
+    expect(autorizarRota(soApuracao, 'PUT', ['notas-fiscais', 'apuracao', '2026-12'])).toBe('')
+    expect(autorizarRota(soApuracao, 'GET', ['notas-fiscais'])).toBe('')
+    expect(autorizarRota(soManual, 'POST', ['notas-fiscais', 'manual'])).toBe('')
+    expect(autorizarRota(soManual, 'POST', ['notas-fiscais', 'nf-1', 'consultar'])).toBe('')
+    expect(autorizarRota(perfil(tudo(['nota-manual'], ['nota-manual/edit'])), 'POST', ['notas-fiscais', 'manual'])).toMatch(/só para consulta/)
     expect(autorizarRota(p, 'POST', ['entrada-notas', 'r1', 'lancar'], {})).toBe('')
     expect(autorizarRota(p, 'POST', ['entrada-notas', 'r1', 'lancar'], { modo: 'consolidar' })).toMatch(/Dar entrada/)
     expect(autorizarRota(p, 'POST', ['entrada-notas', 'r1', 'baixar-contagem'])).toMatch(/Dar entrada/)
