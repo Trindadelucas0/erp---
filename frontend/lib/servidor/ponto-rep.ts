@@ -52,6 +52,8 @@ import {
   type MarcacaoRep,
   type MetodoIdentificacao,
 } from '@/lib/rh/rep-p'
+import { marcacoesPorTurno, somarDias } from '@/lib/rh/turnos'
+import type { Jornada } from '@/lib/rh/jornadas'
 import { batidasEfetivas, ordenarBatidas, type AjustePonto } from '@/lib/rh/ponto'
 import { alterarBanco, colecao, lerBanco, novoId, senhaBate, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { hojeLocal } from '@/lib/logistica'
@@ -347,6 +349,19 @@ function montarAej(banco: Banco, config: ConfigRepP, emp: Empregador, inicio: st
   const comPonto = funcionarios.filter((f) => registros.some((r) => r.funcionarioId === f.id))
   const fuso = dataHoraPortaria(new Date()).slice(19)
   const marcacoes: MarcacaoAej[] = []
+  // Entrada, saída e sequência seguem o turno (a saída da madrugada fecha o turno da véspera);
+  // a data e a hora de cada marcação são sempre as reais.
+  const jornadas = colecao(banco, 'jornadas') as unknown as Jornada[]
+  const papelNoTurno = new Map<string, { tipo: 'E' | 'S'; sequencia: number }>()
+  for (const f of comPonto) {
+    const doFuncionario = colecao(banco, 'registrosPonto')
+      .filter((r) => r.funcionarioId === f.id)
+      .map((r) => ({ data: String(r.data), batidas: (r.batidas as string[]) ?? [] }))
+    const turnos = marcacoesPorTurno(doFuncionario, jornadas.find((j) => j.id === f.jornadaId) ?? null, somarDias(inicio, -1), somarDias(fim, 1))
+    for (const turno of turnos.values()) {
+      turno.forEach((m, i) => papelNoTurno.set(`${f.id} ${m.data} ${m.hora}`, { tipo: i % 2 === 0 ? 'E' : 'S', sequencia: Math.floor(i / 2) + 1 }))
+    }
+  }
   for (const r of [...registros].sort((a, b) => String(a.data).localeCompare(String(b.data)))) {
     const funcionario = funcionarios.find((f) => f.id === r.funcionarioId)
     if (!funcionario) continue
@@ -359,8 +374,7 @@ function montarAej(banco: Banco, config: ConfigRepP, emp: Empregador, inicio: st
       marcacoes.push({
         funcionarioId: String(funcionario.id),
         dataHora: `${r.data}T${hora}:00${fuso}`,
-        tipo: i % 2 === 0 ? 'E' : 'S',
-        sequencia: Math.floor(i / 2) + 1,
+        ...(papelNoTurno.get(`${funcionario.id} ${r.data} ${hora}`) ?? { tipo: i % 2 === 0 ? 'E' : 'S', sequencia: Math.floor(i / 2) + 1 }),
         fonte: originais.includes(hora) && !incluida ? 'O' : 'I',
         codigoHorario,
         motivo: incluida?.motivo ?? '',

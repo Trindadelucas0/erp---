@@ -63,6 +63,7 @@ import {
   type AjustePonto,
   type RegistroPonto,
 } from '@/lib/rh/ponto'
+import { marcacoesPorTurno, somarDias } from '@/lib/rh/turnos'
 import { alterarBanco, colecao, hashSenha, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { contasDaPessoa, gravarContasDaPessoa, type ContaBancariaPessoa } from '@/lib/servidor/contas-pessoa'
 import { comissaoDoFuncionario } from '@/lib/servidor/vendas-gestao'
@@ -98,6 +99,11 @@ function calendarioDoAno(banco: Banco, ano: number): CalendarioAno {
 export function feriadosFolgaDoMes(banco: Banco, competencia: string): string[] {
   const ano = Number(competencia.slice(0, 4))
   return datasDeFolga(feriadosDoAno(ano, calendarioDoAno(banco, ano))).filter((d) => d.startsWith(competencia))
+}
+
+function jornadaDoFuncionario(banco: Banco, funcionarioId: string): Jornada | null {
+  const f = colecao(banco, 'funcionarios').find((x) => x.id === funcionarioId)
+  return (colecao(banco, 'jornadas') as unknown as Jornada[]).find((j) => j.id === f?.jornadaId) ?? null
 }
 
 /** Feriados de folga entre duas datas (vários anos), para contar as faltas do período aquisitivo. */
@@ -519,11 +525,12 @@ export async function tratarPessoas(
         return null
       }
       // Folha fechada: o ponto do mês não muda enquanto o contracheque não for reaberto.
-      const competencia = data.slice(0, 7)
-      if (colecao(banco, 'contracheques').some((c) => c.funcionarioId === funcionarioId && c.competencia === competencia && c.status === 'fechado')) {
+      const folhaFechada = (competencia: string) => {
+        if (!colecao(banco, 'contracheques').some((c) => c.funcionarioId === funcionarioId && c.competencia === competencia && c.status === 'fechado')) return false
         mensagemErro = `O contracheque de ${competencia.split('-').reverse().join('/')} deste funcionário está fechado. Reabra o contracheque em Pessoas › Contra cheques antes de ajustar o ponto.`
-        return null
+        return true
       }
+      if (folhaFechada(data.slice(0, 7))) return null
       const registros = colecao(banco, 'registrosPonto')
       let r = registros.find((x) => x.funcionarioId === funcionarioId && x.data === data)
       const atuais = ordenarBatidas((r?.batidas as string[]) ?? [])
@@ -543,6 +550,16 @@ export async function tratarPessoas(
       if (!motivo) {
         mensagemErro = 'Informe o motivo do ajuste (fica registrado no histórico do ponto).'
         return null
+      }
+      // A saída da madrugada do dia 1 é do turno do dia 30: também não muda uma folha vizinha já fechada.
+      const vizinhos = [somarDias(data, -1), somarDias(data, 1)].filter((d) => d.slice(0, 7) !== data.slice(0, 7))
+      if (vizinhos.length && mudancas.length) {
+        const jornada = jornadaDoFuncionario(banco, funcionarioId)
+        const doFuncionario = registros
+          .filter((x) => x.funcionarioId === funcionarioId && x.data !== data)
+          .map((x) => ({ data: String(x.data), batidas: (x.batidas as string[]) ?? [] }))
+        const turnoCom = (batidas: string[], dia: string) => JSON.stringify(marcacoesPorTurno([...doFuncionario, { data, batidas }], jornada, dia, dia).get(dia))
+        if (vizinhos.some((d) => turnoCom(atuais, d) !== turnoCom(desejadas, d) && folhaFechada(d.slice(0, 7)))) return null
       }
       if (!r) {
         r = { id: novoId(), funcionarioId, data, batidas: [], originais: [], nsr: {}, ajustes: [], abono: null, observacao: null }
@@ -821,7 +838,7 @@ export async function tratarPessoas(
           ? apurarMes(
               competencia,
               registros
-                .filter((r) => r.funcionarioId === f.id && String(r.data).startsWith(competencia))
+                .filter((r) => r.funcionarioId === f.id)
                 .map((r) => ({ data: String(r.data), batidas: (r.batidas as string[]) ?? [], abono: (r.abono as RegistroPonto['abono']) ?? null })),
               jornada,
               { hoje, admissao, desligamento, feriadosFolga: feriadosFolgaDoMes(banco, competencia), ferias: ferias.filter((p) => p.funcionarioId === f.id) }

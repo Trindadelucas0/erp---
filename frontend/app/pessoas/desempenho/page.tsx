@@ -174,7 +174,7 @@ function ConteudoDesempenho() {
         const cargo = cargos.itens.find((c) => c.id === f.cargoId)
         const jornada = jornadas.itens.find((j) => j.id === f.jornadaId) ?? null
         const apuracao = jornada
-          ? apurarMes(competencia, registros.itens.filter((r) => r.funcionarioId === f.id && r.data.startsWith(competencia)), jornada, {
+          ? apurarMes(competencia, registros.itens.filter((r) => r.funcionarioId === f.id), jornada, {
               hoje,
               admissao: f.dataAdmissao,
               desligamento: f.dataDesligamento,

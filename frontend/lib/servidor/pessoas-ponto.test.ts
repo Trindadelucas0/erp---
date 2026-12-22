@@ -15,6 +15,7 @@ vi.mock('@/lib/servidor/banco-json', async (original) => {
 import { JORNADA_VAZIA, diaDaSemana } from '@/lib/rh/jornadas'
 import { diasDaCompetencia } from '@/lib/rh/ponto'
 import { tratarPessoas } from '@/lib/servidor/pessoas'
+import { registrarMarcacao, tratarPontoRep } from '@/lib/servidor/ponto-rep'
 
 type Corpo = Record<string, unknown>
 const RH = { id: 'rh', nome: 'Pessoa do RH' } as unknown as Registro
@@ -67,5 +68,79 @@ describe('férias (itens 3 e 4)', () => {
     // null = passou nas regras e segue para a gravação genérica.
     expect(r.corpo).toEqual({})
     expect(r.passou).toBe(true)
+  })
+})
+describe('turno que passa da meia-noite (item 5)', () => {
+  const NOTURNA = {
+    ...JORNADA_VAZIA,
+    id: 'j2',
+    nome: 'Noite',
+    compensacao: 'hora_extra',
+    periodos: [
+      { tipo: 'trabalho', nome: '', inicio: '22:00', fim: '02:00' },
+      { tipo: 'intervalo', nome: '', inicio: '02:00', fim: '03:00' },
+      { tipo: 'trabalho', nome: '', inicio: '03:00', fim: '06:00' },
+    ],
+  }
+  const doisDigitos = (n: number) => String(n).padStart(2, '0')
+  const bater = (iso: string) => {
+    vi.setSystemTime(new Date(iso))
+    const r = registrarMarcacao(memoria.banco as Banco, colecao('funcionarios')[0] as Registro, { coletor: '02', metodo: 'senha' })
+    expect('erro' in r).toBe(false)
+  }
+  /** Todas as noites de segunda a sexta de setembro/2026, batidas no registrador de verdade. */
+  function baterSetembro() {
+    agoraE('2026-09-01T21:00:00')
+    for (const d of diasDaCompetencia('2026-09').filter((x) => !['sab', 'dom'].includes(diaDaSemana(x)))) {
+      const amanha = new Date(`${d}T12:00:00`)
+      amanha.setDate(amanha.getDate() + 1)
+      const seguinte = `${amanha.getFullYear()}-${doisDigitos(amanha.getMonth() + 1)}-${doisDigitos(amanha.getDate())}`
+      for (const iso of [`${d}T22:00:00`, `${seguinte}T02:00:00`, `${seguinte}T03:00:00`, `${seguinte}T06:00:00`]) bater(iso)
+    }
+  }
+
+  beforeEach(() => {
+    colecao('jornadas').push(NOTURNA)
+    Object.assign(colecao('funcionarios')[0], { jornadaId: 'j2', dataAdmissao: '2026-09-01' })
+    Object.assign(memoria.banco, { empresas: [{ id: 'e1', cnpj: '11222333000181', razaoSocial: 'Empresa Teste' }], configRepP: { empresaId: 'e1' }, marcacoesRep: [], eventosRep: [] })
+    // Feriado de 7 de setembro trabalhado: fora do que este teste mede.
+    memoria.banco.calendarioFeriados = { 2026: { decisoes: { '2026-09-07': 'trabalha' }, locais: [] } }
+  })
+
+  it('contracheque: só o adicional noturno, sem extras, atrasos nem faltas inventados', async () => {
+    baterSetembro()
+    vi.setSystemTime(new Date('2026-10-05T10:00:00'))
+    const c = await gerar('2026-09')
+    expect(c.descontos.map((d) => d.descricao)).toEqual(['INSS'])
+    expect(c.proventos.map((p) => p.descricao)).toEqual(['Salário base', 'Adicional noturno 20%', 'DSR sobre extras, noturno e comissão'])
+    // A marcação gravada continua no dia e na hora reais.
+    expect(colecao('registrosPonto').find((x) => x.data === '2026-10-01')).toMatchObject({ batidas: ['02:00', '03:00', '06:00'] })
+    expect((await integridade()).problemas).toEqual([])
+  })
+
+  const integridade = async () => (await tratarPontoRep('GET', ['ponto', 'integridade'], new URLSearchParams(), {}, RH))!.corpo as { problemas: unknown[] }
+
+  it('AFD e AEJ: data e hora reais; no AEJ a madrugada sai como saída do turno, na sequência certa', async () => {
+    baterSetembro()
+    const arquivo = async (tipo: string) => {
+      const r = await tratarPontoRep('GET', ['ponto', tipo], new URLSearchParams({ inicio: '2026-09-02', fim: '2026-09-02' }), {}, RH)
+      return Buffer.from(String((r!.corpo as Corpo).conteudoBase64), 'base64').toString('latin1')
+    }
+    const afd = await arquivo('afd')
+    expect(afd.split('\r\n').filter((l) => l[9] === '7').map((l) => l.slice(10, 26))).toEqual(['2026-09-02T02:00', '2026-09-02T03:00', '2026-09-02T06:00', '2026-09-02T22:00'])
+    const aej = (await arquivo('aej')).split('\r\n').filter((l) => l.startsWith('05|')).map((l) => l.split('|'))
+    expect(aej.map((c) => `${c[2].slice(0, 16)} ${c[4]}${c[5]}`)).toEqual(['2026-09-02T02:00 S1', '2026-09-02T03:00 E2', '2026-09-02T06:00 S2', '2026-09-02T22:00 E1'])
+  })
+
+  it('ajuste da madrugada do dia 1 não muda o turno de um mês já fechado', async () => {
+    baterSetembro()
+    vi.setSystemTime(new Date('2026-10-05T10:00:00'))
+    colecao('contracheques').push({ id: 'cc9', funcionarioId: 'f1', competencia: '2026-09', status: 'fechado' })
+    const ajustar = (batidas: string[]) => chamar('POST', 'registros-ponto/ajustar', { funcionarioId: 'f1', data: '2026-10-01', batidas, motivo: 'teste' })
+    const recusado = await ajustar(['02:00', '03:00'])
+    expect(recusado.status).toBe(409)
+    expect(String(recusado.corpo.mensagem)).toMatch(/09\/2026/)
+    // A entrada da noite do dia 1 já é de outubro: pode.
+    expect((await ajustar(['02:00', '03:00', '06:00', '22:00'])).status).toBe(200)
   })
 })

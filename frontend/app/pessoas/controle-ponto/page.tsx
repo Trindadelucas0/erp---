@@ -48,6 +48,7 @@ import {
   type RegistroPonto,
   type TipoAbono,
 } from '@/lib/rh/ponto'
+import { jornadaPassaDaMeiaNoite, somarDias } from '@/lib/rh/turnos'
 import type { ProgramacaoFerias } from '@/lib/rh/ferias'
 import type { Funcionario } from '@/lib/funcionarios'
 import { PainelConfiguracaoPonto, PainelDigitais, PainelFiscalizacao, SoConsulta, useConfigPonto } from '@/components/pessoas/painel-portaria-671'
@@ -78,7 +79,7 @@ function situacaoDoDia(d: ApuracaoDia, hoje: string, tolerancia: number): { rotu
   if (d.foraDoContrato) return { rotulo: 'Fora do contrato', variante: 'inativo' }
   if (d.ferias) return { rotulo: 'Férias', variante: 'info' }
   if (d.futuro) return { rotulo: '—', variante: 'inativo' }
-  if (d.data === hoje && (d.incompleto || !d.batidas.length)) return { rotulo: 'Hoje — em andamento', variante: 'info' }
+  if (d.emAberto) return { rotulo: d.data === hoje ? 'Hoje — em andamento' : 'Turno em andamento', variante: 'info' }
   if (d.abonado) return { rotulo: 'Abonado', variante: 'sucesso' }
   if (d.falta) return { rotulo: 'Falta', variante: 'reprovado' }
   if (d.incompleto) return { rotulo: 'Marcação faltando', variante: 'pendente' }
@@ -90,9 +91,14 @@ function situacaoDoDia(d: ApuracaoDia, hoje: string, tolerancia: number): { rotu
   return { rotulo: 'OK', variante: 'sucesso' }
 }
 
+/** "22:00  02:00 (03/09)": a marcação feita em outro dia do calendário leva a data dela. */
+function textoMarcacoes(d: ApuracaoDia) {
+  return d.marcacoes.map((m) => (m.data === d.data ? m.hora : `${m.hora} (${dataBr(m.data).slice(0, 5)})`)).join('  ')
+}
+
 /** O dia precisa de ação do gestor? */
 function diaPendente(d: ApuracaoDia, hoje: string) {
-  if (d.foraDoContrato || d.futuro || d.data === hoje) return false
+  if (d.foraDoContrato || d.futuro || d.emAberto || d.data === hoje) return false
   return d.falta || d.incompleto || d.alertas.length > 0
 }
 
@@ -150,26 +156,19 @@ function ConteudoPonto() {
   )
 
   const apuracoes = useMemo(() => {
-    const mesAnterior = (() => {
-      const [a, m] = competencia.split('-').map(Number)
-      const d = new Date(Date.UTC(a, m - 1, 0))
-      return d.toISOString().slice(0, 10)
-    })()
     return new Map(
       ativos.map((f) => {
         const jornada = jornadas.itens.find((j) => j.id === f.jornadaId) ?? null
-        const doMes = registros.itens.filter((r) => r.funcionarioId === f.id && r.data.startsWith(competencia))
-        const ultimoDiaAnterior = registros.itens.find((r) => r.funcionarioId === f.id && r.data === mesAnterior)
-        const anteriores = ordenarBatidas(ultimoDiaAnterior?.batidas ?? [])
-        const apuracao = apurarMes(competencia, doMes, jornada, {
+        // Todos os registros da pessoa: o turno que passa da meia-noite no fim do mês termina no mês seguinte.
+        const doFuncionario = registros.itens.filter((r) => r.funcionarioId === f.id)
+        const apuracao = apurarMes(competencia, doFuncionario, jornada, {
           hoje,
           admissao: f.dataAdmissao,
           desligamento: f.dataDesligamento,
-          ultimaSaidaMesAnterior: anteriores.length % 2 === 0 ? anteriores[anteriores.length - 1] ?? null : null,
           feriadosFolga: feriadosDoMes.folgaNoMes,
           ferias: ferias.itens.filter((p) => p.funcionarioId === f.id),
         })
-        return [f.id, { jornada, apuracao, registrosDoMes: doMes }] as const
+        return [f.id, { jornada, apuracao, registros: doFuncionario }] as const
       })
     )
   }, [ativos, jornadas.itens, registros.itens, ferias.itens, competencia, hoje, feriadosDoMes.folgaNoMes])
@@ -203,6 +202,9 @@ function ConteudoPonto() {
   const detalhe = selecionado ? apuracoes.get(selecionado.id) : undefined
   const carregando = funcionarios.carregando || jornadas.carregando || registros.carregando || ferias.carregando
   const registroEdicao = edicao ? registros.itens.find((r) => r.funcionarioId === edicao.funcionario.id && r.data === edicao.data) : undefined
+  const jornadaEdicao = edicao ? apuracoes.get(edicao.funcionario.id)?.jornada ?? null : null
+  const turnoNoturno = jornadaPassaDaMeiaNoite(jornadaEdicao)
+  const diaSeguinte = edicao ? somarDias(edicao.data, 1) : ''
   const originais = registroEdicao?.originais ?? registroEdicao?.batidas ?? []
 
   function abrirDia(funcionario: Funcionario, data: string) {
@@ -367,7 +369,7 @@ function ConteudoPonto() {
                                 {dataBr(p.dia.data)} <span className="text-muted-foreground">{rotuloDia(p.dia.data)}</span>
                               </td>
                               <td className="px-2 py-2 font-medium">{p.funcionario.nome}</td>
-                              <td className="px-2 py-2 font-mono text-xs">{p.dia.batidas.join('  ') || '—'}</td>
+                              <td className="px-2 py-2 font-mono text-xs">{textoMarcacoes(p.dia) || '—'}</td>
                               <td className="px-2 py-2">
                                 <BadgeStatus variante={ROTULO_PENDENCIA[p.tipo].variante}>{ROTULO_PENDENCIA[p.tipo].rotulo}</BadgeStatus>
                                 {p.tipo !== 'falta' && <p className="mt-1 text-xs text-muted-foreground">{p.detalhe}</p>}
@@ -505,15 +507,15 @@ function ConteudoPonto() {
                       {detalhe.apuracao.dias.map((d) => {
                         const s = situacaoDoDia(d, hoje, detalhe.jornada?.toleranciaMinutos ?? 0)
                         const editavel = !d.foraDoContrato && d.data <= hoje
-                        const registro = detalhe.registrosDoMes.find((r) => r.data === d.data)
-                        const ajustado = (registro?.ajustes?.length ?? 0) > 0
+                        const diasDoTurno = [d.data, ...d.marcacoes.map((m) => m.data)]
+                        const ajustado = detalhe.registros.some((r) => diasDoTurno.includes(r.data) && (r.ajustes?.length ?? 0) > 0)
                         return (
                           <tr key={d.data} className={cn('border-b border-border align-top last:border-0', !editavel && 'text-muted-foreground')}>
                             <td className="whitespace-nowrap px-2 py-2">
                               {dataBr(d.data)} <span className="text-muted-foreground">{rotuloDia(d.data)}</span>
                             </td>
                             <td className="px-2 py-2 font-mono text-xs">
-                              {d.batidas.length ? d.batidas.join('  ') : '—'}
+                              {textoMarcacoes(d) || '—'}
                               {ajustado && <span className="ml-2 font-sans text-amber-700 dark:text-amber-400">(ajustado)</span>}
                             </td>
                             <td className="px-2 py-2">{d.previsto ? formatarMinutos(d.previsto) : '—'}</td>
@@ -593,6 +595,17 @@ function ConteudoPonto() {
         <form id="form-ajuste-ponto" onSubmit={salvarDia} noValidate className="space-y-4">
           {erroEdicao && <Aviso tipo="erro">{erroEdicao}</Aviso>}
           {!podeTratar && <SoConsulta>ajustar marcações nem abonar faltas</SoConsulta>}
+          {edicao && turnoNoturno && (
+            <Aviso>
+              Esta jornada passa da meia-noite. Aqui aparecem as marcações feitas em {dataBr(edicao.data)}, inclusive a saída da madrugada do turno anterior.
+              A saída do turno que começou em {dataBr(edicao.data)} fica no dia {dataBr(diaSeguinte)}.
+              {diaSeguinte <= hoje && (
+                <Button type="button" variant="outline" size="sm" className="mt-2 block" name="abrir-dia-seguinte" disabled={salvando} onClick={() => abrirDia(edicao.funcionario, diaSeguinte)}>
+                  Abrir o dia {dataBr(diaSeguinte)}
+                </Button>
+              )}
+            </Aviso>
+          )}
           <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-2 rounded-md border border-border bg-muted/30 p-3 text-sm">
               <p className="font-medium">Marcações originais (registrador)</p>
@@ -626,7 +639,7 @@ function ConteudoPonto() {
             <fieldset className="space-y-2" disabled={!pode.marcacao}>
               <legend className="text-sm font-medium">Marcações que valem</legend>
               {pode.marcacao ? (
-                <p className="text-xs text-muted-foreground">Ordem: entrada, saída para intervalo, volta, saída. Remover uma marcação original a desconsidera (não apaga).</p>
+                <p className="text-xs text-muted-foreground">{turnoNoturno ? 'Todas as marcações deste dia do calendário, em ordem de hora.' : 'Ordem: entrada, saída para intervalo, volta, saída.'} Remover uma marcação original a desconsidera (não apaga).</p>
               ) : (
                 podeTratar && <SoConsulta>incluir nem desconsiderar marcação</SoConsulta>
               )}
@@ -635,7 +648,7 @@ function ConteudoPonto() {
                 <div key={i} className="flex items-end gap-2">
                   <div className="space-y-1.5">
                     <label htmlFor={`batida-${i}`} className="block text-sm font-medium">
-                      {i % 2 === 0 ? 'Entrada' : 'Saída'} {Math.floor(i / 2) + 1}
+                      {turnoNoturno ? `Marcação ${i + 1}` : `${i % 2 === 0 ? 'Entrada' : 'Saída'} ${Math.floor(i / 2) + 1}`}
                     </label>
                     <input id={`batida-${i}`} name={`batida-${i}`} type="time" value={b} onChange={(e) => setBatidasForm((l) => l.map((x, idx) => (idx === i ? e.target.value : x)))} className={cn(classesCampo, 'w-36')} />
                   </div>

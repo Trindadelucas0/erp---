@@ -11,6 +11,7 @@
  */
 import { apurarMes, type PeriodoFerias, type RegistroPonto } from './ponto'
 import type { Jornada } from './jornadas'
+import { somarDias } from './turnos'
 
 export type ProgramacaoFerias = {
   id: string
@@ -83,18 +84,12 @@ export function faltasNoPeriodo(
   let competencia = desde.slice(0, 7)
   const ultima = (fim < opcoes.hoje ? fim : opcoes.hoje).slice(0, 7)
   while (competencia <= ultima) {
-    const doMes = registros.filter((r) => r.data.startsWith(competencia))
-    const apuracao = apurarMes(competencia, doMes, jornada, opcoes)
+    const apuracao = apurarMes(competencia, registros, jornada, opcoes)
     faltas += apuracao.dias.filter((d) => d.falta && d.data >= desde && d.data <= fim).length
     const [a, m] = competencia.split('-').map(Number)
     competencia = m === 12 ? `${a + 1}-01` : `${a}-${String(m + 1).padStart(2, '0')}`
   }
   return faltas
-}
-
-function somarDias(iso: string, dias: number): string {
-  const [a, m, d] = iso.slice(0, 10).split('-').map(Number)
-  return new Date(Date.UTC(a, m - 1, d + dias)).toISOString().slice(0, 10)
 }
 
 function somarAnos(iso: string, anos: number): string {

@@ -9,15 +9,17 @@
  *  - alertas: intervalo intrajornada (art. 71), descanso de 11h entre jornadas (art. 66)
  *    e mais de 2h extras no dia (art. 59);
  *  - trabalho entre 22h e 5h é noturno (art. 73) e trabalho em dia de folga é extra a 100%.
+ *
+ * O dia da apuração é o do turno: a saída da madrugada conta no dia em que o turno começou (ver turnos.ts).
  */
 import {
   diaDaSemana,
-  duracaoPeriodo,
   entradaPrevista,
   minutosDaHora,
   minutosPrevistosNoDia,
   type Jornada,
 } from './jornadas'
+import { jornadaPassaDaMeiaNoite, marcacoesPorTurno, somarDias, type MarcacaoTurno } from './turnos'
 
 export type TipoAjustePonto = 'inclusao' | 'desconsiderada'
 
@@ -50,8 +52,12 @@ export type RegistroPonto = {
 }
 
 export type ApuracaoDia = {
+  /** Dia em que o turno começou. */
   data: string
+  /** Horas do turno, na ordem em que aconteceram (depois da meia-noite vêm no fim). */
   batidas: string[]
+  /** As mesmas marcações, com o dia em que cada uma foi feita. */
+  marcacoes: MarcacaoTurno[]
   previsto: number
   trabalhado: number
   saldo: number
@@ -59,6 +65,8 @@ export type ApuracaoDia = {
   falta: boolean
   incompleto: boolean
   futuro: boolean
+  /** Turno que ainda não terminou (hoje, ou o que começou ontem e passa da meia-noite): não é falta nem débito. */
+  emAberto: boolean
   foraDoContrato: boolean
   /** Falta ou atraso justificado (não desconta). */
   abonado: boolean
@@ -149,39 +157,48 @@ const FIM_NOTURNO = 5 * 60
 
 /** Minutos de relógio entre 22h e 5h dentro dos pares de marcação. */
 export function minutosNoturnos(batidas: string[]): number {
-  const b = ordenarBatidas(batidas)
+  return somarNoturno(ordenarBatidas(batidas).map(minutosDaHora))
+}
+
+// Daqui para baixo as contas usam minutos em sequência (passam de 1440 depois da meia-noite, ver turnos.ts).
+
+function somarNoturno(minutos: number[]): number {
   let total = 0
-  for (let i = 0; i + 1 < b.length; i += 2) {
-    const inicio = minutosDaHora(b[i])
-    const duracao = duracaoPeriodo(b[i], b[i + 1])
-    for (let m = 0; m < duracao; m++) {
-      const relogio = (inicio + m) % 1440
+  for (let i = 0; i + 1 < minutos.length; i += 2) {
+    for (let m = minutos[i]; m < minutos[i + 1]; m++) {
+      const relogio = ((m % 1440) + 1440) % 1440
       if (relogio >= INICIO_NOTURNO || relogio < FIM_NOTURNO) total++
     }
   }
   return total
 }
 
+function somarTrabalhado(minutos: number[]): number {
+  let total = 0
+  for (let i = 0; i + 1 < minutos.length; i += 2) total += minutos[i + 1] - minutos[i]
+  return total
+}
+
 /** Maior intervalo entre um par de marcações e o seguinte. */
-function maiorIntervalo(batidas: string[]): number {
-  const b = ordenarBatidas(batidas)
+function maiorIntervalo(minutos: number[]): number {
   let maior = 0
-  for (let i = 1; i + 1 < b.length; i += 2) maior = Math.max(maior, duracaoPeriodo(b[i], b[i + 1]))
+  for (let i = 1; i + 1 < minutos.length; i += 2) maior = Math.max(maior, minutos[i + 1] - minutos[i])
   return maior
 }
 
-function alertasDoDia(batidas: string[], trabalhado: number, saldo: number, ultimaSaidaAnterior: string | null): string[] {
+/** `ultimaSaidaAnterior`: minuto da saída do turno de ontem, contado desde a 00:00 de ontem. */
+function alertasDoDia(minutos: number[], trabalhado: number, saldo: number, ultimaSaidaAnterior: number | null): string[] {
   const alertas: string[] = []
-  if (batidas.length >= 2 && batidas.length % 2 === 0) {
-    const intervalo = maiorIntervalo(batidas)
+  if (minutos.length >= 2 && minutos.length % 2 === 0) {
+    const intervalo = maiorIntervalo(minutos)
     if (trabalhado > 6 * 60 && intervalo < 60) alertas.push('Intervalo menor que 1h em jornada acima de 6h (art. 71 da CLT).')
     else if (trabalhado > 4 * 60 && trabalhado <= 6 * 60 && intervalo < 15) {
       alertas.push('Intervalo menor que 15 min em jornada de 4h a 6h (art. 71 §1º da CLT).')
     }
   }
   if (saldo > 120) alertas.push('Mais de 2h extras no dia (art. 59 da CLT).')
-  if (ultimaSaidaAnterior && batidas.length) {
-    const descanso = 1440 - minutosDaHora(ultimaSaidaAnterior) + minutosDaHora(batidas[0])
+  if (ultimaSaidaAnterior != null && minutos.length) {
+    const descanso = 1440 - ultimaSaidaAnterior + minutos[0]
     if (descanso < 11 * 60) alertas.push('Descanso entre jornadas menor que 11h (art. 66 da CLT).')
   }
   return alertas
@@ -195,10 +212,7 @@ export function ordenarBatidas(batidas: string[]): string[] {
 
 /** Soma dos pares entrada/saída. Batida sem par fica de fora. */
 export function minutosTrabalhados(batidas: string[]): number {
-  const b = ordenarBatidas(batidas)
-  let total = 0
-  for (let i = 0; i + 1 < b.length; i += 2) total += duracaoPeriodo(b[i], b[i + 1])
-  return total
+  return somarTrabalhado(ordenarBatidas(batidas).map(minutosDaHora))
 }
 
 export function diasDaCompetencia(competencia: string): string[] {
@@ -211,11 +225,13 @@ type JornadaApuracao = Pick<Jornada, 'periodos' | 'dias' | 'toleranciaMinutos'> 
 
 export function apurarDia(
   data: string,
-  registro: Pick<RegistroPonto, 'batidas' | 'abono'> | undefined,
+  turno: { marcacoes: MarcacaoTurno[]; abono?: RegistroPonto['abono'] },
   jornada: JornadaApuracao | null,
-  opcoes: { hoje: string; admissao?: string | null; desligamento?: string | null; ultimaSaidaAnterior?: string | null; feriado?: boolean; ferias?: boolean }
+  opcoes: { hoje: string; admissao?: string | null; desligamento?: string | null; ultimaSaidaAnterior?: number | null; feriado?: boolean; ferias?: boolean }
 ): ApuracaoDia {
-  const batidas = ordenarBatidas(registro?.batidas ?? [])
+  const { marcacoes, abono } = turno
+  const batidas = marcacoes.map((m) => m.hora)
+  const minutos = marcacoes.map((m) => m.minuto)
   const foraDoContrato =
     (!!opcoes.admissao && data < opcoes.admissao) || (!!opcoes.desligamento && data > opcoes.desligamento)
   const futuro = data > opcoes.hoje
@@ -226,38 +242,43 @@ export function apurarDia(
   const ferias = !!opcoes.ferias && !foraDoContrato && !batidas.length
   const marcouNasFerias = !!opcoes.ferias && !foraDoContrato && batidas.length > 0
   const previsto = jornada && !foraDoContrato && !feriado && !ferias ? minutosPrevistosNoDia(jornada, data) : 0
-  const trabalhado = minutosTrabalhados(batidas)
+  const trabalhado = somarTrabalhado(minutos)
   const entrada = jornada ? entradaPrevista(jornada) : null
   const tolerancia = jornada?.toleranciaMinutos ?? 0
   const atrasoBruto =
-    entrada && batidas.length && previsto > 0 ? minutosDaHora(batidas[0]) - minutosDaHora(entrada) : 0
+    entrada && batidas.length && previsto > 0 ? minutos[0] - minutosDaHora(entrada) : 0
   const incompleto = batidas.length % 2 === 1
-  const abonado = !!registro?.abono && previsto > 0
+  const abonado = !!abono && previsto > 0
   // Hoje o dia ainda não acabou: não é falta e só entra no saldo com as batidas completas.
-  const hojeEmAberto = data === opcoes.hoje && (batidas.length === 0 || incompleto)
-  const contaSaldo = !futuro && !foraDoContrato && !hojeEmAberto
+  // O turno que começou ontem e passa da meia-noite pode estar acontecendo agora.
+  const emAberto =
+    (data === opcoes.hoje && (batidas.length === 0 || incompleto)) ||
+    (incompleto && data === somarDias(opcoes.hoje, -1) && jornadaPassaDaMeiaNoite(jornada))
+  const contaSaldo = !futuro && !foraDoContrato && !emAberto
   // Abonado: o que faltou não desconta; o que passou do previsto continua extra.
   const saldoBruto = contaSaldo ? trabalhado - previsto : 0
   const saldo = abonado ? Math.max(0, saldoBruto) : saldoBruto
   return {
     data,
     batidas,
-    previsto: hojeEmAberto ? 0 : previsto,
+    marcacoes,
+    previsto: emAberto ? 0 : previsto,
     trabalhado,
     saldo,
     atraso: !abonado && atrasoBruto > tolerancia ? atrasoBruto : 0,
     falta: !abonado && contaSaldo && previsto > 0 && batidas.length === 0,
     incompleto,
     futuro,
+    emAberto,
     foraDoContrato,
     abonado,
     trabalhoEmFolga: contaSaldo && previsto === 0 && trabalhado > 0,
     feriado,
     ferias,
-    noturno: minutosNoturnos(batidas),
+    noturno: somarNoturno(minutos),
     alertas: [
       ...(marcouNasFerias ? [ALERTA_MARCACAO_NAS_FERIAS] : []),
-      ...(contaSaldo && !incompleto ? alertasDoDia(batidas, trabalhado, saldo, opcoes.ultimaSaidaAnterior ?? null) : []),
+      ...(contaSaldo && !incompleto ? alertasDoDia(minutos, trabalhado, saldo, opcoes.ultimaSaidaAnterior ?? null) : []),
     ],
   }
 }
@@ -269,8 +290,7 @@ export type PeriodoFerias = { inicio: string; dias: number }
 export function estaDeFerias(data: string, ferias: readonly PeriodoFerias[]): boolean {
   return ferias.some((f) => {
     if (!f.inicio || data < f.inicio) return false
-    const [a, m, d] = f.inicio.slice(0, 10).split('-').map(Number)
-    return data < new Date(Date.UTC(a, m - 1, d + (Number(f.dias) || 0))).toISOString().slice(0, 10)
+    return data < somarDias(f.inicio, Number(f.dias) || 0)
   })
 }
 
@@ -283,6 +303,10 @@ function semanaDe(data: string): string {
   return dia.toISOString().slice(0, 10)
 }
 
+/**
+ * Apura o mês. Passe todos os registros do funcionário (ou ao menos os dias vizinhos ao mês): o turno
+ * que passa da meia-noite no último dia termina no mês seguinte.
+ */
 export function apurarMes(
   competencia: string,
   registros: Pick<RegistroPonto, 'data' | 'batidas' | 'abono'>[],
@@ -291,21 +315,25 @@ export function apurarMes(
     hoje: string
     admissao?: string | null
     desligamento?: string | null
-    ultimaSaidaMesAnterior?: string | null
     /** Datas de feriado em que a empresa não trabalha (Pessoas › Feriados). */
     feriadosFolga?: readonly string[]
     /** Férias programadas do funcionário (Pessoas › Férias): os dias não são previstos nem viram falta. */
     ferias?: readonly PeriodoFerias[]
   }
 ): ApuracaoMes {
-  const porData = new Map(registros.map((r) => [r.data.slice(0, 10), r]))
+  const datas = diasDaCompetencia(competencia)
+  const vespera = somarDias(datas[0], -1)
+  const abonos = new Map(registros.map((r) => [r.data.slice(0, 10), r.abono]))
+  const turnos = marcacoesPorTurno(registros, jornada, vespera, datas[datas.length - 1])
   const tolerancia = jornada?.toleranciaMinutos ?? 0
   const feriados = new Set(opcoes.feriadosFolga ?? [])
   const { ferias = [], ...opcoesDoDia } = opcoes
-  let ultimaSaida: string | null = opcoes.ultimaSaidaMesAnterior ?? null
-  const dias = diasDaCompetencia(competencia).map((d) => {
-    const dia = apurarDia(d, porData.get(d), jornada, { ...opcoesDoDia, ultimaSaidaAnterior: ultimaSaida, feriado: feriados.has(d), ferias: estaDeFerias(d, ferias) })
-    ultimaSaida = dia.batidas.length && !dia.incompleto ? dia.batidas[dia.batidas.length - 1] : null
+  const saidaDo = (m: MarcacaoTurno[]) => (m.length && m.length % 2 === 0 ? m[m.length - 1].minuto : null)
+  let ultimaSaida = saidaDo(turnos.get(vespera) ?? [])
+  const dias = datas.map((d) => {
+    const marcacoes = turnos.get(d) ?? []
+    const dia = apurarDia(d, { marcacoes, abono: abonos.get(d) }, jornada, { ...opcoesDoDia, ultimaSaidaAnterior: ultimaSaida, feriado: feriados.has(d), ferias: estaDeFerias(d, ferias) })
+    ultimaSaida = saidaDo(marcacoes)
     return dia
   })
   const resumo: ApuracaoMes = {
