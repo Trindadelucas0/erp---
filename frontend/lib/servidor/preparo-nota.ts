@@ -49,7 +49,9 @@ export function pendenciasDaNota(banco: Banco, r: Registro): PendenciaDaNota[] {
     if (conversoes) lista.push({ tipo: 'conversao', texto: plural(conversoes, 'unidade a converter', 'unidades a converter'), acao: 'Informar conversão' })
   }
   if (pagamentoParaConferir(r)) lista.push({ tipo: 'pagamento', texto: 'Nota diz "sem pagamento"', acao: 'Conferir pagamento' })
-  if (faltaVencimento(banco, r)) lista.push({ tipo: 'vencimento', texto: 'Sem vencimento', acao: 'Informar vencimento' })
+  if (faltaVencimento(banco, r)) {
+    lista.push(parcelasDaNota(banco, r).fonte === 'sem_prazo' ? { tipo: 'vencimento', texto: 'Falta informar as parcelas', acao: 'Informar parcelas' } : { tipo: 'vencimento', texto: 'Sem vencimento', acao: 'Informar vencimento' })
+  }
   return lista
 }
 

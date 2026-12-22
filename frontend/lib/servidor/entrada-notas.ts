@@ -30,6 +30,7 @@ import {
   concluirConferencia,
   achadosDaNegociacao,
   definirDestino,
+  definirParcelas,
   definirVencimentos,
   desistirDevolucao,
   divergencias,
@@ -51,6 +52,7 @@ import {
   pagamentoParaConferir,
   avisoDasParcelas,
   parcelasDaNota,
+  parcelasEditaveis,
   pedidosAbertosDoFornecedor,
   recontar,
   resolverPendencia,
@@ -59,6 +61,7 @@ import {
 } from '@/lib/servidor/recebimento-compras'
 import { cteDaNota, exigirMotivoSemCte, faltaCte, freteNaNota } from '@/lib/servidor/frete-cte'
 import { destinoDaNota, ehDestino } from '@/lib/servidor/destino-nota'
+import { pagamentoPeloCfop } from '@/lib/servidor/pagamento-cfop'
 import { cadastrarFornecedoresDasNotas, confirmarDestinos, criarProdutoDoItem, filaDaNota, guardasAbertas, painelDeNotas, pendenciasDaNota } from '@/lib/servidor/preparo-nota'
 import { compararCodigoPlano, planoEhDespesa, planoEhSubgrupo, type PlanoCatalogo } from '@/lib/plano-financeiro'
 import { numeroRecebido } from '@/lib/numero-brasileiro'
@@ -240,7 +243,7 @@ function analise(banco: Banco, r: Registro) {
   // Preço e itens da nota contra o pedido de compra: aviso, não trava a entrada.
   const achados = achadosDaNegociacao(banco, r)
   const dePreco = achados.filter((a) => a.categoria === 'preco')
-  const semPagamento = notaSemPagamento(r) && !r.recorrenciaFinanceiraId ? ['O fornecedor marcou a nota como "sem pagamento" (brinde ou bonificação): a entrada não cria conta a pagar. Se houver cobrança, lance em Contas a pagar.'] : []
+  const semPagamento = notaSemPagamento(r) && !r.recorrenciaFinanceiraId ? [pagamentoPeloCfop(r).tipo === 'bonificacao' ? 'O CFOP da nota é de bonificação: a entrada não cria conta a pagar.' : 'O fornecedor marcou a nota como "sem pagamento": a entrada não cria conta a pagar. Se houver cobrança, lance em Contas a pagar.'] : []
   const encerrada = r.status === 'concluido' || r.status === 'cancelado'
   const canceladaNaSefaz = r.canceladaNaSefazEm && r.status !== 'vinculo'
     ? [r.status === 'concluido' ? 'O fornecedor cancelou esta nota na SEFAZ depois da entrada. Confira o estoque e as contas a pagar geradas por ela.' : AVISO_CANCELADA_NA_SEFAZ]
@@ -326,6 +329,8 @@ function paraDetalhe(banco: Banco, r: Registro) {
     semPagamento: notaSemPagamento(r),
     declaradaSemPagamento: declaradaSemPagamento(r),
     avisoParcelas: avisoDasParcelas(r),
+    pagamentoPeloCfop: pagamentoPeloCfop(r),
+    parcelasEditaveis: parcelasEditaveis(banco, r),
     semEstoque: (r.semEstoque as string) ?? null,
     guardasAbertas: guardasAbertas(banco, r),
     pedidoCompraNumero: r.pedidoCompraNumero != null ? String(r.pedidoCompraNumero) : null,
@@ -934,6 +939,9 @@ function tratarNota(banco: Banco, metodo: string, segmentos: string[], params: U
     }
     case 'definir-vencimentos':
       definirVencimentos(banco, r, corpo, usuario)
+      break
+    case 'definir-parcelas':
+      definirParcelas(banco, r, corpo, usuario)
       break
     case 'voltar-etapa':
       if (r.status !== 'vinculo') throw falha('A nota já foi liberada para contagem: não dá mais para voltar à análise.', 409)

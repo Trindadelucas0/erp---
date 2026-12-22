@@ -4,6 +4,7 @@
 import { useState, type ReactNode } from 'react'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
 import type { ExecutarNaNota, NotaAberta } from '@/components/entrada-notas/tipos-da-nota'
+import { ParcelasAPagar } from '@/components/entrada-notas/parcelas-a-pagar'
 import { VencimentosDaNota } from '@/components/entrada-notas/vencimentos-da-nota'
 import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { Button } from '@/components/ui/button'
@@ -90,7 +91,22 @@ export function PrepararNota({ nota, ocupado, executar, irPara, aoRecusar }: Pro
 
 type Parte = Pick<Props, 'nota' | 'ocupado' | 'executar'>
 
+/** Nota sem duplicatas: datas e valores são digitados. Com duplicatas sem data: só falta a data. */
 export function Vencimentos({ nota, ocupado, executar }: Parte) {
+  if (nota.parcelasEditaveis) {
+    return (
+      <ParcelasAPagar
+        key={JSON.stringify(nota.parcelasEntrada)}
+        parcelas={nota.parcelasEntrada}
+        total={nota.valorTotal}
+        emissao={nota.dataEmissao}
+        explicacao={nota.pagamentoPeloCfop.tipo === 'venda' && nota.declaradaSemPagamento ? 'O fornecedor escreveu "sem pagamento", mas o CFOP é de venda, e toda venda tem pagamento.' : undefined}
+        comBonificacao={nota.pagamentoPeloCfop.comBonificacao}
+        ocupado={ocupado}
+        aoSalvar={async (parcelas) => !(await executar('/definir-parcelas', { parcelas }, 'Parcelas salvas.'))}
+      />
+    )
+  }
   return (
     <VencimentosDaNota
       parcelas={nota.parcelasEntrada}
@@ -108,7 +124,7 @@ export function PagamentoParaConferir({ ocupado, nota, executar }: Parte) {
         O fornecedor escreveu &quot;sem pagamento&quot; na nota, mas ela vale {moeda(nota.valorTotal)}. Se houver cobrança e ninguém avisar, a conta não aparece em Contas a pagar.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button type="button" size="lg" name="ha-pagamento" disabled={ocupado} onClick={() => void executar('/confirmar-pagamento', { haPagamento: true }, 'Certo: informe agora o vencimento.')}>
+        <Button type="button" size="lg" name="ha-pagamento" disabled={ocupado} onClick={() => void executar('/confirmar-pagamento', { haPagamento: true }, 'Certo: informe agora as parcelas.')}>
           Há pagamento combinado
         </Button>
         <Button type="button" size="lg" variant="outline" name="nada-a-pagar" disabled={ocupado} onClick={() => void executar('/confirmar-pagamento', { haPagamento: false }, 'Confirmado: esta nota não gera conta a pagar.')}>
@@ -121,7 +137,7 @@ export function PagamentoParaConferir({ ocupado, nota, executar }: Parte) {
 
 /** Clicou na resposta errada, ou a nota de valor baixo tem cobrança: dá para mudar até a nota sair do preparo. */
 export function CorrigirPagamento({ ocupado, nota, executar }: Parte) {
-  if (nota.situacaoCompra !== 'vinculo' || !nota.declaradaSemPagamento || nota.pagamentoParaConferir) return null
+  if (nota.pagamentoPeloCfop.tipo !== 'outro' || nota.situacaoCompra !== 'vinculo' || !nota.declaradaSemPagamento || nota.pagamentoParaConferir) return null
   return (
     <CardPadrao titulo="Pagamento combinado">
       <p className="text-sm">
@@ -136,7 +152,7 @@ export function CorrigirPagamento({ ocupado, nota, executar }: Parte) {
         className="mt-3"
         name="corrigir-pagamento"
         disabled={ocupado}
-        onClick={() => void executar('/confirmar-pagamento', { haPagamento: nota.semPagamento }, nota.semPagamento ? 'Certo: informe agora o vencimento.' : 'Corrigido: esta nota não gera conta a pagar.')}
+        onClick={() => void executar('/confirmar-pagamento', { haPagamento: nota.semPagamento }, nota.semPagamento ? 'Certo: informe agora as parcelas.' : 'Corrigido: esta nota não gera conta a pagar.')}
       >
         {nota.semPagamento ? 'Há pagamento combinado' : 'Não há nada a pagar'}
       </Button>
@@ -173,7 +189,7 @@ function DestinoDaNota({ nota, ocupado, executar }: Parte) {
 /** O que vai para Contas a pagar, escrito antes de confirmar. */
 function contasPrevistas(nota: NotaAberta): string {
   const parcelas = nota.parcelasEntrada
-  if (nota.semPagamento || !parcelas.length) return 'Nenhuma conta a pagar: a nota não tem pagamento.'
+  if (nota.semPagamento || !parcelas.length) return `Nenhuma conta a pagar: ${nota.pagamentoPeloCfop.tipo === 'bonificacao' ? 'a nota é de bonificação' : 'a nota não tem pagamento'}.`
   const escrito = parcelas.map((p) => `${moeda(p.valor)} em ${dataBr(p.vencimento)}`).join('; ')
   return `${parcelas.length === 1 ? 'Nasce 1 conta a pagar' : `Nascem ${parcelas.length} contas a pagar`}: ${escrito}.`
 }

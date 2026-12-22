@@ -27,10 +27,12 @@
  * Fica de fora (etapas do backend completo): fiscal/CFOP, crédito de impostos no custo,
  * CT-e e preço de venda.
  */
+import { numeroRecebido } from '@/lib/numero-brasileiro'
 import { conversaoDaNota, fatorDaLinha, normalizarUnidade, type ConversaoDaNota } from '@/lib/embalagem-compra'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { planoEhDespesa, planoEhSubgrupo, type PlanoCatalogo } from '@/lib/plano-financeiro'
 import { destinoDaNota, ROTULO_DESTINO, type DestinoDaNota } from '@/lib/servidor/destino-nota'
+import { pagamentoPeloCfop } from '@/lib/servidor/pagamento-cfop'
 import { areaDoTipo } from '@/lib/servidor/caminho-wms'
 import { movimentar } from '@/lib/servidor/estoque'
 import { controlaEndereco, moverSaldo } from '@/lib/servidor/estoque-enderecos'
@@ -506,15 +508,19 @@ export function declaradaSemPagamento(r: Registro): boolean {
   return pagamentos.length > 0 && pagamentos.every((p) => p === '90') && !((r.duplicatas as unknown[] | undefined) ?? []).length
 }
 
-/** Vale o que a nota declarou, a não ser que alguém tenha dito que há o que pagar. */
-export const notaSemPagamento = (r: Registro) => !r.pagamentoCombinado && declaradaSemPagamento(r)
+/** Decide o CFOP: venda sempre tem pagamento e bonificação nunca. Nos outros, vale o que a nota declarou, a não ser que alguém tenha dito que há o que pagar. */
+export function notaSemPagamento(r: Registro): boolean {
+  const { tipo } = pagamentoPeloCfop(r)
+  if (tipo !== 'outro') return tipo === 'bonificacao'
+  return !r.pagamentoCombinado && declaradaSemPagamento(r)
+}
 
 /** Abaixo disso, "sem pagamento" costuma ser brinde ou amostra e não vale a pergunta. */
 const VALOR_QUE_PEDE_CONFERENCIA = 500
 
 /** A nota diz "sem pagamento", mas tem valor alto: alguém confirma, para não esquecer uma conta. */
 export const pagamentoParaConferir = (r: Registro) =>
-  notaSemPagamento(r) && !r.recorrenciaFinanceiraId && !r.semPagamentoConfirmadoPor && (Number(r.valorTotal) || 0) >= VALOR_QUE_PEDE_CONFERENCIA
+  pagamentoPeloCfop(r).tipo === 'outro' && notaSemPagamento(r) && !r.recorrenciaFinanceiraId && !r.semPagamentoConfirmadoPor && (Number(r.valorTotal) || 0) >= VALOR_QUE_PEDE_CONFERENCIA
 
 export function exigirPagamentoConferido(r: Registro) {
   if (pagamentoParaConferir(r)) throw new ErroRecebimentoCompra(`A NF ${r.numeroNota} diz "sem pagamento" e vale ${reais(Number(r.valorTotal) || 0)}. Confirme se não há nada a pagar antes de continuar.`, 409)
@@ -523,30 +529,39 @@ export function exigirPagamentoConferido(r: Registro) {
 /** Resposta de quem conferiu a nota "sem pagamento": não há nada a pagar, ou há pagamento combinado. Pode ser corrigida até a nota sair do preparo. */
 export function confirmarPagamento(r: Registro, corpo: Record<string, unknown>, usuario: Registro) {
   exigirStatus(r, ['vinculo'], 'conferir o pagamento')
+  const { tipo } = pagamentoPeloCfop(r)
+  if (tipo === 'venda') throw new ErroRecebimentoCompra('O CFOP desta nota é de venda: ela sempre tem pagamento. Informe as datas e os valores das parcelas.', 409)
+  if (tipo === 'bonificacao') throw new ErroRecebimentoCompra('O CFOP desta nota é de bonificação: ela não tem pagamento.', 409)
   if (!declaradaSemPagamento(r)) throw new ErroRecebimentoCompra('O pagamento desta nota já veio definido pelo fornecedor.', 409)
   if (typeof corpo.haPagamento !== 'boolean') throw new ErroRecebimentoCompra('Diga se há ou não pagamento combinado com o fornecedor.')
   if (corpo.haPagamento) {
     r.pagamentoCombinado = true
     r.semPagamentoConfirmadoPor = null
-    evento(r, 'pagamento', 'A nota diz "sem pagamento", mas há pagamento combinado: falta informar o vencimento.', usuario)
+    evento(r, 'pagamento', 'A nota diz "sem pagamento", mas há pagamento combinado: falta informar as parcelas.', usuario)
   } else {
     r.pagamentoCombinado = false
     r.vencimentoInformado = null
+    r.parcelasInformadas = null
     r.semPagamentoConfirmadoPor = String(usuario.nome ?? '') || 'Sistema'
     evento(r, 'pagamento', 'Confirmado: não há nada a pagar por esta nota.', usuario)
   }
 }
 
 /**
- * Parcelas a pagar: as duplicatas da nota; sem elas, a condição do pedido de compra
+ * Parcelas a pagar: as duplicatas da nota; sem elas, as que quem dá a entrada informou (definirParcelas) ou
+ * a condição do pedido de compra
  * ("30/60/90" = dias depois da emissão); sem nada, uma parcela só, com o vencimento que quem dá a
  * entrada informar. Vencimento vazio = falta preencher, e a nota não anda (exigirVencimentos).
  */
-export function parcelasDaNota(banco: Banco, r: Registro): { parcelas: Duplicata[]; fonte: 'nota' | 'pedido' | 'sem_prazo' | 'sem_pagamento' } {
+export function parcelasDaNota(banco: Banco, r: Registro): { parcelas: Duplicata[]; fonte: 'nota' | 'informada' | 'pedido' | 'sem_prazo' | 'sem_pagamento' } {
+  // Bonificação: nem com parcelas escritas na nota (avisoDasParcelas conta para quem confere).
+  if (pagamentoPeloCfop(r).tipo === 'bonificacao') return { parcelas: [], fonte: 'sem_pagamento' }
   const daNota = (r.duplicatas as Duplicata[] | undefined) ?? []
   if (daNota.length) return { parcelas: daNota, fonte: 'nota' }
   // Brinde, bonificação, amostra: o próprio fornecedor declarou que não há o que pagar.
   if (notaSemPagamento(r)) return { parcelas: [], fonte: 'sem_pagamento' }
+  const informadas = (r.parcelasInformadas as Duplicata[] | null | undefined) ?? []
+  if (informadas.length) return { parcelas: informadas, fonte: 'informada' }
   const total = dinheiro(Number(r.valorTotal) || 0)
   const pedido = colecao(banco, 'pedidosCompra').find((p) => p.id === r.pedidoCompraId)
   // Só vale condição escrita em dias ("30/60/90" ou "28"); texto vazio ou "à vista" cai na parcela única.
@@ -576,8 +591,10 @@ const reais = (v: number) => `R$ ${v.toLocaleString('pt-BR', { minimumFractionDi
 export function faltaVencimento(banco: Banco, r: Registro): string {
   // Despesa recorrente vence no dia cadastrado na recorrência.
   if (r.recorrenciaFinanceiraId) return ''
-  const faltam = parcelasDaNota(banco, r).parcelas.filter((p) => !p.vencimento)
+  const { parcelas, fonte } = parcelasDaNota(banco, r)
+  const faltam = parcelas.filter((p) => !p.vencimento)
   if (!faltam.length) return ''
+  if (fonte === 'sem_prazo') return `Falta informar as datas e os valores das parcelas da NF ${r.numeroNota}, de ${reais(Number(r.valorTotal) || 0)}. Preencha em Entrada de Notas, no quadro “Parcelas a pagar”.`
   const quais = faltam.map((p) => `parcela ${p.numero || 'sem número'} de ${reais(p.valor)}`).join(', ')
   return `Falta o vencimento de ${faltam.length === 1 ? '1 parcela' : `${faltam.length} parcelas`} da NF ${r.numeroNota} (${quais}). Preencha em Entrada de Notas, no quadro “Vencimento das parcelas”.`
 }
@@ -612,6 +629,37 @@ export function definirVencimentos(banco: Banco, r: Registro, corpo: Record<stri
   evento(r, 'vencimento', `Vencimento informado: ${novas.map((n) => `parcela ${n.parcela.numero || 'única'} de ${reais(n.parcela.valor)} em ${n.vencimento.split('-').reverse().join('/')}`).join('; ')}.`, usuario)
 }
 
+/** Dá para informar data e valor das parcelas? Só quando o XML não trouxe duplicatas. */
+export const parcelasEditaveis = (banco: Banco, r: Registro) =>
+  ['vinculo', 'conferencia', 'divergente', 'devolucao'].includes(String(r.status)) && !r.recorrenciaFinanceiraId && ['sem_prazo', 'informada', 'pedido'].includes(parcelasDaNota(banco, r).fonte)
+
+const MAXIMO_DE_PARCELAS = 60
+
+/** Grava as datas e os valores das parcelas, digitados por quem dá a entrada, quando a nota não trouxe duplicatas. */
+export function definirParcelas(banco: Banco, r: Registro, corpo: Record<string, unknown>, usuario: Registro) {
+  exigirStatus(r, ['vinculo', 'conferencia', 'divergente', 'devolucao'], 'informar as parcelas')
+  if (!parcelasEditaveis(banco, r)) throw new ErroRecebimentoCompra('As parcelas desta nota já vêm definidas e não mudam aqui.', 409)
+  const enviadas = Array.isArray(corpo.parcelas) ? (corpo.parcelas as Record<string, unknown>[]) : []
+  if (!enviadas.length) throw new ErroRecebimentoCompra('Informe pelo menos uma parcela.')
+  if (enviadas.length > MAXIMO_DE_PARCELAS) throw new ErroRecebimentoCompra(`Informe no máximo ${MAXIMO_DE_PARCELAS} parcelas.`)
+  const emissao = String(r.emitidaEm ?? '').slice(0, 10)
+  const parcelas: Duplicata[] = enviadas.map((e, i) => {
+    const vencimento = String(e?.vencimento ?? '').trim()
+    const valor = dinheiro(numeroRecebido(e?.valor))
+    if (!(valor > 0)) throw new ErroRecebimentoCompra(`Parcela ${i + 1}: informe um valor maior que zero.`)
+    if (!dataValida(vencimento)) throw new ErroRecebimentoCompra(`Parcela ${i + 1}: preencha a data de vencimento.`)
+    if (dataValida(emissao) && vencimento < emissao) throw new ErroRecebimentoCompra(`Parcela ${i + 1}: o vencimento não pode ser antes da emissão da nota (${emissao.split('-').reverse().join('/')}).`)
+    return { numero: String(i + 1).padStart(3, '0'), vencimento, valor }
+  })
+  const total = dinheiro(Number(r.valorTotal) || 0)
+  const falta = dinheiro(total - parcelas.reduce((s, p) => s + p.valor, 0))
+  if (falta < 0) throw new ErroRecebimentoCompra(`As parcelas somam ${reais(-falta)} a mais que a nota, que é de ${reais(total)}. Corrija os valores.`)
+  if (falta > 0 && !pagamentoPeloCfop(r).comBonificacao) throw new ErroRecebimentoCompra(`As parcelas somam ${reais(falta)} a menos que a nota, que é de ${reais(total)}. Corrija os valores.`)
+  r.parcelasInformadas = parcelas
+  r.vencimentoInformadoPor = String(usuario.nome ?? '')
+  evento(r, 'vencimento', `Parcelas informadas: ${parcelas.map((p) => `${reais(p.valor)} em ${p.vencimento.split('-').reverse().join('/')}`).join('; ')}.`, usuario)
+}
+
 /**
  * Aviso quando as parcelas da nota não fecham com o total: o que
  * falta não vira conta a pagar sozinho. Não trava: a diferença pode ser entrada já paga ou desconto.
@@ -620,6 +668,7 @@ export function avisoDasParcelas(r: Record<string, unknown>): string {
   const daNota = (r.duplicatas as Duplicata[] | undefined) ?? []
   if (!daNota.length) return ''
   const soma = dinheiro(daNota.reduce((s, d) => s + d.valor, 0))
+  if (pagamentoPeloCfop(r as Registro).tipo === 'bonificacao') return `O CFOP é de bonificação, e a entrada não cria conta a pagar, mas a nota traz parcelas de ${reais(soma)}. Confira com o fornecedor se há cobrança.`
   const total = dinheiro(Number(r.valorTotal) || 0)
   const falta = dinheiro(total - soma)
   if (falta < 0.05) return ''
@@ -637,7 +686,7 @@ function gerarContasAPagar(banco: Banco, r: Registro): { contas: Registro[]; fon
   const total = dinheiro(Number(r.valorTotal) || 0)
   const emissao = /^\d{4}-\d{2}-\d{2}/.test(String(r.emitidaEm ?? '')) ? String(r.emitidaEm).slice(0, 10) : hoje
   const { parcelas, fonte }: { parcelas: Duplicata[]; fonte: string } =
-    recorrencia && (daNota.fonte !== 'nota' || daNota.parcelas.some((p) => !p.vencimento))
+    recorrencia && pagamentoPeloCfop(r).tipo !== 'bonificacao' && (daNota.fonte !== 'nota' || daNota.parcelas.some((p) => !p.vencimento))
       ? { fonte: 'recorrencia', parcelas: total > 0 ? [{ numero: '001', vencimento: vencimentoDaRecorrencia(emissao, Number(recorrencia.diaVencimento) || 1), valor: total }] : [] }
       : daNota
   const fornecedor = colecao(banco, 'fornecedores').find((f) => f.id === r.fornecedorId)
@@ -701,7 +750,7 @@ function gerarContasAPagar(banco: Banco, r: Registro): { contas: Registro[]; fon
         (recorrencia ? ` Despesa recorrente${descricaoRecorrencia ? ` (${descricaoRecorrencia})` : ''}: entrada automática, sem estoque.` : '') +
         (fonte === 'recorrencia'
           ? ' Vencimento pelo dia da recorrência.'
-          : fonte === 'sem_prazo'
+          : fonte === 'sem_prazo' || fonte === 'informada'
             ? ` A nota não trouxe parcelas: vencimento informado na entrada${r.vencimentoInformadoPor ? ` por ${r.vencimentoInformadoPor}` : ''}.`
             : fonte === 'pedido'
               ? ' Vencimento pela condição do pedido de compra.'
@@ -829,7 +878,7 @@ export function entradaSemEstoque(banco: Banco, r: Registro, motivo: 'destino' |
     'entrada',
     (motivo === 'ja_recebida' ? 'Mercadoria já recebida e contada antes: o estoque não foi alterado.' : `${ROTULO_DESTINO[destino]}: recebimento confirmado, sem contagem e sem estoque.`) +
       ` ${financeiro.contas.length} conta(s) a pagar criada(s).` +
-      (financeiro.contas.length && avisoDasParcelas(r) ? ` Atenção: ${avisoDasParcelas(r)}` : '') +
+      (avisoDasParcelas(r) ? ` Atenção: ${avisoDasParcelas(r)}` : '') +
       (avisoPedido ? ` ${avisoPedido}` : ''),
     usuario
   )
@@ -1129,7 +1178,7 @@ function darEntrada(banco: Banco, r: Registro, usuario: Registro) {
       (semGuarda.length ? ` Sem guarda (produto ainda sem controle por endereço): ${semGuarda.join('; ')}.` : '') +
       ` ${financeiro.contas.length} conta(s) a pagar criada(s).` +
       (financeiro.fonte === 'sem_pagamento' ? ' A nota diz "sem pagamento" (brinde ou bonificação): se o fornecedor cobrar, lance em Contas a pagar.' : '') +
-      (financeiro.contas.length && avisoDasParcelas(r) ? ` Atenção: ${avisoDasParcelas(r)}` : '') +
+      (avisoDasParcelas(r) ? ` Atenção: ${avisoDasParcelas(r)}` : '') +
       (custos.length ? ` Custo atualizado de ${custos.length} produto(s).` : '') +
       (avisoPedido ? ` ${avisoPedido}` : ''),
     usuario

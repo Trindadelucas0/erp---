@@ -159,28 +159,30 @@ function Pagamento({ nota, ocupado, executar }: { nota: NotaAberta; ocupado: boo
     <div className="space-y-4">
       {nota.pagamentoParaConferir && <PagamentoParaConferir nota={nota} ocupado={ocupado} executar={executar} />}
       <CorrigirPagamento nota={nota} ocupado={ocupado} executar={executar} />
-      <CardPadrao titulo="Parcelas da nota">
-        <div className="space-y-2 text-sm">
-          {nota.semPagamento || !nota.parcelasEntrada.length ? (
-            <p>{nota.situacaoCompra === 'cancelado' ? 'Nota recusada ou cancelada: não gera conta a pagar.' : 'A nota diz "sem pagamento": a entrada não gera conta a pagar.'}</p>
-          ) : (
-            <>
-              <p>As contas a pagar nascem quando a nota é concluída.</p>
-              <ul className="divide-y divide-border">
-                {nota.parcelasEntrada.map((p) => (
-                  <li key={p.indice} className="flex flex-wrap justify-between gap-2 py-2">
-                    <span>
-                      Parcela {p.numero ?? p.indice + 1}: {p.vencimento ? `vence em ${dataBr(p.vencimento)}` : 'sem vencimento'}
-                    </span>
-                    <strong>{moeda(p.valor)}</strong>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {nota.avisoParcelas && <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2">{nota.avisoParcelas}</p>}
-        </div>
-      </CardPadrao>
+      {!nota.parcelasEditaveis && (
+        <CardPadrao titulo="Parcelas da nota">
+          <div className="space-y-2 text-sm">
+            {nota.semPagamento || !nota.parcelasEntrada.length ? (
+              <p>{nota.situacaoCompra === 'cancelado' ? 'Nota recusada ou cancelada: não gera conta a pagar.' : nota.pagamentoPeloCfop.tipo === 'bonificacao' ? 'Nota de bonificação, pelo CFOP: a entrada não gera conta a pagar.' : 'A nota diz "sem pagamento": a entrada não gera conta a pagar.'}</p>
+            ) : (
+              <>
+                <p>As contas a pagar nascem quando a nota é concluída.</p>
+                <ul className="divide-y divide-border">
+                  {nota.parcelasEntrada.map((p) => (
+                    <li key={p.indice} className="flex flex-wrap justify-between gap-2 py-2">
+                      <span>
+                        Parcela {p.numero ?? p.indice + 1}: {p.vencimento ? `vence em ${dataBr(p.vencimento)}` : 'sem vencimento'}
+                      </span>
+                      <strong>{moeda(p.valor)}</strong>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {nota.avisoParcelas && <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2">{nota.avisoParcelas}</p>}
+          </div>
+        </CardPadrao>
+      )}
       {nota.situacaoCompra !== 'cancelado' && !nota.semPagamento && <Vencimentos nota={nota} ocupado={ocupado} executar={executar} />}
     </div>
   )

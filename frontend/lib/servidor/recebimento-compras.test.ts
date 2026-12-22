@@ -647,6 +647,6 @@ describe('nota que não é compra da empresa (item 54)', () => {
     expect(parcelasDaNota(b, brinde)).toEqual({ fonte: 'sem_pagamento', parcelas: [] })
     const c = banco()
     expect(parcelasDaNota(c, importarNota(c, com('', '', pag('15')), usuario))).toMatchObject({ fonte: 'sem_prazo', parcelas: [{ valor: 1300, vencimento: '' }] })
-    expect([faltaVencimento(b, brinde), faltaVencimento(c, (c.recebimentosCompra as Registro[])[0])]).toEqual(['', expect.stringContaining('1 parcela')])
+    expect([faltaVencimento(b, brinde), faltaVencimento(c, (c.recebimentosCompra as Registro[])[0])]).toEqual(['', expect.stringContaining('Falta informar as datas e os valores')])
   })
 })

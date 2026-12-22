@@ -33,6 +33,10 @@ export type NotaAberta = {
   /** A nota veio escrita "sem pagamento", mesmo que alguém já tenha dito que há o que pagar. */
   declaradaSemPagamento: boolean
   avisoParcelas: string
+  /** O que o CFOP diz: venda sempre tem pagamento; bonificação nunca. */
+  pagamentoPeloCfop: { tipo: 'venda' | 'bonificacao' | 'outro'; comBonificacao: boolean }
+  /** A nota não trouxe parcelas: quem dá a entrada informa datas e valores. */
+  parcelasEditaveis: boolean
   semEstoque: 'destino' | 'ja_recebida' | null
   guardasAbertas: number
   transportadora: string

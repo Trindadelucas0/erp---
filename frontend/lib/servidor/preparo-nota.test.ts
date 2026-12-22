@@ -236,7 +236,7 @@ describe('mercadoria já recebida e contada antes', () => {
 describe('nota "sem pagamento"', () => {
   it('de valor alto pergunta; com pagamento combinado passa a exigir vencimento', () => {
     const b = banco()
-    const id = importar(b, { semPagamento: true })
+    const id = importar(b, { semPagamento: true, itens: [{ cfop: '5949' }] })
     expect(nota(b, id).pendencias.map((p: Corpo) => p.tipo)).toContain('pagamento')
     expect(erro(() => chamar(b, 'POST', `entrada-notas/${id}/ja-recebida`))).toContain('sem pagamento')
     expect(erro(() => chamar(b, 'POST', `entrada-notas/${id}/confirmar-pagamento`, {}))).toContain('Diga se há')
@@ -249,12 +249,53 @@ describe('nota "sem pagamento"', () => {
 
   it('sem nada a pagar conclui sem conta; brinde barato nem pergunta', () => {
     const b = banco()
-    const id = importar(b, { semPagamento: true })
+    const id = importar(b, { semPagamento: true, itens: [{ cfop: '5949' }] })
     chamar(b, 'POST', `entrada-notas/${id}/confirmar-pagamento`, { haPagamento: false })
     chamar(b, 'POST', `entrada-notas/${id}/ja-recebida`)
     expect(lista(b, 'contasAPagar')).toEqual([])
-    const brinde = importar(b, { numero: '9', semPagamento: true, itens: [{ qtd: 1, preco: 50 }] })
+    const brinde = importar(b, { numero: '9', semPagamento: true, itens: [{ qtd: 1, preco: 50, cfop: '5949' }] })
     expect(nota(b, brinde).pendencias.map((p: Corpo) => p.tipo)).toEqual(['itens'])
+  })
+
+  it('CFOP de venda sempre tem pagamento: pede datas e valores e cria uma conta por parcela', () => {
+    const b = banco()
+    for (const [i, cfop] of ['5929', '6102', '5401', '5656', '6101'].entries()) {
+      const n = nota(b, importar(b, { numero: String(20 + i), semPagamento: true, itens: [{ qtd: 1, preco: 18, cfop }] }))
+      expect([cfop, n.pagamentoParaConferir, n.semPagamento, n.parcelasEditaveis]).toEqual([cfop, false, false, true])
+      expect(n.pendencias).toContainEqual({ tipo: 'vencimento', texto: 'Falta informar as parcelas', acao: 'Informar parcelas' })
+    }
+    const id = importar(b, { semPagamento: true })
+    expect(erro(() => chamar(b, 'POST', `entrada-notas/${id}/confirmar-pagamento`, { haPagamento: false }))).toContain('sempre tem pagamento')
+    expect(erro(() => chamar(b, 'POST', `entrada-notas/${id}/ja-recebida`))).toContain('Falta informar as datas e os valores')
+    const salvar = (parcelas: unknown) => chamar(b, 'POST', `entrada-notas/${id}/definir-parcelas`, { parcelas })
+    const p = (vencimento: string, valor: unknown) => ({ vencimento, valor })
+    expect(erro(() => salvar([]))).toContain('pelo menos uma')
+    expect(erro(() => salvar([p('', 1000)]))).toContain('preencha a data')
+    expect(erro(() => salvar([p('2026-11-30', 1000)]))).toContain('antes da emissão')
+    expect(erro(() => salvar([p('2027-01-10', 0), p('2027-02-10', 1000)]))).toContain('maior que zero')
+    expect(erro(() => salvar([p('2027-01-10', 400)]))).toContain('a menos que a nota')
+    expect(erro(() => salvar([p('2027-01-10', 400), p('2027-02-10', 700)]))).toContain('a mais que a nota')
+    salvar([p('2027-01-10', 1000)])
+    // Errou? Muda e salva de novo, até a nota ser concluída.
+    salvar([p('2027-01-10', '400,00'), p('2027-02-10', 600)])
+    expect(nota(b, id).pendencias.map((x: Corpo) => x.tipo)).toEqual(['itens'])
+    chamar(b, 'POST', `entrada-notas/${id}/ja-recebida`)
+    expect(lista(b, 'contasAPagar').map((c) => [c.vencimento, c.valorTotal])).toEqual([['2027-01-10', 400], ['2027-02-10', 600]])
+  })
+
+  it('bonificação nunca gera conta, nem com parcela escrita; venda com item bonificado pode somar menos', () => {
+    const b = banco()
+    const id = importar(b, { itens: [{ cfop: '5910' }] })
+    expect(nota(b, id)).toMatchObject({ semPagamento: true, pagamentoParaConferir: false, parcelasEditaveis: false, parcelasEntrada: [], pagamentoPeloCfop: { tipo: 'bonificacao' } })
+    expect(nota(b, id).avisoParcelas).toContain('Confira com o fornecedor')
+    expect(erro(() => chamar(b, 'POST', `entrada-notas/${id}/definir-parcelas`, { parcelas: [{ vencimento: '2027-01-10', valor: 1000 }] }))).toContain('não mudam aqui')
+    chamar(b, 'POST', `entrada-notas/${id}/ja-recebida`)
+    expect(lista(b, 'contasAPagar')).toEqual([])
+
+    const mista = importar(b, { numero: '9', semPagamento: true, itens: [{ cfop: '5102' }, { cfop: '5910' }] })
+    expect(nota(b, mista).pagamentoPeloCfop).toEqual({ tipo: 'venda', comBonificacao: true })
+    chamar(b, 'POST', `entrada-notas/${mista}/definir-parcelas`, { parcelas: [{ vencimento: '2027-01-10', valor: 1000 }] })
+    expect(nota(b, mista).parcelasEntrada).toMatchObject([{ valor: 1000, vencimento: '2027-01-10' }])
   })
 })
 

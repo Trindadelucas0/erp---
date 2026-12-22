@@ -5,6 +5,7 @@
  * O sistema sugere pelo conteúdo e, quando a nota não parece revenda, espera alguém confirmar.
  */
 import type { Registro } from '@/lib/servidor/banco-json'
+import { cfopsDaNota } from '@/lib/servidor/pagamento-cfop'
 
 export const DESTINOS = ['revenda', 'consumo', 'imobilizado'] as const
 export type DestinoDaNota = (typeof DESTINOS)[number]
@@ -25,7 +26,7 @@ function sugerirDestino(r: Registro): Sugestao {
   const itens = (r.itens as Item[] | undefined) ?? []
   // Produto do cadastro ou pedido de compra na nota: é mercadoria.
   if (r.pedidoCompraId || itens.some((i) => i.produtoId)) return revenda
-  const cfops = new Set([...String(r.xml ?? '').matchAll(/<(?:\w+:)?CFOP>\s*(\d{4})/g)].map((m) => m[1]))
+  const cfops = cfopsDaNota(r)
   const algumNcm = (...inicios: string[]) => itens.some((i) => inicios.some((n) => String(i.ncm ?? '').startsWith(n)))
   if (cfops.has('5656') || cfops.has('6656') || (itens.length === 1 && algumNcm('2710', '2711'))) return { destino: 'consumo', motivo: 'combustível ou gás' }
   if (cfops.has('5929')) return { destino: 'consumo', motivo: 'compra com cupom fiscal' }
