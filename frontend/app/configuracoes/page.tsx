@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
 import { clienteHttp } from '@/services/api'
+import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { useAtalhos } from '@/components/compartilhado/provedor-de-atalhos'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
@@ -119,12 +120,6 @@ const ABAS_LOGISTICA = [
   { id: 'frete', rotulo: 'Frete' },
   { id: 'funcoes', rotulo: 'Distribuição do trabalho' },
 ]
-
-function extrairMensagemDeErro(erro: unknown, mensagemPadrao: string): string {
-  const resposta = (erro as { response?: { data?: { message?: string } } })
-    ?.response?.data?.message
-  return resposta || mensagemPadrao
-}
 
 function SecaoAssinaturaDigital() {
   const [abaAtiva, setAbaAtiva] = useState('configuracao')
@@ -254,7 +249,7 @@ function SecaoAtalhosTeclado() {
       await recarregarAtalhos()
       setMensagem('Atalhos salvos com sucesso.')
     } catch (err) {
-      setErro(extrairMensagemDeErro(err, 'Erro ao salvar atalhos'))
+      setErro(extrairMensagemApi(err, 'Erro ao salvar atalhos'))
     } finally {
       setSalvando(false)
     }
@@ -272,7 +267,7 @@ function SecaoAtalhosTeclado() {
       await recarregarAtalhos()
       setMensagem('Atalhos restaurados para o padrão.')
     } catch (err) {
-      setErro(extrairMensagemDeErro(err, 'Erro ao restaurar padrões'))
+      setErro(extrairMensagemApi(err, 'Erro ao restaurar padrões'))
     } finally {
       setSalvando(false)
     }

@@ -7,7 +7,8 @@
  *  3. Verifica duplicidade no ERP via /por-documento
  *
  * Proteção de concorrência:
- *  - consultandoRef (mutex): bloqueia nova execução enquanto uma já está em andamento
+ *  - consultaRef: a consulta em andamento. O mesmo documento não é consultado duas vezes; consulta
+ *    antiga (formulário fechado/trocado, documento ou tipo alterado) não preenche nada
  *  - paramsRef: mantém callbacks sempre atualizados sem invalidar useCallback
  */
 
@@ -50,13 +51,16 @@ type Retorno = {
   resetarConsulta: () => void
 }
 
+function chaveDoForm(form: { documento: string; tipo: 'PF' | 'PJ' }): string {
+  return `${form.tipo}:${form.tipo === 'PF' ? normalizarCpf(form.documento) : normalizarCnpj(form.documento)}`
+}
+
 export function useConsultaDocumento(params: Params): Retorno {
   // Ref de params: callbacks sempre frescos, sem invalidar useCallback
   const paramsRef = useRef(params)
   paramsRef.current = params
 
-  // Mutex simples: impede 2ª execução paralela
-  const consultandoRef = useRef(false)
+  const consultaRef = useRef<{ chave: string } | null>(null)
 
   const [carregandoBrasilApi, setCarregandoBrasilApi] = useState(false)
   const [verificandoDocumento, setVerificandoDocumento] = useState(false)
@@ -67,7 +71,7 @@ export function useConsultaDocumento(params: Params): Retorno {
   }, [])
 
   const resetarConsulta = useCallback(() => {
-    consultandoRef.current = false
+    consultaRef.current = null
     setCarregandoBrasilApi(false)
     setVerificandoDocumento(false)
     setErroConsultaCnpj('')
@@ -79,9 +83,6 @@ export function useConsultaDocumento(params: Params): Retorno {
     p.tocarCampo('documento')
     setErroConsultaCnpj('')
     if (p.getModoEdicao() || p.getSomenteLeitura?.()) return
-    // Mutex: se já está consultando, ignora o 2º blur
-    if (consultandoRef.current) return
-
     const form = p.getForm()
     const nums =
       form.tipo === 'PF'
@@ -94,39 +95,46 @@ export function useConsultaDocumento(params: Params): Retorno {
       if (nums.length !== 14 || !validarCnpj(nums)) return
     }
 
-    consultandoRef.current = true
+    const chave = chaveDoForm(form)
+    if (consultaRef.current?.chave === chave) return
+    const consulta = { chave }
+    consultaRef.current = consulta
+    setCarregandoBrasilApi(false)
+    setVerificandoDocumento(false)
+    // Ainda é esta consulta, e o formulário continua com o mesmo documento?
+    const vale = () => consultaRef.current === consulta && chaveDoForm(paramsRef.current.getForm()) === chave
 
     try {
       if (form.tipo === 'PJ') {
         setCarregandoBrasilApi(true)
         try {
           const dados = await buscarDadosCnpj(nums)
-          if (dados) p.aoAplicarDadosCnpj(dados)
+          if (dados && vale()) paramsRef.current.aoAplicarDadosCnpj(dados)
         } catch (erro) {
-          setErroConsultaCnpj(
+          if (vale()) setErroConsultaCnpj(
             erro instanceof Error
               ? erro.message
               : 'Não foi possível consultar a Receita Federal'
           )
         } finally {
-          setCarregandoBrasilApi(false)
+          if (consultaRef.current === consulta) setCarregandoBrasilApi(false)
         }
       }
 
+      if (!vale()) return
       setVerificandoDocumento(true)
       try {
         const { data } = await clienteHttp.get(
           `${p.endpointPorDocumento}/${nums}`,
         )
-        p.aoProcessarResposta(data)
+        if (vale()) paramsRef.current.aoProcessarResposta(data)
       } catch {
         // Ignora erros de duplicidade — não bloquear o usuário
       } finally {
-        setVerificandoDocumento(false)
+        if (consultaRef.current === consulta) setVerificandoDocumento(false)
       }
     } finally {
-      setCarregandoBrasilApi(false)
-      consultandoRef.current = false
+      if (consultaRef.current === consulta) consultaRef.current = null
     }
   }, [])
 

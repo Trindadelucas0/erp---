@@ -66,6 +66,7 @@ import {
   pontoDoEndereco,
 } from '@/lib/contato-endereco-cadastro'
 import { contaBancariaPreenchida, erroDasContasBancarias } from '@/lib/conta-bancaria-cadastro'
+import { ehErroDeDuplicidade } from '@/lib/extrair-mensagem-api'
 import { mesclarTexto, mesclarArray, mesclarBoolean } from '@/lib/mesclar-pre-preenchimento'
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
@@ -901,7 +902,7 @@ function ConteudoDaPaginaDeTransportadoras() {
       await carregarTransportadoras()
     } catch (erro) {
       const msg = extrairErro(erro, 'Erro ao salvar transportadora')
-      if (/documento|cpf|cnpj|duplicad/i.test(msg)) {
+      if (ehErroDeDuplicidade(erro)) {
         tocarCampo('documento')
         setAvisoDuplicidade({ tipo: 'transportadora_existente', mensagem: msg })
       } else { setErroSalvar(msg) }
@@ -1108,12 +1109,12 @@ function ConteudoDaPaginaDeTransportadoras() {
             {abaAtiva === 'identificacao' && (
               <div className="space-y-5">
                 <div className="flex gap-2">
-                  <button type="button" disabled={qualquerOperacaoAtiva}
+                  <button type="button" disabled={qualquerOperacaoAtiva || modoEdicao}
                     onClick={() => aoMudarTipo('PF')}
                     className={`flex-1 rounded-md border py-2 text-sm font-medium transition-colors disabled:opacity-50 ${form.tipo === 'PF' ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-transparent text-muted-foreground hover:bg-muted/50'}`}>
                     Pessoa Física (CPF)
                   </button>
-                  <button type="button" disabled={qualquerOperacaoAtiva}
+                  <button type="button" disabled={qualquerOperacaoAtiva || modoEdicao}
                     onClick={() => aoMudarTipo('PJ')}
                     className={`flex-1 rounded-md border py-2 text-sm font-medium transition-colors disabled:opacity-50 ${form.tipo === 'PJ' ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-transparent text-muted-foreground hover:bg-muted/50'}`}>
                     Pessoa Jurídica (CNPJ)

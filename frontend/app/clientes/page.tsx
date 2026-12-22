@@ -66,6 +66,7 @@ import {
   campoOpcional,
   pontoDoEndereco,
 } from '@/lib/contato-endereco-cadastro'
+import { ehErroDeDuplicidade } from '@/lib/extrair-mensagem-api'
 import { mesclarTexto, mesclarArray, mesclarBoolean } from '@/lib/mesclar-pre-preenchimento'
 import { ListaContatos, type ContatoForm } from '@/components/clientes/lista-contatos'
 import { ListaEnderecos, ENDERECO_VAZIO, type EnderecoForm } from '@/components/clientes/lista-enderecos'
@@ -1191,7 +1192,7 @@ function ConteudoDaPaginaDeClientes() {
       await carregarClientes()
     } catch (erro) {
       const msg = extrairErro(erro, 'Erro ao salvar cliente')
-      if (/documento|cpf|cnpj|duplicad/i.test(msg)) {
+      if (ehErroDeDuplicidade(erro)) {
         tocarCampo('documento')
         setAvisoDuplicidade({ tipo: 'cliente_existente', mensagem: msg })
       } else {
@@ -1507,7 +1508,7 @@ function ConteudoDaPaginaDeClientes() {
               <div className="flex gap-2">
                 <button
                   type="button"
-                  disabled={qualquerOperacaoAtiva || (!permiteCadastroPf && !clienteEraPf)}
+                  disabled={qualquerOperacaoAtiva || modoEdicao || (!permiteCadastroPf && !clienteEraPf)}
                   aria-describedby={!permiteCadastroPf && !clienteEraPf ? 'aviso-cadastro-pf-bloqueado' : undefined}
                   onClick={() => {
                     aoMudarTipo('PF')
@@ -1522,7 +1523,7 @@ function ConteudoDaPaginaDeClientes() {
                 </button>
                 <button
                   type="button"
-                  disabled={qualquerOperacaoAtiva}
+                  disabled={qualquerOperacaoAtiva || modoEdicao}
                   onClick={() => {
                     aoMudarTipo('PJ')
                   }}

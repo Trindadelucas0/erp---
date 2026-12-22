@@ -105,3 +105,8 @@ export function extrairMensagemApi(erro: unknown, mensagemPadrao: string): strin
 
   return mensagemPadrao
 }
+
+/** CPF/CNPJ já cadastrado: a API responde 409. Qualquer outro erro mostra a mensagem dele. */
+export function ehErroDeDuplicidade(erro: unknown): boolean {
+  return (erro as { response?: { status?: number } } | null)?.response?.status === 409
+}
