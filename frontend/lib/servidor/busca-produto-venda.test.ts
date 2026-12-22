@@ -32,6 +32,13 @@ describe('busca de produto do orçamento', () => {
     expect(ids(banco(), 'soldavel 25')).toEqual(['p2'])
   })
 
+  it('desativado ou bloqueado para venda não aparece (item 39)', () => {
+    const b = banco() as unknown as { produtos: Record<string, unknown>[] }
+    b.produtos[0].ativo = false
+    b.produtos[1].bloqueadoVenda = true
+    expect(ids(b as unknown as Banco, 'tubo sold')).toEqual(['p3', 'p5'])
+  })
+
   it('a marca digitada junto filtra', () => {
     expect(ids(banco(), 'tubo sold fortlev')).toEqual(['p1', 'p2'])
     expect(ids(banco(), 'tigre')).toEqual(['p5', 'p3'])

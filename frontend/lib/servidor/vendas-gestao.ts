@@ -22,6 +22,7 @@
  *   POST /orcamentos/:id/perder                → { motivo, detalhe } justificativa obrigatória
  *   POST /orcamentos/:id/reabrir               → volta para negociação: validade padrão a partir de
  *                                                hoje e preços atualizados pelo cadastro atual
+ *                                                (recusa com Pix ou link em aberto)
  *   GET  /relatorios/dre?inicio&fim&regime     → DRE pelos planos financeiros
  *   GET  /relatorios/comissao?inicio&fim       → comissão por vendedor
  *   GET  /relatorios/estoque                   → posição e valor do estoque
@@ -43,7 +44,10 @@ import { regraDoCargo, type RegraSalario } from '@/lib/rh/folha'
 import { entregaSemFrete, erroProdutosRepetidos, rotuloTipoEntrega } from '@/lib/orcamento-layout'
 import { normalizarParametrizacao } from '@/lib/parametrizacao-custos'
 import { erroClienteSemCadastro, erroVendaPessoaFisica, normalizarParametrosVendas } from '@/lib/entrega-agendada'
-import { documentoDoPedido, erroClienteNaoAprovado } from '@/lib/servidor/credito-cliente'
+import { documentoDoPedido, erroClienteInativo, erroClienteNaoAprovado } from '@/lib/servidor/credito-cliente'
+import { precoAtualDeVenda } from '@/lib/servidor/itens-orcamento'
+import { linkEmAbertoDoOrcamento, travaDoLinkNoOrcamento } from '@/lib/servidor/link-cartao'
+import { pixEmAbertoDoOrcamento, travaDoPixNoOrcamento } from '@/lib/servidor/pix-cobranca'
 import { etapaDoPedido, pedidoRecebido } from '@/lib/logistica'
 import {
   atualizarPrecosDoOrcamento,
@@ -613,6 +617,14 @@ async function tratarOrcamento(
         createdAt: agora,
         updatedAt: agora,
       }
+      // Validade nova só com preço conferido, como na reabertura.
+      const { itens, alteracoes } = atualizarPrecosDoOrcamento((nova.itens ?? []) as ItemParaReabrir[], (produtoId) => precoAtualDeVenda(b, produtoId, dia))
+      nova.itens = itens
+      nova.total = totalDoOrcamento(nova as Parameters<typeof totalDoOrcamento>[0])
+      if (alteracoes.length) {
+        const crm = nova.crm as CrmOrcamento
+        crm.interacoes.push({ em: agora, por: String(usuario.nome ?? usuario.id), texto: `Preços atualizados: ${descreverAlteracoes(alteracoes)}.`, tipo: 'etapa' })
+      }
       lista.push(nova)
       return nova
     })
@@ -648,6 +660,8 @@ async function tratarOrcamento(
     // Cliente do cadastro ainda não aprovado não entra no orçamento.
     const naoAprovado = erroClienteNaoAprovado(banco, { ...(orcamento ?? {}), ...corpo })
     if (naoAprovado) return falha(naoAprovado)
+    const inativo = orcamento ? null : erroClienteInativo(banco, corpo)
+    if (inativo) return falha(inativo)
     // Parâmetros de vendas sem PF: orçamento só para cliente com CNPJ.
     const pessoaFisica = erroVendaPessoaFisica(normalizarParametrosVendas(banco.parametrosVendas), { ...(orcamento ?? {}), ...corpo })
     if (pessoaFisica) return falha(pessoaFisica)
@@ -747,19 +761,21 @@ async function tratarOrcamento(
         }
         // Validade: a padrão das configurações, contada de hoje (o vendedor não escolhe).
         const validade = validadeAPartirDeHoje(hoje(), normalizarParametrizacao(b.parametrizacaoCustos).validadeOrcamentoDias)
+        // Pix ou link na mão do cliente tem o valor de antes: cancela-se primeiro. Já pago, reabre
+        // sem mexer no preço (o valor pago tem de continuar batendo com o total).
+        const pago = [pixEmAbertoDoOrcamento(b, String(o.id)), linkEmAbertoDoOrcamento(b, String(o.id))].some((c) => c?.situacao === 'paga')
+        if (!pago) {
+          erro = travaDoPixNoOrcamento(b, o) || travaDoLinkNoOrcamento(b, o)
+          if (erro) return null
+        }
         // Preços: confere com o cadastro atual (promoção vigente ou preço de venda) e atualiza o que mudou.
-        const promocoes = colecao(b, 'promocoes') as unknown as Promocao[]
-        const produtos = produtosPreco(b)
-        const { itens, alteracoes } = atualizarPrecosDoOrcamento(
-          (Array.isArray(o.itens) ? o.itens : []) as ItemParaReabrir[],
-          (produtoId) => {
-            const p = produtos.find((x) => x.id === produtoId)
-            if (!p) return null
-            return melhorPromocao(promocoes, p.id, p.precoVenda, hoje())?.preco ?? p.precoVenda
-          }
-        )
-        o.itens = itens
-        o.total = totalDoOrcamento(o as Parameters<typeof totalDoOrcamento>[0])
+        let alteracoes: AlteracaoPreco[] = []
+        if (!pago) {
+          const conferidos = atualizarPrecosDoOrcamento((Array.isArray(o.itens) ? o.itens : []) as ItemParaReabrir[], (produtoId) => precoAtualDeVenda(b, produtoId))
+          alteracoes = conferidos.alteracoes
+          o.itens = conferidos.itens
+          o.total = totalDoOrcamento(o as Parameters<typeof totalDoOrcamento>[0])
+        }
         precosAlterados = alteracoes
         o.status = 'em_aberto'
         o.validade = validade
@@ -769,7 +785,11 @@ async function tratarOrcamento(
           por: quem,
           texto:
             `Negociação reaberta, válido até ${validade.split('-').reverse().join('/')}.` +
-            (alteracoes.length ? ` Preços atualizados: ${descreverAlteracoes(alteracoes)}.` : ' Preços conferidos: nenhum mudou.'),
+            (pago
+              ? ' O cliente já pagou: os preços foram mantidos.'
+              : alteracoes.length
+                ? ` Preços atualizados: ${descreverAlteracoes(alteracoes)}.`
+                : ' Preços conferidos: nenhum mudou.'),
           tipo: 'reabertura',
         })
       }
@@ -961,8 +981,10 @@ function relatorioVendas(banco: Banco, query: URLSearchParams, usuario: Registro
     if (restrito && vendedor !== usuario.id) continue
     const valor = num(d.total ?? d.valorTotal)
     devolucoes += valor
-    const v = porVendedor.get(vendedor)
-    if (v) v.devolucoes += valor
+    // Quem só teve devolução no período também aparece: a soma das linhas fecha com o total.
+    const v = porVendedor.get(vendedor) ?? { pedidos: 0, valor: 0, devolucoes: 0 }
+    v.devolucoes += valor
+    porVendedor.set(vendedor, v)
   }
 
   // Recebido pelo vendedor na tela do orçamento (Pix do QR Code e cartão no TEF), pela data do

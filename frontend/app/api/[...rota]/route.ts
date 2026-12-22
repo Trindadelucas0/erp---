@@ -63,6 +63,7 @@ import { gerarNotaDoPedido, tratarNotasFiscais } from '@/lib/servidor/notas-fisc
 import { detalheDoPedidoVenda, pedidoSemCusto } from '@/lib/servidor/pedido-venda-detalhe'
 import { momentoDaNota } from '@/lib/notas-fiscais'
 import { buscarProdutosParaVenda } from '@/lib/servidor/busca-produto-venda'
+import { copiarItensDoPedido, erroItensForaDeVenda } from '@/lib/servidor/itens-orcamento'
 import { baixarPedido, faltaDeEstoque, faltaDeEstoqueDoOrcamento, itensQueSaem, kardex, saldosDoProduto } from '@/lib/servidor/estoque'
 import { contasDoRecebimentoDoPedidoFechado, ErroRecebimento, gerarContasDaVenda, gerarRecebiveisCartao, hojeLocalFinanceiro } from '@/lib/servidor/financeiro-vendas'
 import { recusaFormaMaisCara, recusaFormaNoCaixa } from '@/lib/financeiro/regras-pagamento'
@@ -72,6 +73,7 @@ import {
   FORMA_CREDITO_CLIENTE,
   clientePorDocumento,
   documentoDoOrcamento,
+  erroClienteInativo,
   erroClienteNaoAprovado,
   saldoDeCredito,
 } from '@/lib/servidor/credito-cliente'
@@ -569,6 +571,8 @@ function recusaDaVendaEmAberto(banco: Banco, o: Registro, usuario: Registro, jaP
   const parametros = normalizarParametrosVendas(banco.parametrosVendas)
   const doOrcamento =
     semObservacaoInterna(o) ??
+    (jaPago ? null : erroItensForaDeVenda(banco, o)) ??
+    (jaPago ? null : erroClienteInativo(banco, o)) ??
     (jaPago ? null : erroQuantidadeForaDoMultiplo(banco, o)) ??
     (jaPago ? null : faltaEnderecoDeEntrega(tiposDoOrcamento(o).includes('entregar'), o.endereco)) ??
     erroAgendamentoDoOrcamento(banco, o) ??
@@ -888,10 +892,10 @@ function quemMexeNoPix(banco: Banco, usuario: Registro): { noCaixa: boolean; ven
 const SEM_ESTOQUE_PARA_COBRAR = 'Sem estoque disponível para cobrar agora (outro pedido ou pagamento em andamento reservou a mercadoria):'
 
 /** Orçamento em aberto que passou da validade: a frase da recusa, ou ''. */
-function orcamentoVencido(o: Registro): string {
+function orcamentoVencido(o: Registro, antesDe = 'receber'): string {
   const validade = typeof o.validade === 'string' ? o.validade.slice(0, 10) : ''
   if (!/^\d{4}-\d{2}-\d{2}$/.test(validade) || validade >= hojeLocalFinanceiro()) return ''
-  return `O orçamento nº ${o.numero} venceu em ${validade.split('-').reverse().join('/')}. Reabra-o com nova validade em Vendas › Orçamentos (os preços são conferidos de novo) antes de receber.`
+  return `O orçamento nº ${o.numero} venceu em ${validade.split('-').reverse().join('/')}. Reabra-o com nova validade em Vendas › Orçamentos (os preços são conferidos de novo) antes de ${antesDe}.`
 }
 
 /** Pedidos "A retirar" vencidos ainda na loja (não saíram, não devolvidos, não liberados). */
@@ -2323,6 +2327,8 @@ async function rotaEspecial(
   // Ações de orçamento
   if (segmentos[0] === 'orcamentos' && segmentos.length === 3 && metodo === 'POST') {
     const [, id, acao] = segmentos
+    // Ação que não existe não pode responder "ok": a tela acharia que funcionou.
+    if (!['desconto', 'finalizar', 'copiar-pedido'].includes(acao)) return erro('Ação de orçamento não reconhecida. Nada foi alterado.', 404)
     const resultado = await alterarBanco((banco) => {
       const orcamento = colecao(banco, 'orcamentos').find((o) => o.id === id)
       if (!orcamento) return { erro: 'Orçamento não encontrado', status: 404 }
@@ -2330,6 +2336,22 @@ async function rotaEspecial(
         return { erro: `O orçamento nº ${orcamento.numero} já virou pedido de venda.`, status: 409 }
       }
       let avisoNota: string | null = null
+      let avisoCopia: string | null = null
+      if (acao === 'copiar-pedido') {
+        if ((orcamento.status ?? 'em_aberto') !== 'em_aberto') return { erro: `O orçamento nº ${orcamento.numero} não está em aberto: não dá para incluir itens.`, status: 409 }
+        const trava = travaDoPixNoOrcamento(banco, orcamento) || travaDoLinkNoOrcamento(banco, orcamento)
+        if (trava) return { erro: trava, status: 409 }
+        const pedido = colecao(banco, 'pedidosVenda').find((p) => p.id === String(corpo.pedidoVendaId ?? ''))
+        // Quem só vê os próprios pedidos só copia dos próprios.
+        if (!pedido || (ehVendedorRestrito(banco, usuario, 'pedidos-venda') && vendedorDoPedido(banco, pedido) !== usuario.id)) {
+          return { erro: 'Pedido de venda não encontrado.', status: 404 }
+        }
+        const copia = copiarItensDoPedido(banco, orcamento, pedido)
+        if ('erro' in copia) return { erro: copia.erro, status: 409 }
+        avisoCopia = copia.aviso
+        orcamento.total = totalOrcamento(orcamento)
+        orcamento.updatedAt = new Date().toISOString()
+      }
       if (acao === 'desconto') {
         // Pix em aberto: o cliente tem na mão um código com o valor de antes.
         const travaDoPix = travaDoPixNoOrcamento(banco, orcamento) || travaDoLinkNoOrcamento(banco, orcamento)
@@ -2354,6 +2376,10 @@ async function rotaEspecial(
       if (acao === 'finalizar' && !orcamento.pedidoVenda) {
         const semValor = semValorParaReceber(orcamento)
         if (semValor) return { erro: semValor, status: 409 }
+        const vencido = orcamentoVencido(orcamento, 'fechar o pedido')
+        if (vencido) return { erro: vencido, status: 409 }
+        const foraDeVenda = erroItensForaDeVenda(banco, orcamento) ?? erroClienteInativo(banco, orcamento)
+        if (foraDeVenda) return { erro: foraDeVenda, status: 409 }
         const conferido = conferirDesconto(banco, orcamento, limiteDaPessoa(banco, usuario), corpo.liberacao)
         if ('erro' in conferido) return { falhaDesconto: conferido }
         const semObservacao = semObservacaoInterna(orcamento)
@@ -2393,11 +2419,11 @@ async function rotaEspecial(
           avisoNota = 'Pedido fechado e estoque reservado. O cliente paga no caixa (Receber pagamento); depois a venda segue para a separação.'
         }
       }
-      return { orcamento, avisoNota }
+      return { orcamento, avisoNota, avisoCopia }
     })
     if ('falhaDesconto' in resultado && resultado.falhaDesconto) return erroDesconto(resultado.falhaDesconto)
     if ('erro' in resultado) return erro(String(resultado.erro), Number(resultado.status))
-    return json({ orcamento: limpar(resultado.orcamento), avisoNota: resultado.avisoNota, ok: true })
+    return json({ orcamento: limpar(resultado.orcamento), avisoNota: resultado.avisoNota, avisoCopia: resultado.avisoCopia, ok: true })
   }
 
   return null

@@ -7,7 +7,7 @@
  * contas, da mais antiga para a mais nova (total ou parcial).
  */
 import { colecao, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
-import { MENSAGEM_CLIENTE_NAO_APROVADO, clienteLiberadoParaVenda } from '@/lib/status-cliente'
+import { MENSAGEM_CLIENTE_INATIVO, MENSAGEM_CLIENTE_NAO_APROVADO, clienteLiberadoParaVenda } from '@/lib/status-cliente'
 
 export const FORMA_CREDITO_CLIENTE = 'credito_cliente'
 
@@ -59,6 +59,18 @@ export function erroClienteNaoAprovado(banco: Banco, orcamento: Record<string, u
       : undefined
   if (!cliente || clienteLiberadoParaVenda(cliente.statusAprovacao as string | null | undefined)) return null
   return MENSAGEM_CLIENTE_NAO_APROVADO
+}
+
+/**
+ * Cliente inativado no cadastro não compra. Com o mesmo CPF/CNPJ em mais de um cadastro, basta um
+ * ativo. Conferido ao criar o orçamento e ao vender; o orçamento já aberto continua editável.
+ */
+export function erroClienteInativo(banco: Banco, orcamento: Record<string, unknown>): string | null {
+  const documento = documentoDoOrcamento(orcamento)
+  const cadastros = colecao(banco, 'clientes').filter((c) =>
+    documento ? digitos(c.cnpj ?? c.cpf ?? c.documento) === documento : !!orcamento.clienteId && c.id === orcamento.clienteId
+  )
+  return cadastros.length && cadastros.every((c) => c.ativo === false) ? MENSAGEM_CLIENTE_INATIVO : null
 }
 
 /** Filtro opcional de contas de crédito (ex.: só as que a regra de custo da forma deixa usar). */

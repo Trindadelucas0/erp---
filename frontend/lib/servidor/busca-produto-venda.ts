@@ -15,6 +15,7 @@ import { normalizarTermoBusca, tokensBusca } from '@/lib/normalizar-busca'
 import { melhorPromocao, type Promocao } from '@/lib/vendas/promocoes'
 import { colecao, type Banco, type Registro } from './banco-json'
 import { disponiveisDosProdutos } from './estoque'
+import { produtoForaDeVenda } from './itens-orcamento'
 
 export const LIMITE_BUSCA_PRODUTO_VENDA = 50
 const LIMITE_MARCAS = 12
@@ -100,6 +101,8 @@ export function buscarProdutosParaVenda(banco: Banco, filtro: FiltroBuscaVenda, 
 
   let achados: { produto: Registro; nivel: number; nome: string; marca: string }[] = []
   for (const produto of colecao(banco, 'produtos')) {
+    // Desativado ou bloqueado para venda não aparece para vender.
+    if (produtoForaDeVenda(produto)) continue
     const p = preparar(produto)
     const n = nivel(p, trechos)
     if (n !== null) achados.push({ produto, nivel: n, nome: p.nome, marca: p.marca })

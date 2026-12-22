@@ -16,6 +16,8 @@ export const ROTULO_CURTO_APROVACAO = {
 
 export const MENSAGEM_CLIENTE_NAO_APROVADO = 'Cliente ainda não foi aprovado! Contate o setor de cadastros'
 
+export const MENSAGEM_CLIENTE_INATIVO = 'Cliente inativo no cadastro. Reative em Clientes antes de vender.'
+
 /** Só cliente aprovado (status "ativo" ou cadastro antigo sem status) entra em orçamento e venda. */
 export function clienteLiberadoParaVenda(status?: string | null): boolean {
   return !status || status === 'ativo'

@@ -68,12 +68,16 @@ export function situacaoPromocao(p: Promocao, hoje: string): SituacaoPromocao {
   return 'vigente'
 }
 
-/** Menor preço entre as promoções vigentes para o produto (ou null). */
+/**
+ * Menor preço entre as promoções vigentes para o produto (ou null). Promoção de preço fixo que
+ * ficou igual ou acima do preço de venda (o cadastro baixou depois) não vale: encareceria o produto.
+ */
 export function melhorPromocao(promocoes: Promocao[], produtoId: string, precoVenda: number, data: string): { promocao: Promocao; preco: number } | null {
   let melhor: { promocao: Promocao; preco: number } | null = null
   for (const p of promocoes) {
     if (!promocaoVigente(p, data) || !p.produtoIds.includes(produtoId)) continue
     const preco = precoNaPromocao(p, precoVenda)
+    if (precoVenda > 0 && preco >= precoVenda) continue
     if (!melhor || preco < melhor.preco) melhor = { promocao: p, preco }
   }
   return melhor
