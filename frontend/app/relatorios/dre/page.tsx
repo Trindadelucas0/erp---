@@ -20,6 +20,8 @@ type Dre = {
   semPlano: { receita: number; despesa: number }
   receitas: number
   despesas: number
+  /** Líquido dos planos do tipo resultado. */
+  outrosResultados: number
   resultado: number
   vendas: { receitaMercadorias: number; custoEstimado: number; margemBruta: number; margemPercentual: number }
 }
@@ -72,7 +74,7 @@ function Conteudo() {
           <section aria-label="Resumo do resultado" className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <Indicador rotulo="Receitas" valor={moeda(dre.receitas)} />
             <Indicador rotulo="Despesas" valor={moeda(dre.despesas)} />
-            <Indicador rotulo="Resultado" valor={moeda(dre.resultado)} tom={dre.resultado >= 0 ? 'bom' : 'ruim'} detalhe={dre.resultado >= 0 ? 'Lucro no período' : 'Prejuízo no período'} />
+            <Indicador rotulo="Resultado" valor={moeda(dre.resultado)} tom={dre.resultado >= 0 ? 'bom' : 'ruim'} detalhe={`${dre.resultado >= 0 ? 'Lucro no período' : 'Prejuízo no período'}${dre.outrosResultados ? ` (inclui ${moeda(dre.outrosResultados)} dos planos de resultado)` : ''}`} />
             <Indicador
               rotulo="Margem bruta das vendas (estimada)"
               valor={`${dre.vendas.margemPercentual.toLocaleString('pt-BR')}%`}
@@ -98,8 +100,8 @@ function Conteudo() {
                       <td className="px-2 py-1.5" style={{ paddingLeft: `${0.5 + l.nivel * 1.25}rem` }}>
                         {l.nome}
                       </td>
-                      <td className={`px-2 py-1.5 text-right tabular-nums ${l.tipo === 'despesa' && l.valor ? 'text-destructive' : ''}`}>
-                        {l.tipo === 'despesa' && l.valor ? `(${moeda(l.valor)})` : moeda(l.valor)}
+                      <td className={`px-2 py-1.5 text-right tabular-nums ${(l.tipo === 'despesa' ? l.valor > 0 : l.valor < 0) ? 'text-destructive' : ''}`}>
+                        {l.tipo === 'despesa' && l.valor > 0 ? `(${moeda(l.valor)})` : moeda(l.tipo === 'despesa' ? Math.abs(l.valor) : l.valor)}
                       </td>
                     </tr>
                   ))}

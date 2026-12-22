@@ -155,6 +155,7 @@ import {
 } from '@/lib/servidor/link-cartao'
 import { normalizarConfiguracaoLinkCartao, normalizarFinaisDeCartao, validarConfiguracaoLinkCartao } from '@/lib/financeiro/link-cartao'
 import { boletosDasContas, emitirBoletosPendentes, sincronizarBoletosEmSegundoPlano, tratarAvisoDoBanco, trocarBoletosAlteradosEmSegundoPlano, tratarBoletos } from '@/lib/servidor/boletos'
+import { completarCodigoDoPlano, tratarPlanosFinanceiros } from '@/lib/servidor/planos-financeiros'
 import { ErroConciliacao, tratarConciliacao } from '@/lib/servidor/conciliacao-bancaria'
 import { ErroPrecificacao, tratarPrecificacao } from '@/lib/servidor/precificacao'
 import { tratarExtratoDoBanco } from '@/lib/servidor/extrato-banco'
@@ -3243,6 +3244,16 @@ async function rotear(
   if (consultaFinanceira) return json(consultaFinanceira.corpo, consultaFinanceira.status)
 
   // Conciliação bancária: extrato do banco (CSV/OFX) contra os movimentos financeiros.
+  // Planos financeiros: árvore, próximo código, criação e mudança de lugar. O resto segue no cadastro comum.
+  if (segmentos[0] === 'planos-financeiros') {
+    const consulta = req.nextUrl.searchParams
+    const cria = (req.method === 'POST' && segmentos.length === 1) || segmentos[2] === 'mover'
+    const r = cria
+      ? await alterarBanco((b) => tratarPlanosFinanceiros(b, req.method, segmentos, consulta, corpo))
+      : tratarPlanosFinanceiros(await lerBanco(), req.method, segmentos, consulta, corpo)
+    if (r) return json(r.corpo, r.status ?? 200)
+    if (['PUT', 'PATCH'].includes(req.method) && segmentos.length === 2) completarCodigoDoPlano(await lerBanco(), segmentos[1], corpo)
+  }
   if (segmentos[0] === 'conciliacao-bancaria') {
     // Saldo e extrato direto do banco conectado (lib/servidor/extrato-banco.ts).
     if (segmentos[1] === 'banco') {

@@ -27,6 +27,7 @@
  *   GET  /relatorios/comissao?inicio&fim       → comissão por vendedor
  *   GET  /relatorios/estoque                   → posição e valor do estoque
  */
+import { paiDoPlano, tipoDoPlano } from '@/lib/servidor/planos-financeiros'
 import {
   CONFIG_COMISSAO_PADRAO,
   calcularComissaoVendedor,
@@ -822,8 +823,11 @@ function relatorioDre(banco: Banco, query: URLSearchParams): Resposta {
   const p = periodo(query)
   const regime = query.get('regime') === 'caixa' ? 'caixa' : 'competencia'
   const planos = colecao(banco, 'planosFinanceiros')
-  const pai = (pl: Registro) => String(pl.paiId ?? pl.parentId ?? '')
+  const pai = paiDoPlano
+  // Líquido de cada plano: o que veio de conta a receber soma, o que veio de conta a pagar diminui.
   const valores = new Map<string, number>()
+  // Totais pelo tipo do plano: estorno de despesa diminui a despesa; plano de resultado entra pelo líquido.
+  const totais = { receita: 0, despesa: 0, resultado: 0 }
   let semPlano = { receita: 0, despesa: 0 }
 
   function somar(contas: Registro[], tipo: 'receita' | 'despesa') {
@@ -843,10 +847,12 @@ function relatorioDre(banco: Banco, query: URLSearchParams): Resposta {
         semPlano = { ...semPlano, [tipo]: semPlano[tipo] + valor }
         continue
       }
+      const liquido = tipo === 'receita' ? valor : -valor
       // Soma no plano e em todos os planos acima dele.
       let atual: Registro | undefined = planos.find((pl) => pl.id === planoId)
+      totais[tipoDoPlano(planos, atual!)] += liquido
       while (atual) {
-        valores.set(String(atual.id), (valores.get(String(atual.id)) ?? 0) + valor)
+        valores.set(String(atual.id), (valores.get(String(atual.id)) ?? 0) + liquido)
         const idPai = pai(atual)
         atual = idPai ? planos.find((pl) => pl.id === idPai) : undefined
       }
@@ -873,14 +879,14 @@ function relatorioDre(banco: Banco, query: URLSearchParams): Resposta {
       id: pl.id,
       codigo: String(pl.codigo ?? ''),
       nome: String(pl.nome ?? ''),
-      tipo: String(pl.tipo ?? ''),
+      tipo: tipoDoPlano(planos, pl),
       nivel: nivel(pl),
-      valor: arred(valores.get(String(pl.id)) ?? 0),
+      // Despesa aparece positiva (a tela põe entre parênteses); os outros, com o sinal do líquido.
+      valor: arred((tipoDoPlano(planos, pl) === 'despesa' ? -1 : 1) * (valores.get(String(pl.id)) ?? 0)) || 0,
     }))
-  const raizes = planos.filter((pl) => !pai(pl))
-  const totalTipo = (tipo: string) => arred(raizes.filter((pl) => pl.tipo === tipo).reduce((s, pl) => s + (valores.get(String(pl.id)) ?? 0), 0))
-  const receitas = arred(totalTipo('receita') + semPlano.receita)
-  const despesas = arred(totalTipo('despesa') + semPlano.despesa)
+  const receitas = arred(totais.receita + semPlano.receita)
+  const despesas = arred(semPlano.despesa - totais.despesa)
+  const outrosResultados = arred(totais.resultado)
 
   // Indicadores de vendas (pedidos do período): receita de vendas e custo estimado.
   const produtos = colecao(banco, 'produtos')
@@ -902,7 +908,8 @@ function relatorioDre(banco: Banco, query: URLSearchParams): Resposta {
       semPlano: { receita: arred(semPlano.receita), despesa: arred(semPlano.despesa) },
       receitas,
       despesas,
-      resultado: arred(receitas - despesas),
+      outrosResultados,
+      resultado: arred(receitas - despesas + outrosResultados),
       vendas: { receitaMercadorias: arred(vendas), custoEstimado: arred(custo), margemBruta: arred(vendas - custo), margemPercentual: vendas ? arred(((vendas - custo) / vendas) * 100) : 0 },
     },
   }
