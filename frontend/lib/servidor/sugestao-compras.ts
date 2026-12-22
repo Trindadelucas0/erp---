@@ -5,6 +5,7 @@
  *   POST /sugestao-compras/pedido     { fornecedorId, itens: [{ produtoId, quantidade }] }
  *                                      → cria o pedido de compra em rascunho
  */
+import { mesBrasilia } from '@/lib/data-brasilia'
 import {
   FILTROS_PADRAO,
   calcularProduto,
@@ -91,7 +92,7 @@ function normalizarFiltros(corpo: Record<string, unknown>): FiltrosSugestao {
   }
 }
 
-const mesDe = (data: unknown) => String(data ?? '').slice(0, 7)
+const mesDe = mesBrasilia
 
 /** Vendas líquidas (vendido − devolvido) e faturamento por produto e mês. */
 function vendasPorProduto(banco: Banco) {

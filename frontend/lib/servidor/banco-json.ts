@@ -69,11 +69,11 @@ async function conteudoInicial(): Promise<string> {
 }
 
 /**
- * Cache do banco em memória: só relê o arquivo quando ele mudou (data de modificação),
+ * Cache do banco em memória: só relê o arquivo quando ele mudou (data de modificação ou tamanho),
  * em vez de ler e converter o JSON inteiro várias vezes por requisição. Mudanças feitas
  * direto no arquivo continuam valendo (a data muda e o cache é descartado).
  */
-let cache: { mtimeMs: number; texto: string } | null = null
+let cache: { mtimeMs: number; size: number; texto: string } | null = null
 
 /**
  * Banco indisponível (arquivo corrompido ou outra cópia do sistema usando os dados): a API
@@ -84,9 +84,9 @@ export class ErroBancoIndisponivel extends Error {}
 /** Texto atual do db.json (do cache, se o arquivo não mudou). */
 async function lerTexto(): Promise<string> {
   try {
-    const { mtimeMs } = await fs.stat(CAMINHO_BANCO)
-    if (!cache || cache.mtimeMs !== mtimeMs) {
-      cache = { mtimeMs, texto: await fs.readFile(CAMINHO_BANCO, 'utf8') }
+    const { mtimeMs, size } = await fs.stat(CAMINHO_BANCO)
+    if (!cache || cache.mtimeMs !== mtimeMs || cache.size !== size) {
+      cache = { mtimeMs, size, texto: await fs.readFile(CAMINHO_BANCO, 'utf8') }
     }
     return cache.texto
   } catch (erro) {
@@ -210,8 +210,8 @@ async function gravarTexto(texto: string) {
   const temporario = `${CAMINHO_BANCO}.tmp`
   await fs.writeFile(temporario, texto, 'utf8')
   await trocarArquivo(temporario, CAMINHO_BANCO)
-  const { mtimeMs } = await fs.stat(CAMINHO_BANCO)
-  cache = { mtimeMs, texto }
+  const { mtimeMs, size } = await fs.stat(CAMINHO_BANCO)
+  cache = { mtimeMs, size, texto }
 }
 
 /** Lê o banco (somente leitura). Na mesma requisição, reaproveita a conversão se o arquivo não mudou. */

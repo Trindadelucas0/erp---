@@ -3,6 +3,7 @@
  * da fila "Para fazer hoje" (o que está atrasado, o que é de hoje e o que vem nos próximos dias).
  * Sem acesso a banco: serve à tela e ao servidor.
  */
+import { diaBrasilia } from '@/lib/data-brasilia'
 import { crmDo, proximoContatoAgendado, situacaoCrm, type CrmOrcamento, type SituacaoCrm } from '@/lib/vendas/crm'
 
 export type ItemResumoPainel = { descricao: string; quantidade: number; unidade: string }
@@ -76,7 +77,7 @@ export function inicioDoPeriodo(periodo: PeriodoPainel, hoje: string): string {
  * o fechado, na data do orçamento (a mesma regra dos indicadores do mês).
  */
 export function dataDeEncerramento(o: { status: string; data: string; crm?: Partial<CrmOrcamento> | null }): string {
-  if (o.status === 'perdido') return String(o.crm?.perda?.em ?? o.data ?? '').slice(0, 10)
+  if (o.status === 'perdido') return diaBrasilia(o.crm?.perda?.em ?? o.data)
   return String(o.data ?? '').slice(0, 10)
 }
 

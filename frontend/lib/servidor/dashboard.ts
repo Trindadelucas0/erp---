@@ -9,6 +9,7 @@
  *  - Logística: tempo médio de separação (início → fim da bipagem) e espera na fila
  *    (pedido liberado → início), pedidos separados no mês, em separação agora.
  */
+import { diaBrasilia, mesBrasilia } from '@/lib/data-brasilia'
 import { acompanhamento, mesAtualLocal } from '@/lib/servidor/compras-gestao'
 import { colecao, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
@@ -25,7 +26,7 @@ function somaVendas(banco: Banco, p: Periodo) {
   let pedidos = 0
   for (const pv of colecao(banco, 'pedidosVenda')) {
     if (!pedidoRecebido(pv)) continue
-    const data = String(pv.data ?? pv.createdAt ?? '').slice(0, 10)
+    const data = diaBrasilia(pv.data ?? pv.createdAt)
     if (data < p.de || data > p.ate) continue
     total += num(pv.total)
     pedidos++
@@ -33,7 +34,7 @@ function somaVendas(banco: Banco, p: Periodo) {
   let devolvido = 0
   for (const d of colecao(banco, 'devolucoesVenda')) {
     if (d.status === 'cancelada' || d.status === 'solicitada') continue
-    const data = String(d.data ?? d.createdAt ?? '').slice(0, 10)
+    const data = diaBrasilia(d.data ?? d.createdAt)
     if (data >= p.de && data <= p.ate) devolvido += num(d.total)
   }
   const liquido = total - devolvido
@@ -109,7 +110,7 @@ const minutos = (de: unknown, ate: unknown) => {
 
 function logistica(banco: Banco, mes: string) {
   const seps = colecao(banco, 'requisicoes').filter((r) => r.tipoOperacao === 'separacao')
-  const concluidasMes = seps.filter((r) => r.status === 'concluida' && String(r.concluidoEm ?? '').slice(0, 7) === mes)
+  const concluidasMes = seps.filter((r) => r.status === 'concluida' && mesBrasilia(r.concluidoEm) === mes)
   // Por pedido: do primeiro início ao último fim (o pedido pode ter várias ordens, uma por item).
   const porPedido = new Map<string, Registro[]>()
   for (const r of concluidasMes) {
@@ -129,7 +130,7 @@ function logistica(banco: Banco, mes: string) {
   }
   const media = (v: number[]) => (v.length ? arred(v.reduce((s, x) => s + x, 0) / v.length) : null)
   const pedidosSeparadosMes = pedidosDaLogistica(banco).filter(
-    (p) => String((p.separacao as { concluidaEm?: string } | undefined)?.concluidaEm ?? '').slice(0, 7) === mes
+    (p) => mesBrasilia((p.separacao as { concluidaEm?: string } | undefined)?.concluidaEm) === mes
   ).length
   return {
     tempoMedioSeparacaoMin: media(temposSeparacao),

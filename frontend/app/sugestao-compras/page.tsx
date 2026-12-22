@@ -8,6 +8,7 @@
  * Nada é buscado ao abrir além das listas pequenas dos filtros (fornecedores e marcas). Depois de
  * calcular, o ciclo de compra e o crescimento são simulados na própria tela, sem nova consulta.
  */
+import { hojeBrasilia } from '@/lib/data-brasilia'
 import { useEffect, useMemo, useState } from 'react'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { Button } from '@/components/ui/button'
@@ -408,7 +409,7 @@ function Conteudo() {
     const url = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' }))
     const a = document.createElement('a')
     a.href = url
-    a.download = `sugestao-compras-${new Date().toISOString().slice(0, 10)}.csv`
+    a.download = `sugestao-compras-${hojeBrasilia()}.csv`
     a.click()
     URL.revokeObjectURL(url)
   }

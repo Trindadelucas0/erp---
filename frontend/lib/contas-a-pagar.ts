@@ -1,3 +1,4 @@
+import { diaBrasilia } from '@/lib/data-brasilia'
 import { hojeLocal } from '@/lib/logistica'
 
 /** "credito": crédito do cliente (devolução de venda já paga), usado como pagamento nas próximas compras. */
@@ -218,9 +219,7 @@ export function varianteStatusContaPagar(status: string): VarianteStatusContaPag
 
 /** Extrai YYYY-MM-DD do ISO (prefixo) — evita deslocar um dia no fuso local. */
 export function dataCivilDoIso(iso: string | null | undefined): string | null {
-  if (!iso) return null
-  const m = String(iso).match(/^(\d{4}-\d{2}-\d{2})/)
-  return m?.[1] ?? null
+  return diaBrasilia(iso) || null
 }
 
 export function diasAteVencimento(iso: string | null | undefined): number | null {

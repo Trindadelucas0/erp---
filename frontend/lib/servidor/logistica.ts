@@ -15,6 +15,7 @@
  *   GET    /logistica/retirada?busca=                     → pedidos para o totem
  *   POST   /logistica/retirada/:pedidoId                  → cliente pediu a retirada no totem
  */
+import { diaBrasilia } from '@/lib/data-brasilia'
 import {
   confereEndereco,
   confereProduto,
@@ -1025,7 +1026,7 @@ export function tratarLogistica(
     const entregas = pedidosDaLogistica(banco)
       .filter((p) => modalidadeDoPedido(p.prazoEntrega) === 'entregar')
       .map((p) => resumoPedido(banco, p))
-      .filter((p) => !['aguardando_pagamento', 'cancelado', 'devolvido'].includes(p.etapa) &&(p.etapa !== 'entregue' || String(p.entregueEm ?? '').slice(0, 10) === hoje))
+      .filter((p) => !['aguardando_pagamento', 'cancelado', 'devolvido'].includes(p.etapa) &&(p.etapa !== 'entregue' || diaBrasilia(p.entregueEm) === hoje))
       .sort((a, b) => {
         // Sem hora marcada, o período da venda ordena: manhã antes da tarde.
         const hora = (x: typeof a) => x.agendamento?.hora ?? (x.agendamento?.periodo === 'manha' ? '11:59' : x.agendamento?.periodo === 'tarde' ? '17:59' : '99:99')

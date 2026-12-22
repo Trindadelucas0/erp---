@@ -7,6 +7,7 @@
  * fora do db.json: assim o banco não cresce a cada alteração. Quando o arquivo passa de 20 MB,
  * ele é guardado como dados/auditoria-AAAA-MM-DD-HHMMSS.jsonl e um novo começa (nada é apagado).
  */
+import { diaBrasilia } from '@/lib/data-brasilia'
 import { promises as fs } from 'fs'
 import path from 'path'
 import { colecao, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
@@ -156,13 +157,13 @@ export async function consultarAuditoria(params: URLSearchParams) {
   const usuarioId = params.get('usuarioId') ?? ''
   const de = params.get('dataInicio') ?? ''
   const ate = params.get('dataFim') ?? ''
+  const noPeriodo = (dia: string) => (!de || dia >= de) && (!ate || dia <= ate)
   const filtrados = (await lerRegistros())
     .filter(
       (l) =>
         (!entidade || l.entidade === entidade) &&
         (!usuarioId || l.usuarioId === usuarioId) &&
-        (!de || String(l.criadoEm).slice(0, 10) >= de) &&
-        (!ate || String(l.criadoEm).slice(0, 10) <= ate)
+        ((!de && !ate) || noPeriodo(diaBrasilia(l.criadoEm)))
     )
     .reverse()
   return {

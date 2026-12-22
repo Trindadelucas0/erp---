@@ -8,6 +8,7 @@
  * O custo vem da nota de entrada mais recente do produto (qualquer nota não cancelada com o item
  * ligado ao produto, mesmo antes da contagem). Sem nota, vale o custo do cadastro.
  */
+import { diaBrasilia } from '@/lib/data-brasilia'
 import { formatarNcm, somenteDigitos, type ParametrosFiscaisNcm } from '@/lib/ncm'
 import { INICIO_REFORMA, cobraCbsIbsPorFora, normalizarParametrizacao, regraNaData, type ParametrizacaoCustos } from '@/lib/parametrizacao-custos'
 import {
@@ -43,10 +44,7 @@ function hojeLocal(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-const dataCurta = (iso: unknown) => {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso ?? ''))
-  return m ? `${m[3]}/${m[2]}/${m[1]}` : ''
-}
+const dataCurta = (iso: unknown) => diaBrasilia(iso).split('-').reverse().join('/')
 
 function situacaoDoNcm(p: ParametrosFiscaisNcm | null): string {
   if (!p) return 'NCM sem parametrização: tributado no padrão'
@@ -134,7 +132,7 @@ function linhaDoProduto(
           st: d.st / unidades,
           icms: d.icms / unidades,
           // Só a CBS, e só de nota já na regra nova: a de 2026 é alíquota de teste e é calculada.
-          cbsIbs: String(rec.entradaEm ?? rec.createdAt ?? '').slice(0, 10) >= INICIO_REFORMA ? (Number(d.cbs) || 0) / unidades : 0,
+          cbsIbs: diaBrasilia(rec.entradaEm ?? rec.createdAt) >= INICIO_REFORMA ? (Number(d.cbs) || 0) / unidades : 0,
         },
         p,
         ncm,

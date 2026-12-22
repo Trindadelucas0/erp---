@@ -11,6 +11,7 @@
  * O vendedor vê só os orçamentos dele (o servidor filtra); os demais veem todos, com filtro por
  * vendedor. A lista vem resumida de GET /orcamentos/painel (encerrados só do período escolhido).
  */
+import { diaBrasilia } from '@/lib/data-brasilia'
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
 import { ReguaMetaVendedor, type MinhaMeta } from '@/components/orcamentos/regua-meta-vendedor'
@@ -504,7 +505,7 @@ function ConteudoDaPagina() {
           </p>
           {contato ? (
             <p className="border-l-2 border-border pl-2 text-xs">
-              Último contato, {diaEMes(contato.em.slice(0, 10))}: “{contato.texto}”
+              Último contato, {diaEMes(diaBrasilia(contato.em))}: “{contato.texto}”
             </p>
           ) : l.situacao === 'negociacao' && !l.aguardando ? (
             <p className="text-xs text-muted-foreground">Sem contato registrado.</p>

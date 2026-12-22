@@ -7,6 +7,7 @@
  *
  * A trava fica na aprovação do pedido de compra (conferirAprovacaoPedido).
  */
+import { diaBrasilia, mesBrasilia } from '@/lib/data-brasilia'
 import {
   CONFIG_COMPRAS_PADRAO,
   DEFINICAO_METAS,
@@ -51,7 +52,7 @@ export function mesAtualLocal(d = new Date()): string {
 
 /** Mês em que o pedido comprometeu o orçamento: o da aprovação (antigos: o da criação). */
 function competenciaDoPedido(p: Registro): string {
-  return String(p.aprovadoEm ?? p.createdAt ?? '').slice(0, 7)
+  return mesBrasilia(p.aprovadoEm ?? p.createdAt)
 }
 
 /** Bruto e líquido do item: bruto = quantidade × preço; líquido = bruto − desconto (o maior entre valor e %) + outras despesas. */
@@ -163,14 +164,14 @@ function indicadores(banco: Banco, competencia: string, pedidos: Registro[]) {
   const produtos = colecao(banco, 'produtos')
   const valorEstoque = produtos.reduce((s, p) => s + Math.max(0, num(p.estoque)) * num(p.precoCusto), 0)
   const hoje = new Date()
-  const limite12 = new Date(hoje.getFullYear() - 1, hoje.getMonth(), hoje.getDate()).toISOString().slice(0, 10)
-  const limite90 = new Date(hoje.getTime() - 90 * 86400000).toISOString().slice(0, 10)
+  const limite12 = diaBrasilia(new Date(hoje.getFullYear() - 1, hoje.getMonth(), hoje.getDate(), 12))
+  const limite90 = diaBrasilia(new Date(hoje.getTime() - 90 * 86400000))
   let cmv12 = 0
   let cmv90 = 0
   let faturamentoMes = 0
   for (const pedido of colecao(banco, 'pedidosVenda')) {
     if (pedido.status === 'cancelado') continue
-    const data = String(pedido.data ?? pedido.createdAt ?? '').slice(0, 10)
+    const data = diaBrasilia(pedido.data ?? pedido.createdAt)
     if (data.slice(0, 7) === competencia) faturamentoMes += num(pedido.total)
     for (const item of (pedido.itens as Record<string, unknown>[] | undefined) ?? []) {
       const custo = num(produtoDoItem(banco, item)?.precoCusto) * num(item.quantidade)
@@ -284,7 +285,7 @@ export function dadosAutomacao(banco: Banco, mesAtual: string, mesesHistorico: n
   let pesoPrazoRec = 0
   for (const pedido of colecao(banco, 'pedidosVenda')) {
     if (pedido.status === 'cancelado') continue
-    const mes = String(pedido.data ?? pedido.createdAt ?? '').slice(0, 7)
+    const mes = mesBrasilia(pedido.data ?? pedido.createdAt)
     if (!meses12.has(mes)) continue
     somar(faturamentoPorMes, mes, num(pedido.total))
     for (const item of (pedido.itens as Record<string, unknown>[] | undefined) ?? []) {
@@ -303,7 +304,7 @@ export function dadosAutomacao(banco: Banco, mesAtual: string, mesesHistorico: n
   // Devolução tira da venda e do custo.
   for (const d of colecao(banco, 'devolucoesVenda')) {
     if (d.status === 'cancelada') continue
-    const mes = String(d.data ?? d.createdAt ?? '').slice(0, 7)
+    const mes = mesBrasilia(d.data ?? d.createdAt)
     if (!meses12.has(mes)) continue
     somar(faturamentoPorMes, mes, -num(d.total))
     for (const item of (d.itens as Record<string, unknown>[] | undefined) ?? []) {

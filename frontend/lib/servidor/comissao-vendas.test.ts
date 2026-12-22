@@ -61,6 +61,18 @@ describe('Comissão do funcionário (contracheque e relatório)', () => {
     expect(comissaoDoFuncionario(bancoDeTeste(undefined), 'ana', '2026-12')).toMatchObject({ base: 1500, comissao: 30 })
   })
 
+  it('venda recebida às 21h30 do último dia do mês conta naquele mês (item 36)', () => {
+    const banco = bancoDeTeste(true) as unknown as Record<string, unknown>
+    banco.configComissaoVendas = { regras: [{ id: 'g', nome: 'Geral', vendedorIds: [], tipo: 'percentual', percentual: 2, faixas: [], produtosEspeciais: [], momento: 'pago' }] }
+    banco.devolucoesVenda = []
+    // 21h30 de 31/12 em Brasília; o segundo, 00h30 de 01/01.
+    const [p1, p2] = banco.pedidosVenda as Record<string, unknown>[]
+    p1.pagamento = { recebidoEm: '2027-01-01T00:30:00.000Z' }
+    p2.pagamento = { recebidoEm: '2027-01-01T03:30:00.000Z' }
+    expect(comissaoDoFuncionario(banco as unknown as Banco, 'ana', '2026-12')).toMatchObject({ base: 1000, comissao: 20 })
+    expect(comissaoDoFuncionario(banco as unknown as Banco, 'ana', '2027-01')).toMatchObject({ base: 1000, comissao: 20 })
+  })
+
   describe('devolução descontada item a item (item 6)', () => {
     /** Pedido com um produto que gera comissão (p1) e outro que não (p2), mais frete. */
     function comDevolucao(devolucao: Record<string, unknown>, status = 'entregue') {

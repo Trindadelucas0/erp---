@@ -6,6 +6,7 @@
  *   GET /vida-fornecedor?busca=     → fornecedores com o total fornecido
  *   GET /vida-fornecedor/:id        → tudo do fornecedor: pedidos de compra, entradas, itens, financeiro
  */
+import { diaBrasilia } from '@/lib/data-brasilia'
 import { ROTULO_ETAPA, ROTULO_MODALIDADE, etapaDoPedido, modalidadeDoPedido } from '@/lib/logistica'
 import { rotuloStatusUi } from '@/lib/status-pedido-compra'
 import { soDigitos, type ColunaDaVida, type IndicadorDaVida, type LinhaDaVida, type PessoaNaBusca, type SecaoDaVida, type VidaDaPessoa } from '@/lib/vida'
@@ -25,7 +26,7 @@ type Resposta = { corpo: unknown; status?: number }
 
 const num = (v: unknown) => Number(v) || 0
 const dinheiro = (v: number) => Math.round(v * 100) / 100
-const dia = (v: unknown) => (/^\d{4}-\d{2}-\d{2}/.test(String(v ?? '')) ? String(v).slice(0, 10) : null)
+const dia = (v: unknown) => diaBrasilia(v) || null
 const itensDe = (r: Registro) => (Array.isArray(r.itens) ? (r.itens as Record<string, unknown>[]) : [])
 const maisRecente = (datas: (string | null)[]) => datas.filter((d): d is string => !!d).sort().at(-1) ?? null
 const porDataDesc = (a: string | null, b: string | null) => String(b ?? '').localeCompare(String(a ?? ''))

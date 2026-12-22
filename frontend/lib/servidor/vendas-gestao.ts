@@ -38,6 +38,7 @@ import {
   type MomentoComissao,
   type RegraComissaoNomeada,
 } from '@/lib/vendas/comissao'
+import { diaBrasilia, hojeBrasilia, mesBrasilia } from '@/lib/data-brasilia'
 import { regraDoCargo, type RegraSalario } from '@/lib/rh/folha'
 import { entregaSemFrete, erroProdutosRepetidos, rotuloTipoEntrega } from '@/lib/orcamento-layout'
 import { normalizarParametrizacao } from '@/lib/parametrizacao-custos'
@@ -73,10 +74,7 @@ function falha(mensagem: string, status = 400): Resposta {
 }
 
 const dois = (n: number) => String(n).padStart(2, '0')
-function hoje(): string {
-  const d = new Date()
-  return `${d.getFullYear()}-${dois(d.getMonth() + 1)}-${dois(d.getDate())}`
-}
+const hoje = () => hojeBrasilia()
 const arred = (v: number) => Math.round(v * 100) / 100
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0)
 
@@ -290,7 +288,7 @@ export function realizadoDoMes(
     }
   }
   for (const d of colecao(banco, 'devolucoesVenda')) {
-    if (['cancelada', 'solicitada'].includes(String(d.status)) || !String(d.data ?? d.createdAt ?? '').startsWith(competencia)) continue
+    if (['cancelada', 'solicitada'].includes(String(d.status)) || mesBrasilia(d.data ?? d.createdAt) !== competencia) continue
     const pedido = pedidos.find((x) => x.id === d.pedidoId)
     const vendedor = pedido ? vendedorDoPedido(banco, pedido) : ''
     const valor = num(d.total ?? d.valorTotal)
@@ -518,7 +516,7 @@ async function tratarOrcamento(
         vendas.push({
           pedidoId: String(p.id),
           pedidoNumero: String(p.numero ?? ''),
-          data: String(p.data ?? '').slice(0, 10) || String(p.createdAt ?? '').slice(0, 10),
+          data: diaBrasilia(p.data) || diaBrasilia(p.createdAt),
           quantidade: num(item.quantidade),
           unidade: String(item.unidade ?? ''),
           precoUnitario: preco,
@@ -553,7 +551,7 @@ async function tratarOrcamento(
       if (restritoPedidos && vendedorDoPedido(banco, p) !== usuario.id) continue
       const doCliente = (cadastro && p.clienteId === cadastro.id) || documentos.has(documentoDoPedido(banco, p))
       if (!doCliente) continue
-      const data = String(p.data ?? '').slice(0, 10) || String(p.createdAt ?? '').slice(0, 10)
+      const data = diaBrasilia(p.data) || diaBrasilia(p.createdAt)
       const numero = String(p.numero ?? '')
       if (!ultimo || data > ultimo.data || (data === ultimo.data && (Number(numero) || 0) > (Number(ultimo.numero) || 0))) {
         ultimo = { id: String(p.id), numero, data, total: num(p.total) }
@@ -795,7 +793,7 @@ function periodo(query: URLSearchParams): { inicio: string; fim: string } {
 }
 
 const dentro = (data: unknown, p: { inicio: string; fim: string }) => {
-  const d = String(data ?? '').slice(0, 10)
+  const d = diaBrasilia(data)
   return !!d && d >= p.inicio && d <= p.fim
 }
 
@@ -973,7 +971,7 @@ function relatorioVendas(banco: Banco, query: URLSearchParams, usuario: Registro
   const recebidoVendedor = new Map<string, { recebidoPor: string; forma: string; pedidos: number; valor: number }>()
   for (const ped of pedidos) {
     const pg = ped.pagamento as { origem?: string; forma?: string; recebidoEm?: string; recebidoPor?: string; recebidoPorId?: string } | undefined
-    if (!pg || pg.origem !== 'vendedor' || ped.status === 'cancelado' || !dentro(String(pg.recebidoEm ?? '').slice(0, 10), p)) continue
+    if (!pg || pg.origem !== 'vendedor' || ped.status === 'cancelado' || !dentro(pg.recebidoEm, p)) continue
     if (restrito && pg.recebidoPorId !== usuario.id) continue
     const forma = String(pg.forma ?? '')
     const chave = `${pg.recebidoPorId ?? pg.recebidoPor}|${forma}`
@@ -1077,7 +1075,7 @@ function vendasPorVendedor(banco: Banco, config: ConfigComissaoVendas, p: { inic
     const vendedor = vendedorDoPedido(banco, ped)
     if (!vendedor || (soDoVendedor && vendedor !== soDoVendedor)) continue
     const pago = ped.pagamento as { recebidoEm?: string } | undefined
-    const dataBase = momentoDo(vendedor) === 'pago' ? (pago ? String(pago.recebidoEm ?? ped.data).slice(0, 10) : '') : String(ped.data ?? '')
+    const dataBase = momentoDo(vendedor) === 'pago' ? (pago ? diaBrasilia(pago.recebidoEm ?? ped.data) : '') : String(ped.data ?? '')
     if (!dentro(dataBase, p)) continue
     const a = acumulado(vendedor)
     const clientePaga = !clientesSemComissao.has(String(ped.clienteId ?? ''))
