@@ -53,6 +53,17 @@ describe('telefonesParaEnvio', () => {
     ])
   })
 
+  it('orçamento da tela, só com o CPF/CNPJ do cliente, acha o telefone do cadastro (item 95)', () => {
+    const b = banco({ cnpj: '12345678000195', celular: '(11) 98888-7777', celularWhatsapp: true })
+    expect(telefonesParaEnvio(b, { ...orcamento, clienteId: undefined }).map((t) => t.numero)).toEqual(['5511988887777', '551130001000'])
+  })
+
+  it('o documento mostra o nome do vendedor, que é funcionário (item 94)', () => {
+    const b = { ...banco({}), funcionarios: [{ id: 'fun-1', nome: 'Bia' }] } as Banco
+    expect(montarDocumentoOrcamento(b, { ...orcamento, vendedorId: 'fun-1' }).vendedor).toBe('Bia')
+    expect(montarDocumentoOrcamento(b, orcamento).vendedor).toBe('Ana')
+  })
+
   it('sem cliente cadastrado usa o telefone do orçamento, sem marcação', () => {
     const lista = telefonesParaEnvio({ clientes: [] }, orcamento)
     expect(lista).toEqual([{ numero: '551130001000', exibicao: '(11) 3000-1000', origem: 'Telefone do orçamento', marcado: false }])

@@ -15,6 +15,7 @@ import {
 } from '@/lib/orcamento-layout'
 import { exigeAgendamento, rotuloAgendamento } from '@/lib/entrega-agendada'
 import { colecao, type Banco, type Registro } from './banco-json'
+import { clientePorDocumento, documentoDoOrcamento } from './credito-cliente'
 
 const texto = (v: unknown) => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '')
 const numero = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0)
@@ -54,7 +55,9 @@ function rotuloCondicao(orcamento: Registro): string {
 /** Documento do orçamento que o cliente vê (impressão e link do WhatsApp). */
 export function montarDocumentoOrcamento(banco: Banco, orcamento: Registro): DocumentoOrcamento {
   const empresa = colecao(banco, 'empresas').find((e) => e.active !== false) ?? ({} as Registro)
-  const vendedor = colecao(banco, 'usuarios').find((u) => u.id === orcamento.vendedorId)
+  // O vendedor é um funcionário; "usuarios" só tem os logins antigos.
+  const vendedor =
+    colecao(banco, 'funcionarios').find((f) => f.id === orcamento.vendedorId) ?? colecao(banco, 'usuarios').find((u) => u.id === orcamento.vendedorId)
   const ajuste = numero(orcamento.ajusteCondicaoPercentual)
   const itens = itensDoOrcamento(orcamento).filter((i) => i.codigo || i.descricao)
   const resumo = resumirOrcamento({
@@ -98,7 +101,7 @@ export function montarDocumentoOrcamento(banco: Banco, orcamento: Registro): Doc
       email: texto(orcamento.email),
       contato: texto(orcamento.contato),
     },
-    vendedor: texto(vendedor?.name),
+    vendedor: texto(vendedor?.nome) || texto(vendedor?.name),
     condicaoPagamento: rotuloCondicao(orcamento),
     // Tipo de entrega por item: o documento lista todos os tipos e marca cada item com o seu.
     tipoEntrega: variosTipos
@@ -136,7 +139,9 @@ export function montarDocumentoOrcamento(banco: Banco, orcamento: Registro): Doc
  * depois o telefone digitado no orçamento (sem marcação). Sem repetir número.
  */
 export function telefonesParaEnvio(banco: Banco, orcamento: Registro): TelefoneEnvio[] {
-  return telefonesDoCadastro(colecao(banco, 'clientes').find((c) => c.id === orcamento.clienteId), orcamento.telefone)
+  // A tela grava o CPF/CNPJ do cliente, não o id do cadastro.
+  const cliente = clientePorDocumento(banco, documentoDoOrcamento(orcamento)) ?? colecao(banco, 'clientes').find((c) => c.id === orcamento.clienteId)
+  return telefonesDoCadastro(cliente, orcamento.telefone)
 }
 
 /** Telefones de um cadastro (cliente ou fornecedor), os marcados como WhatsApp primeiro. */
