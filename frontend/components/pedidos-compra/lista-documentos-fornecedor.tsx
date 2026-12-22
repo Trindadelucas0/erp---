@@ -30,9 +30,6 @@ export function rotuloStatusConferencia(
     return { texto: 'Em conferência', variante: 'pendente' }
   }
 
-  if (opcoes?.conferidoEm) {
-    return { texto: 'Conferido com IA', variante: 'pendente' }
-  }
   return { texto: 'Aguardando conferência', variante: 'pendente' }
 }
 

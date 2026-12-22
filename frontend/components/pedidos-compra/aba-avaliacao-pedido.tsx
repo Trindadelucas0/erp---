@@ -243,16 +243,12 @@ export function AbaAvaliacaoPedido({
         </Button>
         {podeEditar && anexo.statusConferencia === 'pendente' && (
           <>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => onAbrirConferencia(anexo)}
-            >
-              {anexo.relatorioConferencia || anexo.conferidoEm
-                ? 'Ver relatório'
-                : 'Conferir com IA'}
-            </Button>
+            {/* A conferência com IA ainda não existe no servidor: o botão só aparece quando há relatório. */}
+            {anexo.relatorioConferencia ? (
+              <Button type="button" variant="outline" size="sm" onClick={() => onAbrirConferencia(anexo)}>
+                Ver relatório
+              </Button>
+            ) : null}
             <BotaoPrimario
               type="button"
               size="sm"
@@ -327,26 +323,28 @@ export function AbaAvaliacaoPedido({
       <CardPadrao
         compacto
         titulo="Documentos do fornecedor"
-        descricao="Documentos enviados pelo fornecedor no portal ou anexados por você. Baixe para conferir manualmente, aprove ou solicite ajuste — Conferir com IA é opcional."
+        descricao="Anexe aqui o documento que o fornecedor mandou (orçamento, proposta ou confirmação). Baixe para conferir e depois aprove ou solicite ajuste."
       >
         {podeEditar && (
           <div className="mb-3 space-y-1">
-            <label className="flex w-fit cursor-pointer items-center gap-2 text-sm text-primary hover:underline">
+            <label htmlFor="anexo-documento-fornecedor" className="block text-sm font-medium">
               {enviandoAnexo ? 'Enviando...' : 'Anexar documento do fornecedor'}
-              <input
-                type="file"
-                className="hidden"
-                accept={ACCEPT_ANEXO_FORNECEDOR}
-                disabled={enviandoAnexo}
-                onChange={onEnviarAnexo}
-              />
             </label>
-            <p className="text-xs text-muted-foreground">{MENSAGEM_TIPOS_ANEXO_PERMITIDOS}</p>
+            <input
+              id="anexo-documento-fornecedor"
+              name="anexo-documento-fornecedor"
+              type="file"
+              className="block w-full max-w-md text-sm file:mr-3 file:h-9 file:cursor-pointer file:rounded-md file:border file:border-border file:bg-background file:px-3 file:text-sm file:font-medium"
+              accept={ACCEPT_ANEXO_FORNECEDOR}
+              disabled={enviandoAnexo}
+              onChange={onEnviarAnexo}
+            />
+            <p className="text-xs text-muted-foreground">{MENSAGEM_TIPOS_ANEXO_PERMITIDOS} Até 5 MB.</p>
           </div>
         )}
 
         {mensagemDocumentos && (
-          <p className="mb-2 text-sm text-muted-foreground">{mensagemDocumentos}</p>
+          <p role="status" className="mb-2 text-sm text-muted-foreground">{mensagemDocumentos}</p>
         )}
         {mensagemDecisaoAnexo && (
           <p className="mb-2 text-sm text-muted-foreground">{mensagemDecisaoAnexo}</p>

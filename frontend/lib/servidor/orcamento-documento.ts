@@ -136,7 +136,11 @@ export function montarDocumentoOrcamento(banco: Banco, orcamento: Registro): Doc
  * depois o telefone digitado no orçamento (sem marcação). Sem repetir número.
  */
 export function telefonesParaEnvio(banco: Banco, orcamento: Registro): TelefoneEnvio[] {
-  const cliente = colecao(banco, 'clientes').find((c) => c.id === orcamento.clienteId)
+  return telefonesDoCadastro(colecao(banco, 'clientes').find((c) => c.id === orcamento.clienteId), orcamento.telefone)
+}
+
+/** Telefones de um cadastro (cliente ou fornecedor), os marcados como WhatsApp primeiro. */
+export function telefonesDoCadastro(cliente: Registro | undefined, telefoneDoOrcamento?: unknown): TelefoneEnvio[] {
   const lista: TelefoneEnvio[] = []
   const incluir = (valor: unknown, origem: string, marcado: boolean) => {
     const numeroWa = telefoneWhatsApp(texto(valor))
@@ -157,6 +161,6 @@ export function telefonesParaEnvio(banco: Banco, orcamento: Registro): TelefoneE
     incluir(cliente.celular, 'Celular do cadastro', cliente.celularWhatsapp === true)
     incluir(cliente.telefone, 'Telefone do cadastro', cliente.celularWhatsapp === true)
   }
-  incluir(orcamento.telefone, 'Telefone do orçamento', false)
+  incluir(telefoneDoOrcamento, 'Telefone do orçamento', false)
   return [...lista.filter((t) => t.marcado), ...lista.filter((t) => !t.marcado)]
 }

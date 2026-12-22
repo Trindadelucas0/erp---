@@ -200,8 +200,11 @@ export function veCustoDoProduto(perfil: PerfilAutorizacao): boolean {
 export function veFichaDeFuncionario(perfil: PerfilAutorizacao): boolean {
   return perfil.ehAdmin || temTela(perfil, PESSOAS_LEITURA)
 }
+/** Anexo de um registro (lib/servidor/anexos.ts): anexar e excluir o anexo é editar o registro, não excluí-lo. */
+const ehRotaDeAnexo = (segmentos: string[]) => !!segmentos[1] && (segmentos[2] === 'anexos' || segmentos[2] === 'anexos-fornecedor')
 
 function acaoDoMetodo(metodo: string, segmentos: string[]): string {
+  if (ehRotaDeAnexo(segmentos)) return 'edit'
   const acao = segmentos[2] ?? (segmentos[1] && !/^[0-9a-f-]{8,}$|^[a-z]+-\d+$/i.test(segmentos[1]) ? segmentos[1] : '')
   // Liberar a retirada vencida é decisão de supervisor (mesma permissão de aprovar).
   if (acao === 'aprovacao' || acao === 'aprovar' || acao === 'liberar-retirada') return 'approve'
@@ -210,6 +213,7 @@ function acaoDoMetodo(metodo: string, segmentos: string[]): string {
   // Parcelar cria vários títulos de uma vez: é criar, não editar.
   if (metodo === 'POST' && (segmentos[0] === 'contas-a-pagar' || segmentos[0] === 'contas-a-receber') && segmentos[1] === 'lote') return 'create'
   if (segmentos[0] === 'orcamentos' && (acao === 'finalizar' || acao === 'copiar')) return 'create'
+  if (segmentos[0] === 'pedidos-compra' && acao === 'copiar') return 'create'
   return 'edit'
 }
 
@@ -349,6 +353,10 @@ export function autorizarRota(perfil: PerfilAutorizacao, metodo: string, segment
 
   if (metodo === 'GET') {
     if (regra.telasLer && !temTela(perfil, regra.telasLer)) return 'Você não tem acesso a estes dados.'
+    // Boleto, comprovante e documento do fornecedor: só quem tem a tela do registro ou a consulta do módulo.
+    if (ehRotaDeAnexo(segmentos) && regra.modulo && !temTela(perfil, TELAS_DO_RECURSO[recurso] ?? []) && !perfil.permissoes.includes(`${regra.modulo}:view`)) {
+      return 'Você não tem acesso aos anexos deste registro.'
+    }
     return ''
   }
 

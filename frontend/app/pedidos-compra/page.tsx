@@ -360,6 +360,7 @@ function ConteudoDaPagina() {
                             variant="ghost"
                             size="sm"
                             title="Duplicar"
+                            aria-label={`Duplicar ${formatarPedido(p.numero)}`}
                             disabled={copiando}
                             onClick={() => void duplicarPedido(p.id)}
                           >
@@ -372,6 +373,7 @@ function ConteudoDaPagina() {
                             variant="ghost"
                             size="sm"
                             title="Editar"
+                            aria-label={`Editar ${formatarPedido(p.numero)}`}
                             onClick={() => roteador.push(`/pedidos-compra/${p.id}?modo=editar`)}
                           >
                             <Pencil className="size-4" />

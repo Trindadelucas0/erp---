@@ -104,6 +104,8 @@ import { ErroFuncaoLogistica, tratarFuncoesLogistica } from '@/lib/servidor/func
 import { ErroEndereco, tratarEstoqueEnderecos } from '@/lib/servidor/estoque-enderecos'
 import { ErroRecebimentoCompra } from '@/lib/servidor/recebimento-compras'
 import { tratarEntradaNotas } from '@/lib/servidor/entrada-notas'
+import { apagarAnexosDoRegistro, comAnexosDoPedido, tratarAnexos } from '@/lib/servidor/anexos'
+import { ehRotaDeEnvioPedidoCompra, tratarEnvioPedidoCompra } from '@/lib/servidor/pedido-compra-envio'
 import { tratarRecorrencias } from '@/lib/servidor/recorrencias-financeiras'
 import { tratarRegrasConvocacao } from '@/lib/servidor/convocacao'
 import { etapaDoPedido, modalidadeDoPedido } from '@/lib/logistica'
@@ -2447,7 +2449,7 @@ async function crud(
     if (!item && acao) return json(vazio(resto))
     if (!item) return erro('Registro não encontrado', 404)
     if (acao) return json({ ...vazio(resto), [recurso.singular]: limpar(paraTela(banco, item)) })
-    return json({ [recurso.singular]: limpar(paraTela(banco, item)) })
+    return json({ [recurso.singular]: limpar(recurso.colecao === 'pedidosCompra' ? comAnexosDoPedido(banco, item) : paraTela(banco, item)) })
   }
 
   // Premiação: grava só os campos do tipo escolhido e recusa regra incompleta.
@@ -3078,6 +3080,31 @@ async function rotear(
     if (contratacao) return json(contratacao.corpo, contratacao.status)
   }
 
+  // Anexos (contas, orçamento e pedido de compra): antes de todo o resto, para nunca cair na exclusão do registro.
+  const anexos = await tratarAnexos(req.method, segmentos, corpo, usuario)
+  if (anexos) {
+    if (!('arquivo' in anexos)) return json(anexos.corpo, anexos.status ?? 200)
+    const { conteudo, nome, mimeType } = anexos.arquivo
+    return new NextResponse(new Uint8Array(conteudo), {
+      status: 200,
+      headers: {
+        'Content-Type': mimeType,
+        'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(nome)}`,
+        'X-Content-Type-Options': 'nosniff',
+      },
+    })
+  }
+
+  // Pedido de compra: duplicar, enviar ao fornecedor, voltar para rascunho e decidir sobre o documento dele.
+  const envioPedidoCompra = ehRotaDeEnvioPedidoCompra(req.method, segmentos)
+  if (envioPedidoCompra) {
+    const resposta =
+      envioPedidoCompra === 'leitura'
+        ? tratarEnvioPedidoCompra(await lerBanco(), req.method, segmentos, corpo, usuario)
+        : await alterarBanco((banco) => tratarEnvioPedidoCompra(banco, req.method, segmentos, corpo, usuario))
+    return json(resposta.corpo, resposta.status ?? 200)
+  }
+
   if (['orcamentos', 'pedidos-venda', 'promocoes', 'relatorios', 'configuracoes', 'metas-vendas', 'comissao-vendas'].includes(segmentos[0])) {
     const vendas = await tratarVendasGestao(req.method, segmentos, req.nextUrl.searchParams, corpo, usuario)
     if (vendas) return json(vendas.corpo, vendas.status)
@@ -3388,7 +3415,11 @@ async function rotear(
   if (especial) return especial
 
   const encontrado = encontrarRecurso(segmentos)
-  if (encontrado) return crud(req, encontrado.recurso, encontrado.resto, corpo, usuario)
+  if (encontrado) {
+    const resposta = await crud(req, encontrado.recurso, encontrado.resto, corpo, usuario)
+    if (req.method === 'DELETE' && resposta.status < 400) await apagarAnexosDoRegistro(segmentos)
+    return resposta
+  }
 
   // Rota sem implementação: leitura responde vazio (a tela abre); gravação avisa que nada foi salvo.
   if (req.method === 'GET') return json(vazio(segmentos))

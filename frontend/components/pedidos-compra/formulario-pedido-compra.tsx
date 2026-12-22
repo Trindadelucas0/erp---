@@ -19,7 +19,7 @@ import {
   type AnexoFornecedor,
 } from '@/components/pedidos-compra/aba-avaliacao-pedido'
 import {
-  mensagemToastAvisoWhatsapp,
+  montarUrlWhatsapp,
   processarAvisoWhatsappPortal,
   type AvisoWhatsappPortal,
 } from '@/lib/whatsapp-portal'
@@ -143,10 +143,10 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
   const [mensagemPainelFornecedor, setMensagemPainelFornecedor] = useState('')
   const [numeroPedido, setNumeroPedido] = useState<number | undefined>()
   const [descricaoPedido, setDescricaoPedido] = useState('')
-  const [portalLiberadoEm, setPortalLiberadoEm] = useState<string | null>(null)
-  const [portalBloqueadoEm, setPortalBloqueadoEm] = useState<string | null>(null)
+  const [enviadoFornecedorEm, setEnviadoFornecedorEm] = useState<string | null>(null)
+  /** Link do WhatsApp montado no último envio: fica na tela para o caso de o navegador barrar a janela. */
+  const [linkWhatsapp, setLinkWhatsapp] = useState('')
   const [anexosFornecedor, setAnexosFornecedor] = useState<AnexoFornecedor[]>([])
-  const [liberandoPortal, setLiberandoPortal] = useState(false)
   const [voltandoParaRascunho, setVoltandoParaRascunho] = useState(false)
   const [confirmandoVoltarRascunho, setConfirmandoVoltarRascunho] = useState(false)
   const [mostrandoSenhaAprovacao, setMostrandoSenhaAprovacao] = useState(false)
@@ -388,8 +388,7 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
       deveAplicarPrazosFornecedorRef.current = false
       setNumeroPedido(p.numero)
       setDescricaoPedido(p.descricao ?? '')
-      setPortalLiberadoEm(p.portalLiberadoEm ?? null)
-      setPortalBloqueadoEm(p.portalBloqueadoEm ?? null)
+      setEnviadoFornecedorEm(p.enviadoFornecedorEm ?? null)
       setAnexosFornecedor(p.anexosFornecedor ?? [])
       setForm({
         fornecedorPessoaId: p.fornecedorPessoaId,
@@ -459,48 +458,45 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
     [carregarHistoricoProduto, hidratarProdutosPorIds]
   )
 
-  async function liberarPortalFornecedor() {
-    if (!pedidoId) return
-    setLiberandoPortal(true)
-    setMensagemPortal('')
-    try {
-      const { data } = await clienteHttp.post(`/pedidos-compra/${pedidoId}/liberar-portal`)
-      setPortalLiberadoEm(new Date().toISOString())
-      setPortalBloqueadoEm(null)
-      const aviso = data as AvisoWhatsappPortal
-      processarAvisoWhatsappPortal(aviso)
-      setMensagemPortal(mensagemToastAvisoWhatsapp(aviso, 'Enviado ao fornecedor'))
-    } catch (e: unknown) {
-      setMensagemPortal(extrairMensagemApi(e, 'Erro ao enviar o pedido ao fornecedor.'))
-    } finally {
-      setLiberandoPortal(false)
-    }
-  }
-
-  async function abrirWhatsappCredenciaisFornecedor() {
+  /**
+   * Abre o WhatsApp do fornecedor com o pedido escrito; quem manda a mensagem é a pessoa.
+   * No pedido já concluído também fica anotado que ele foi enviado.
+   */
+  async function enviarAoFornecedor(anotarEnvio: boolean) {
+    const avisar = anotarEnvio ? setMensagemPortal : setMensagemPainelFornecedor
     if (!pedidoId) {
       setErro('Salve o pedido antes de avisar o fornecedor pelo WhatsApp.')
       return
     }
     setAbrindoWhatsapp(true)
-    setErro('')
-    setMensagemPortal('')
+    setLinkWhatsapp('')
+    avisar('')
     try {
-      const { data } = await clienteHttp.get(`/pedidos-compra/${pedidoId}/whatsapp-credenciais`)
-      const aviso = data as AvisoWhatsappPortal
-      processarAvisoWhatsappPortal(aviso)
-      if (!aviso.avisoWhatsappDisponivel || !aviso.telefonesWhatsapp?.length) {
-        setMensagemPortal(
-          aviso.mensagemAviso ??
-            'Marque a opção WhatsApp em pelo menos um telefone do fornecedor.'
-        )
+      const { data } = anotarEnvio
+        ? await clienteHttp.post<AvisoWhatsappPortal & { enviadoFornecedorEm?: string | null }>(`/pedidos-compra/${pedidoId}/enviar-fornecedor`)
+        : await clienteHttp.get<AvisoWhatsappPortal & { enviadoFornecedorEm?: string | null }>(`/pedidos-compra/${pedidoId}/mensagem-fornecedor`)
+      const telefone = data.telefonesWhatsapp?.[0]
+      if (!data.avisoWhatsappDisponivel || !telefone || !data.textoWhatsapp) {
+        avisar(data.mensagemAviso ?? 'O fornecedor está sem telefone no cadastro.')
+        return
       }
+      if (anotarEnvio) setEnviadoFornecedorEm(data.enviadoFornecedorEm ?? null)
+      setLinkWhatsapp(montarUrlWhatsapp(telefone.valor, data.textoWhatsapp))
+      processarAvisoWhatsappPortal(data)
+      avisar(`WhatsApp aberto para ${telefone.valorFormatado} com o pedido escrito. Confira e envie a mensagem por lá.`)
     } catch (e: unknown) {
-      setErro(extrairMensagemApi(e, 'Erro ao abrir o WhatsApp do fornecedor.'))
+      avisar(extrairMensagemApi(e, 'Erro ao abrir o WhatsApp do fornecedor.'))
     } finally {
       setAbrindoWhatsapp(false)
     }
   }
+
+  /** O navegador pode barrar a janela aberta pelo sistema: o link fica na tela. */
+  const linkDoWhatsapp = linkWhatsapp ? (
+    <a href={linkWhatsapp} target="_blank" rel="noopener noreferrer" className="ml-1 font-semibold text-primary underline">
+      O WhatsApp não abriu? Abrir agora
+    </a>
+  ) : null
 
   async function voltarPedidoParaRascunho() {
     if (!pedidoId) return
@@ -508,24 +504,16 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
     setMensagemPortal('')
     try {
       const { data } = await clienteHttp.post(`/pedidos-compra/${pedidoId}/voltar-para-rascunho`)
-      const p = data.pedido as {
-        status?: string
-        portalLiberadoEm?: string | null
-        portalBloqueadoEm?: string | null
-        anexosFornecedor?: AnexoFornecedor[]
-      } | undefined
-      // Preserva o formulário atual — só sincroniza status/portal (e anexos se vierem).
+      const p = data.pedido as { status?: string; anexosFornecedor?: AnexoFornecedor[] } | undefined
+      // Preserva o formulário atual — só sincroniza a situação e os documentos.
       setForm((f) => ({ ...f, status: p?.status ?? 'rascunho' }))
-      if (p?.portalLiberadoEm !== undefined) {
-        setPortalLiberadoEm(p.portalLiberadoEm ?? null)
-      }
-      setPortalBloqueadoEm(p?.portalBloqueadoEm ?? new Date().toISOString())
+      setEnviadoFornecedorEm(null)
       if (Array.isArray(p?.anexosFornecedor)) {
         setAnexosFornecedor(p.anexosFornecedor)
       }
       setAbaAtiva('pedido')
       setMensagemPainelFornecedor(
-        'Pedido voltou para rascunho. O portal do fornecedor foi bloqueado — envie novamente ao fornecedor após aprovar o pedido.'
+        'Pedido voltou para rascunho. Depois de mudar, conclua e envie de novo ao fornecedor.'
       )
     } catch (e: unknown) {
       setMensagemPortal(extrairMensagemApi(e, 'Erro ao voltar o pedido para rascunho.'))
@@ -571,7 +559,7 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
           id: data.anexo.id,
           nomeArquivo: data.anexo.nomeArquivo,
           mimeType: validacao.mimeType,
-          tamanhoBytes: arquivo.size,
+          tamanhoBytes: data.anexo.tamanhoBytes ?? arquivo.size,
           enviadoEm: data.anexo.enviadoEm,
           tipoAnexo: 'documento_fornecedor',
           anexoOrigemId: null,
@@ -583,7 +571,7 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
         ...atual,
       ])
       setMensagemDocumentos(
-        'Documento anexado. Você pode baixar, aprovar, solicitar ajuste ou conferir com IA (opcional).'
+        'Documento anexado. Confira e aprove, ou solicite ajuste ao fornecedor.'
       )
     } catch (erro: unknown) {
       setMensagemDocumentos(extrairMensagemApi(erro, 'Erro ao enviar o documento.'))
@@ -594,10 +582,14 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
 
   async function baixarAnexoFornecedor(anexo: AnexoFornecedor) {
     if (!pedidoId) return
-    const resposta = await clienteHttp.get(
-      `/pedidos-compra/${pedidoId}/anexos-fornecedor/${anexo.id}/download`,
-      { responseType: 'blob' }
-    )
+    setMensagemDocumentos('')
+    let resposta
+    try {
+      resposta = await clienteHttp.get(`/pedidos-compra/${pedidoId}/anexos-fornecedor/${anexo.id}/download`, { responseType: 'blob' })
+    } catch {
+      setMensagemDocumentos(`Não foi possível baixar "${anexo.nomeArquivo}". Atualize a página e tente de novo.`)
+      return
+    }
     const url = window.URL.createObjectURL(new Blob([resposta.data]))
     const link = document.createElement('a')
     link.href = url
@@ -619,11 +611,7 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
     try {
       const { data } = await clienteHttp.post<{ avisoLimite?: string | null }>(`/pedidos-compra/${pedidoId}/aprovar`)
       setMostrandoSenhaAprovacao(false)
-      setPortalBloqueadoEm(new Date().toISOString())
-      setMensagemPortal(
-        'Pedido aprovado. O fornecedor não tem mais acesso ao portal e o pedido segue no sistema.' +
-          (data?.avisoLimite ? ` ${data.avisoLimite}` : '')
-      )
+      setMensagemPortal('Pedido aprovado.' + (data?.avisoLimite ? ` ${data.avisoLimite}` : ''))
       await carregarPedidoNoForm(pedidoId)
     } catch (e: unknown) {
       setErroAprovacao(extrairMensagemApi(e, 'Erro ao aprovar o pedido.'))
@@ -1071,7 +1059,7 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
           await carregarPedidoNoForm(idAtual)
           setAssinaturaSalva(null)
           setAbaAtiva('avaliacao')
-          setMensagemPortal('Pedido concluído e enviado para avaliação. Use "Enviar ao fornecedor" para liberar o portal.')
+          setMensagemPortal('Pedido concluído e enviado para avaliação. Use "Enviar ao fornecedor" para mandar o pedido pelo WhatsApp.')
         } else {
           voltarParaLista(`${formatarPedido(numeroPedido ?? 0)} atualizado.`)
         }
@@ -1371,7 +1359,7 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
                       name="whatsapp-fornecedor"
                       title="Abrir WhatsApp com mensagem do pedido"
                       disabled={abrindoWhatsapp}
-                      onClick={() => void abrirWhatsappCredenciaisFornecedor()}
+                      onClick={() => void enviarAoFornecedor(false)}
                     >
                       <MessageCircle className="mr-1 size-4" aria-hidden="true" />
                       WhatsApp do fornecedor
@@ -1432,6 +1420,7 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
                     {mensagemPainelFornecedor ? (
                       <p role="status" className="mt-1 rounded-md bg-primary/10 px-2 py-1 text-xs text-primary">
                         {mensagemPainelFornecedor}
+                        {linkDoWhatsapp}
                       </p>
                     ) : null}
                   </div>
@@ -1871,6 +1860,7 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
           {mensagemPortal ? (
             <p role="status" className="mt-2 text-sm text-muted-foreground">
               {mensagemPortal}
+              {linkDoWhatsapp}
             </p>
           ) : null}
           {erroAprovacao ? <p role="alert" className="mt-2 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{erroAprovacao}</p> : null}
@@ -1881,38 +1871,24 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
             </Button>
             {podeAlterar && podeEditar && form.status === 'enviado' ? (
               <>
-                {!!portalLiberadoEm && !portalBloqueadoEm ? (
-                  <>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      name="voltar-para-rascunho"
-                      onClick={() => setConfirmandoVoltarRascunho(true)}
-                      disabled={voltandoParaRascunho || liberandoPortal || abrindoWhatsapp || aprovandoPedido}
-                    >
-                      {voltandoParaRascunho ? 'Voltando...' : 'Voltar para rascunho'}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      name="enviar-credenciais"
-                      onClick={() => void abrirWhatsappCredenciaisFornecedor()}
-                      disabled={abrindoWhatsapp || liberandoPortal || voltandoParaRascunho || aprovandoPedido}
-                    >
-                      {abrindoWhatsapp ? 'Abrindo...' : 'Enviar credenciais'}
-                    </Button>
-                  </>
-                ) : (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    name="enviar-ao-fornecedor"
-                    onClick={() => void liberarPortalFornecedor()}
-                    disabled={liberandoPortal || voltandoParaRascunho || aprovandoPedido}
-                  >
-                    {liberandoPortal ? 'Enviando...' : 'Enviar ao fornecedor'}
-                  </Button>
-                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  name="voltar-para-rascunho"
+                  onClick={() => setConfirmandoVoltarRascunho(true)}
+                  disabled={voltandoParaRascunho || abrindoWhatsapp || aprovandoPedido}
+                >
+                  {voltandoParaRascunho ? 'Voltando...' : 'Voltar para rascunho'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  name="enviar-ao-fornecedor"
+                  onClick={() => void enviarAoFornecedor(true)}
+                  disabled={abrindoWhatsapp || voltandoParaRascunho || aprovandoPedido}
+                >
+                  {abrindoWhatsapp ? 'Abrindo...' : enviadoFornecedorEm ? 'Enviar de novo ao fornecedor' : 'Enviar ao fornecedor'}
+                </Button>
                 <BotaoPrimario
                   type="button"
                   name="aprovar-pedido"
@@ -1923,7 +1899,6 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
                   disabled={
                     !anexosFornecedor.some((a) => a.tipoAnexo === 'documento_fornecedor' && a.statusConferencia === 'aprovado') ||
                     aprovandoPedido ||
-                    liberandoPortal ||
                     voltandoParaRascunho
                   }
                 >
@@ -2106,7 +2081,7 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
       <ModalConfirmacao
         aberto={confirmandoVoltarRascunho}
         titulo="Voltar pedido para rascunho"
-        mensagem="Este pedido não ficará mais disponível ao fornecedor no portal. Quer continuar?"
+        mensagem="O pedido volta a ser rascunho para você mudar, e o documento do fornecedor já aprovado precisará ser aprovado de novo. Quer continuar?"
         textoConfirmar={voltandoParaRascunho ? 'Voltando...' : 'Continuar'}
         textoCancelar="Cancelar"
         aoConfirmar={() => {
@@ -2129,8 +2104,8 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
       >
         <div className="space-y-3">
           <p className="text-sm text-muted-foreground">
-            Uma vez aprovado, o fornecedor não terá mais acesso ao portal deste pedido e o pedido
-            seguirá no sistema como aprovado.
+            Depois de aprovado, o pedido entra no limite de compras do mês, fica aguardando a
+            mercadoria e não pode mais ser editado.
           </p>
           {erroAprovacao && (
             <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">

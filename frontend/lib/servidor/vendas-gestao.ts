@@ -92,7 +92,7 @@ export function ehVendedorRestrito(banco: Banco, usuario: Registro, tela: 'orcam
   return escopoDoCargo((cargo ?? (usuario.cargo ? { nome: usuario.cargo } : undefined)) as Parameters<typeof escopoDoCargo>[0], tela) === 'meus'
 }
 
-function donoDoOrcamento(o: Registro): string {
+export function donoDoOrcamento(o: Registro): string {
   return String(o.vendedorId || o.criadoPor || '')
 }
 
