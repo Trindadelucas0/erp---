@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { comissaoDoFuncionario } from './vendas-gestao'
+import { comissaoDoFuncionario, comissaoDoMes } from './vendas-gestao'
 import type { Banco } from './banco-json'
 
 /** Banco em memória: dois pedidos da Ana fechados e recebidos em dezembro, um para cada cliente. */
@@ -48,9 +48,9 @@ describe('Comissão do funcionário (contracheque e relatório)', () => {
       { id: 'pv3', numero: '3', data: '2026-12-05', status: 'entregue', pagamento: { recebidoEm: '2027-01-10T10:00:00.000Z' }, vendedorId: 'bia', clienteId: 'c1', itens: [{ produtoId: 'p1', total: 1000 }] },
       { id: 'pv4', numero: '4', data: '2026-12-08', status: 'aguardando_pagamento', vendedorId: 'bia', clienteId: 'c1', itens: [{ produtoId: 'p1', total: 700 }] },
     ]
-    // Ana: regra "pago" → as vendas contam em janeiro, não em dezembro (a devolução, de dezembro, não abate em janeiro).
-    expect(comissaoDoFuncionario(banco as unknown as Banco, 'ana', '2026-12')).toBeNull()
-    expect(comissaoDoFuncionario(banco as unknown as Banco, 'ana', '2027-01')).toMatchObject({ base: 2000, comissao: 40 })
+    // Ana: regra "pago" → as vendas contam em janeiro, não em dezembro (a devolução de dezembro, sem venda para abater, passa para janeiro).
+    expect(comissaoDoMes(banco as unknown as Banco, 'ana', '2026-12')).toMatchObject({ comissao: 0, sobra: 10 })
+    expect(comissaoDoFuncionario(banco as unknown as Banco, 'ana', '2027-01')).toMatchObject({ base: 2000, comissao: 30 })
     // Bia: regra "fechado" → conta em dezembro (data do fechamento), só o pedido já recebido.
     expect(comissaoDoFuncionario(banco as unknown as Banco, 'bia', '2026-12')).toMatchObject({ base: 1000, comissao: 20 })
   })
@@ -79,6 +79,50 @@ describe('Comissão do funcionário (contracheque e relatório)', () => {
     banco.devolucoesVenda = []
     for (const p of banco.pedidosVenda as { itens: Record<string, unknown>[] }[]) p.itens[0].codigo = '1'
     expect(comissaoDoFuncionario(banco as unknown as Banco, 'ana', '2026-12')).toMatchObject({ base: 2000, comissao: 40 })
+  })
+
+  describe('desconto que sobra passa para o mês seguinte', () => {
+    /** Vendas e devoluções da Ana por mês (2%). Cada devolução é de um pedido antigo, de julho. */
+    function banco(meses: Record<string, { vende?: number; devolve?: number }>, contracheques: unknown[] = []) {
+      const pedido = (id: string, data: string, total: number) => ({ id, numero: id, data, status: 'entregue', vendedorId: 'ana', clienteId: 'c1', itens: [{ id: 'i', produtoId: 'p1', total }] })
+      const lista = Object.entries(meses)
+      return {
+        ...bancoDeTeste(true),
+        contracheques,
+        pedidosVenda: [pedido('velho', '2026-07-01', 100000), ...lista.filter(([, m]) => m.vende).map(([c, m]) => pedido(`v${c}`, `${c}-05`, m.vende!))],
+        devolucoesVenda: lista.filter(([, m]) => m.devolve).map(([c, m]) => ({ id: `d${c}`, pedidoId: 'velho', data: `${c}-10`, status: 'concluida', itens: [{ itemId: 'i', total: m.devolve }] })),
+      } as unknown as Banco
+    }
+    const mes = (b: Banco, c: string) => comissaoDoMes(b, 'ana', c)
+
+    it('passa de mês em mês até ser abatido por completo, e a comissão nunca fica negativa', () => {
+      const b = banco({ '2026-12': { vende: 1000, devolve: 5000 }, '2027-01': { vende: 1500 }, '2027-03': { vende: 5000 }, '2027-04': { vende: 1000 } })
+      expect(mes(b, '2026-12')).toMatchObject({ comissaoDoMes: -80, trazido: 0, comissao: 0, sobra: 80 })
+      expect(mes(b, '2027-01')).toMatchObject({ comissaoDoMes: 30, trazido: 80, comissao: 0, sobra: 50 })
+      // Fevereiro sem venda: a linha aparece, com o desconto que segue.
+      expect(mes(b, '2027-02')).toMatchObject({ regra: { id: 'g' }, trazido: 50, comissao: 0, sobra: 50 })
+      expect(mes(b, '2027-03')).toMatchObject({ comissaoDoMes: 100, trazido: 50, comissao: 50, sobra: 0 })
+      expect(mes(b, '2027-04')).toMatchObject({ trazido: 0, comissao: 20 })
+    })
+
+    it('sobra de antes de dezembro de 2026 não é cobrada', () => {
+      const b = banco({ '2026-11': { devolve: 5000 }, '2026-12': { vende: 1000 } })
+      expect(mes(b, '2026-11')).toMatchObject({ comissao: 0, sobra: 0 })
+      expect(mes(b, '2026-12')).toMatchObject({ trazido: 0, comissao: 20 })
+    })
+
+    it('contracheque fechado vale como está; só a diferença segue adiante, sem descontar duas vezes', () => {
+      const vendas = { '2026-12': { devolve: 1000 }, '2027-01': { vende: 3000 }, '2027-02': { vende: 5000 } }
+      const fechado = (competencia: string, trazido: number, sobra: number) => ({ funcionarioId: 'ana', competencia, status: 'fechado', sobraComissao: { comissaoDoMes: 0, trazido, sobra } })
+      // Dezembro fechado com 20 de sobra: uma devolução lançada depois em dezembro não muda o que foi fechado.
+      expect(mes(banco({ ...vendas, '2026-12': { devolve: 9000 } }, [fechado('2026-12', 0, 20)]), '2027-01')).toMatchObject({ trazido: 20, comissao: 40 })
+      // Janeiro já descontou os 20: fevereiro não desconta de novo.
+      expect(mes(banco(vendas, [fechado('2027-01', 20, 0)]), '2027-02')).toMatchObject({ trazido: 0, comissao: 100 })
+      // Janeiro fechou antes de dezembro crescer para 60: faltam 40.
+      expect(mes(banco({ ...vendas, '2026-12': { devolve: 3000 } }, [fechado('2027-01', 20, 0)]), '2027-02')).toMatchObject({ trazido: 40, comissao: 60 })
+      // Janeiro descontou 20 e a devolução de dezembro foi cancelada: devolve os 20.
+      expect(mes(banco({ ...vendas, '2026-12': {} }, [fechado('2027-01', 20, 0)]), '2027-02')).toMatchObject({ trazido: -20, comissao: 120, sobra: 0 })
+    })
   })
 
   describe('devolução descontada item a item (item 6)', () => {

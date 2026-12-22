@@ -10,7 +10,7 @@ import { horasDeEsperaRestantes, normalizarParametrosVendas, retiradaVencida } f
 import { etapaDoPedido, modalidadeDoPedido, normalizarCodigo } from '@/lib/logistica'
 import { colecao, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { idDoPedidoDeVenda, pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
-import { ajustesInventarioPendentes, configEnderecos } from '@/lib/servidor/estoque-enderecos'
+import { ajustesInventarioPendentes, configEnderecos, faltaDestino } from '@/lib/servidor/estoque-enderecos'
 import { planoCiclico } from '@/lib/servidor/wms-operacoes'
 import { agendaDoMes, competenciaDe } from '@/lib/servidor/recorrencias-financeiras'
 import type { ItemPendencia, SetorPendencia } from '@/lib/pendencias'
@@ -314,6 +314,21 @@ function logistica(banco: Banco, agora: Date, itens: PendenciaDoServidor[]) {
       href: '/saldos-endereco',
       setor: 'logistica',
       telas: ['saldos-endereco', 'indicadores-separacao'],
+    })
+  }
+
+  // Ordem sem destino não vai para o coletor: alguém precisa escolher o endereço.
+  const semDestino = requisicoes.filter((r) => REQ_PARADAS.includes(String(r.status)) && !r.devolucaoId && faltaDestino(banco, r))
+  if (semDestino.length) {
+    itens.push({
+      id: 'requisicao-sem-destino',
+      tipo: 'guarda_parada',
+      urgencia: 'hoje',
+      titulo: `${semDestino.length} requisição(ões) sem endereço de destino`,
+      descricao: `Ninguém consegue executar até o destino ser preenchido na ficha: nº ${semDestino.slice(0, 5).map((r) => r.numero).join(', nº ')}${semDestino.length > 5 ? ' e outras' : ''}.`,
+      href: '/requisicoes',
+      setor: 'logistica',
+      telas: ['requisicoes'],
     })
   }
 

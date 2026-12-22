@@ -4,7 +4,7 @@ import type { Banco, Registro } from '@/lib/servidor/banco-json'
 import { conversaoDaNota, fatorDaLinha, normalizarUnidade } from '@/lib/embalagem-compra'
 import { FILTROS_PADRAO } from '@/lib/sugestao-compras'
 import { completarPedidoCompra, conferirAprovacaoPedido } from './compras-gestao'
-import { achadosDaNegociacao, concluirConferencia, desligarItem, gravarContagem, importarNota, liberar, ligarItem, type ItemRecebimento } from './recebimento-compras'
+import { achadosDaNegociacao, concluirConferencia, definirVencimentos, desligarItem, faltaVencimento, gravarContagem, importarNota, liberar, ligarItem, type ItemRecebimento } from './recebimento-compras'
 import { calcularSugestao, tratarSugestaoCompras, ultimoPrecoDoFornecedor } from './sugestao-compras'
 
 const usuario = { id: 'u1', nome: 'Ana' } as Registro
@@ -64,6 +64,7 @@ const linhaDo = (b: Banco) => ((b.pedidosCompra as Registro[])[0].itens as Regis
 
 function receber(b: Banco, unidades: number, dados: Parameters<typeof xml>[0] = {}) {
   const r = importarNota(b, xml({ ean: '7891000000011', ...dados }), usuario)
+  if (faltaVencimento(b, r)) definirVencimentos(b, r, { parcelas: [{ indice: 0, vencimento: '2027-01-31' }] }, usuario)
   liberar(r, usuario)
   gravarContagem(r, { itens: [{ itemId: item(r).id, quantidade: String(unidades) }] }, usuario)
   concluirConferencia(b, r, usuario)

@@ -141,6 +141,8 @@ export type RequisicaoWms = {
   qualidade?: import('@/lib/devolucoes').ConferenciaQualidade | null
   /** Guarda cancelada de devolução com problema: a mercadoria segue fora da venda e a guarda pode ser reaberta. */
   defeitoSemGuarda?: boolean
+  /** Aviso quando a ordem não tem destino e por isso não pode ser feita. */
+  faltaDestino?: string
   /** Regra que escolheu o destino da guarda (picking, pulmao, livre, avaria, avaria_sem_area...). */
   destinoSugerido?: string | null
 }

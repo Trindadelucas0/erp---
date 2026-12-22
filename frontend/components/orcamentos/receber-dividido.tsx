@@ -308,6 +308,8 @@ export function ReceberDivididoDoVendedor({ detalhe, total, cartoes, clienteTef,
           setErro(`O orçamento foi alterado: o total agora é ${formatarMoeda(atual.data.orcamento.total ?? 0)}. Feche e abra o recebimento de novo. Nada foi cobrado.`)
           return
         }
+        // Link de cartão com o cliente: deixa de valer antes de cobrar no pinpad. Já pago ou não cancelado, para aqui.
+        await clienteHttp.post(`/receber-pagamento/orcamentos/${detalhe.id}/encerrar-link`, {})
       } catch (falha: unknown) {
         setErro(`${extrairMensagemApi(falha, 'Não foi possível conferir o orçamento antes de cobrar.')} Nada foi cobrado.`)
         return

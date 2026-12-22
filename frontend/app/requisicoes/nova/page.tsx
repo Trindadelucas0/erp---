@@ -11,6 +11,8 @@ import { Button } from '@/components/ui/button'
 import { clienteHttp } from '@/services/api'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import {
+  ERRO_SEM_DESTINO,
+  exigeDestino,
   FormularioCamposRequisicao,
   formParaPayload,
   formVazioRequisicao,
@@ -30,6 +32,7 @@ function ConteudoNova() {
   const [form, setForm] = useState<FormRequisicao>(formVazioRequisicao)
   const [operadores, setOperadores] = useState<Array<{ id: string; name: string }>>([])
   const [erro, setErro] = useState('')
+  const [erroDestino, setErroDestino] = useState('')
   const [salvando, setSalvando] = useState(false)
 
   useEffect(() => {
@@ -41,6 +44,9 @@ function ConteudoNova() {
 
   async function salvar(e: FormEvent) {
     e.preventDefault()
+    const semDestino = exigeDestino(form.tipoOperacao) && !form.destinoEnderecoId
+    setErroDestino(semDestino ? ERRO_SEM_DESTINO : '')
+    if (semDestino) return
     setSalvando(true)
     setErro('')
     try {
@@ -59,7 +65,7 @@ function ConteudoNova() {
         Nova requisição
       </TituloPagina>
       <CardPadrao titulo="Dados">
-        <FormularioCamposRequisicao form={form} aoMudar={setForm} operadores={operadores} />
+        <FormularioCamposRequisicao form={form} aoMudar={setForm} operadores={operadores} erroDestino={exigeDestino(form.tipoOperacao) ? erroDestino : ''} />
         {erro ? <p className="mt-3 text-sm text-destructive">{erro}</p> : null}
         <div className="mt-4 flex flex-wrap gap-2">
           <BotaoPrimario type="submit" disabled={salvando}>

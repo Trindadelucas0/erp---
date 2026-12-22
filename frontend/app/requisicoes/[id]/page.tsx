@@ -167,6 +167,7 @@ function ConteudoFicha() {
                 form={form}
                 aoMudar={setForm}
                 operadores={operadores}
+                erroDestino={item.faltaDestino}
                 disabled={!podeEditar || encerrada || item.tipoOperacao === 'contagem_entrada'}
               />
               {podeEditar && !encerrada ? (

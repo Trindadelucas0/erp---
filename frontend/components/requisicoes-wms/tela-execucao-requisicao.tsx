@@ -91,6 +91,11 @@ export function TelaExecucaoRequisicao({
         )}
       </div>
 
+      {item.faltaDestino ? (
+        <p role="alert" className="text-sm text-destructive">
+          {item.faltaDestino} Peça para preencherem o destino na ficha da requisição, em Requisições.
+        </p>
+      ) : null}
       {pausada ? (
         <p className="text-sm text-muted-foreground">Pausada. Retome para continuar a conferência.</p>
       ) : null}

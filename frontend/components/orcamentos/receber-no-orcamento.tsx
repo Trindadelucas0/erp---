@@ -317,6 +317,8 @@ export function ReceberNoOrcamento({ orcamentoId, aoReceber, aoFechar, aoMudarPi
             setErro(`Sem estoque disponível: ${semEstoque.join('; ')}. Nada foi cobrado.`)
             return
           }
+          // Link de cartão com o cliente: deixa de valer antes de cobrar no pinpad. Já pago ou não cancelado, para aqui.
+          await clienteHttp.post(`/receber-pagamento/orcamentos/${detalhe.id}/encerrar-link`, {})
           // 1ª fase do TEF: o cliente passa o cartão no pinpad.
           const transacaoId = novoIdTransacaoTef()
           setTransacaoTef(transacaoId)

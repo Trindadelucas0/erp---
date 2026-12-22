@@ -115,7 +115,8 @@ const tag = (xml: string, nome: string) => {
 }
 const blocos = (xml: string, nome: string) => [...xml.matchAll(padraoTag(nome, true))].map((m) => m[1])
 
-export type Duplicata = { numero: string; vencimento: string; valor: number }
+/** vencimento vazio = o XML não trouxe a data: quem dá a entrada preenche (ver definirVencimentos). */
+export type Duplicata = { numero: string; vencimento: string; valor: number; faltouNoXml?: boolean }
 
 export type NotaLida = {
   chaveAcesso: string
@@ -135,8 +136,6 @@ export type NotaLida = {
   tipoOperacao: string
   /** Formas de pagamento (tPag). 90 = sem pagamento. */
   pagamentos: string[]
-  /** Parcelas com valor mas sem data de vencimento no XML: não viram conta a pagar sozinhas (ver avisoDasParcelas). */
-  parcelasSemVencimento: number
   itens: Omit<ItemRecebimento, 'id' | 'produtoId' | 'fator' | 'conversaoPendente' | 'sugestaoProdutoId' | 'qtdContada'>[]
 }
 
@@ -199,7 +198,6 @@ export function lerXmlNfe(xml: string): NotaLida {
   const parcelas = blocos(blocos(texto, 'cobr')[0] ?? '', 'dup')
     .map((d) => ({ numero: tag(d, 'nDup'), vencimento: tag(d, 'dVenc').slice(0, 10), valor: dinheiro(numero(tag(d, 'vDup')) || 0) }))
     .filter((d) => d.valor > 0)
-  const comVencimento = parcelas.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.vencimento))
   return {
     chaveAcesso: chave,
     numeroNota: tag(texto, 'nNF'),
@@ -208,8 +206,7 @@ export function lerXmlNfe(xml: string): NotaLida {
     fornecedorNome: tag(emitente, 'xNome') || 'Fornecedor sem nome no XML',
     fornecedorCnpj,
     valorTotal: numero(tag(total, 'vNF')) || arred(itens.reduce((s, i) => s + i.valorTotal, 0)),
-    duplicatas: comVencimento,
-    parcelasSemVencimento: parcelas.length - comVencimento.length,
+    duplicatas: parcelas.map((d) => (dataValida(d.vencimento) ? d : { ...d, vencimento: '', faltouNoXml: true })),
     destinatarioDocumento: soDigitos(tag(destinatario, 'CNPJ') || tag(destinatario, 'CPF')),
     destinatarioNome: tag(destinatario, 'xNome'),
     ambiente: tag(identificacao, 'tpAmb'),
@@ -455,6 +452,14 @@ function somarDias(iso: string, dias: number): string {
   return `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, '0')}-${String(data.getDate()).padStart(2, '0')}`
 }
 
+/** Data AAAA-MM-DD que existe no calendário. */
+function dataValida(v: unknown): boolean {
+  const texto = String(v ?? '')
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(texto)) return false
+  const d = new Date(`${texto}T12:00:00Z`)
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === texto
+}
+
 /** O fornecedor declarou na nota "sem pagamento" (tPag 90) e não pôs duplicatas. */
 export function notaSemPagamento(r: Registro): boolean {
   const pagamentos = (r.pagamentos as string[] | undefined) ?? []
@@ -463,7 +468,8 @@ export function notaSemPagamento(r: Registro): boolean {
 
 /**
  * Parcelas a pagar: as duplicatas da nota; sem elas, a condição do pedido de compra
- * ("30/60/90" = dias depois da emissão); sem nada, uma parcela só para hoje (avisa para conferir).
+ * ("30/60/90" = dias depois da emissão); sem nada, uma parcela só, com o vencimento que quem dá a
+ * entrada informar. Vencimento vazio = falta preencher, e a nota não anda (exigirVencimentos).
  */
 export function parcelasDaNota(banco: Banco, r: Registro): { parcelas: Duplicata[]; fonte: 'nota' | 'pedido' | 'sem_prazo' | 'sem_pagamento' } {
   const daNota = (r.duplicatas as Duplicata[] | undefined) ?? []
@@ -490,29 +496,63 @@ export function parcelasDaNota(banco: Banco, r: Registro): { parcelas: Duplicata
       })),
     }
   }
-  return { fonte: 'sem_prazo', parcelas: total > 0 ? [{ numero: '001', vencimento: hojeLocal(), valor: total }] : [] }
+  return { fonte: 'sem_prazo', parcelas: total > 0 ? [{ numero: '001', vencimento: String(r.vencimentoInformado ?? ''), valor: total, faltouNoXml: true }] : [] }
+}
+
+const reais = (v: number) => `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
+/** O que falta preencher de vencimento para a nota dar entrada; vazio quando não falta nada. */
+export function faltaVencimento(banco: Banco, r: Registro): string {
+  // Despesa recorrente vence no dia cadastrado na recorrência.
+  if (r.recorrenciaFinanceiraId) return ''
+  const faltam = parcelasDaNota(banco, r).parcelas.filter((p) => !p.vencimento)
+  if (!faltam.length) return ''
+  const quais = faltam.map((p) => `parcela ${p.numero || 'sem número'} de ${reais(p.valor)}`).join(', ')
+  return `Falta o vencimento de ${faltam.length === 1 ? '1 parcela' : `${faltam.length} parcelas`} da NF ${r.numeroNota} (${quais}). Preencha em Entrada de Notas, no quadro “Vencimento das parcelas”.`
+}
+
+export function exigirVencimentos(banco: Banco, r: Registro) {
+  const falta = faltaVencimento(banco, r)
+  if (falta) throw new ErroRecebimentoCompra(falta, 409)
+}
+
+/** Grava o vencimento das parcelas que vieram sem data. O que veio no XML ou do pedido de compra não muda aqui. */
+export function definirVencimentos(banco: Banco, r: Registro, corpo: Record<string, unknown>, usuario: Registro) {
+  exigirStatus(r, ['vinculo', 'conferencia', 'divergente', 'devolucao'], 'informar o vencimento')
+  const { parcelas, fonte } = parcelasDaNota(banco, r)
+  const emissao = String(r.emitidaEm ?? '').slice(0, 10)
+  const enviadas = Array.isArray(corpo.parcelas) ? (corpo.parcelas as Record<string, unknown>[]) : []
+  const novas: { parcela: Duplicata; vencimento: string }[] = []
+  for (const e of enviadas) {
+    const parcela = parcelas[Number(e?.indice)]
+    if (!parcela?.faltouNoXml) throw new ErroRecebimentoCompra('Só dá para informar o vencimento das parcelas que vieram sem data.')
+    const vencimento = String(e.vencimento ?? '').trim()
+    const qual = `Parcela ${parcela.numero || Number(e.indice) + 1}`
+    if (!dataValida(vencimento)) throw new ErroRecebimentoCompra(`${qual}: preencha a data de vencimento.`)
+    if (dataValida(emissao) && vencimento < emissao) throw new ErroRecebimentoCompra(`${qual}: o vencimento não pode ser antes da emissão da nota (${emissao.split('-').reverse().join('/')}).`)
+    novas.push({ parcela, vencimento })
+  }
+  if (!novas.length) throw new ErroRecebimentoCompra('Preencha a data de vencimento.')
+  for (const n of novas) {
+    if (fonte === 'sem_prazo') r.vencimentoInformado = n.vencimento
+    else n.parcela.vencimento = n.vencimento
+  }
+  r.vencimentoInformadoPor = String(usuario.nome ?? '')
+  evento(r, 'vencimento', `Vencimento informado: ${novas.map((n) => `parcela ${n.parcela.numero || 'única'} de ${reais(n.parcela.valor)} em ${n.vencimento.split('-').reverse().join('/')}`).join('; ')}.`, usuario)
 }
 
 /**
- * Aviso quando as parcelas da nota não fecham com o total (ex.: parcela sem vencimento no XML): o que
+ * Aviso quando as parcelas da nota não fecham com o total: o que
  * falta não vira conta a pagar sozinho. Não trava: a diferença pode ser entrada já paga ou desconto.
  */
 export function avisoDasParcelas(r: Record<string, unknown>): string {
   const daNota = (r.duplicatas as Duplicata[] | undefined) ?? []
-  const semVencimento = Number(r.parcelasSemVencimento) || 0
-  const veio = semVencimento === 1 ? '1 parcela veio sem vencimento no XML' : `${semVencimento} parcelas vieram sem vencimento no XML`
-  if (!daNota.length) return semVencimento ? `${veio}: o prazo sai do pedido de compra ou fica para o dia da entrada. Confira o vencimento em Contas a Pagar.` : ''
-  const reais = (v: number) => `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  if (!daNota.length) return ''
   const soma = dinheiro(daNota.reduce((s, d) => s + d.valor, 0))
   const total = dinheiro(Number(r.valorTotal) || 0)
   const falta = dinheiro(total - soma)
-  if (!semVencimento && falta < 0.05) return ''
-  return (
-    (semVencimento ? `${veio}. ` : '') +
-    (falta >= 0.05
-      ? `As parcelas com vencimento somam ${reais(soma)} e a nota é de ${reais(total)}: ${reais(falta)} não entram sozinhos no contas a pagar. Se não for entrada já paga nem desconto, lance a diferença em Contas a Pagar.`
-      : 'Confira as parcelas em Contas a Pagar.')
-  )
+  if (falta < 0.05) return ''
+  return `As parcelas da nota somam ${reais(soma)} e a nota é de ${reais(total)}: ${reais(falta)} não entram sozinhos no contas a pagar. Se não for entrada já paga nem desconto, lance a diferença em Contas a Pagar.`
 }
 
 /** Cria as contas a pagar da nota (uma por parcela). Não repete se já foram criadas. */
@@ -520,13 +560,13 @@ function gerarContasAPagar(banco: Banco, r: Registro): { contas: Registro[]; fon
   const contas = colecao(banco, 'contasAPagar')
   if (contas.some((c) => c.origem === 'recebimento_compra' && c.origemId === r.id)) return { contas: [], fonte: 'ja_criadas' }
   const hoje = hojeLocal()
-  // Nota casada com recorrência: sem duplicatas, vence no dia da recorrência; o plano é o dela.
+  // Nota casada com recorrência: sem duplicatas (ou com alguma sem data), vence no dia da recorrência; o plano é o dela.
   const recorrencia = r.recorrenciaFinanceiraId ? colecao(banco, 'recorrenciasFinanceiras').find((x) => x.id === r.recorrenciaFinanceiraId) : undefined
   const daNota = parcelasDaNota(banco, r)
   const total = dinheiro(Number(r.valorTotal) || 0)
   const emissao = /^\d{4}-\d{2}-\d{2}/.test(String(r.emitidaEm ?? '')) ? String(r.emitidaEm).slice(0, 10) : hoje
   const { parcelas, fonte }: { parcelas: Duplicata[]; fonte: string } =
-    recorrencia && daNota.fonte !== 'nota'
+    recorrencia && (daNota.fonte !== 'nota' || daNota.parcelas.some((p) => !p.vencimento))
       ? { fonte: 'recorrencia', parcelas: total > 0 ? [{ numero: '001', vencimento: vencimentoDaRecorrencia(emissao, Number(recorrencia.diaVencimento) || 1), valor: total }] : [] }
       : daNota
   const fornecedor = colecao(banco, 'fornecedores').find((f) => f.id === r.fornecedorId)
@@ -583,7 +623,7 @@ function gerarContasAPagar(banco: Banco, r: Registro): { contas: Registro[]; fon
         (fonte === 'recorrencia'
           ? ' Vencimento pelo dia da recorrência.'
           : fonte === 'sem_prazo'
-            ? ' A nota não trouxe duplicatas: confira o vencimento.'
+            ? ` A nota não trouxe parcelas: vencimento informado na entrada${r.vencimentoInformadoPor ? ` por ${r.vencimentoInformadoPor}` : ''}.`
             : fonte === 'pedido'
               ? ' Vencimento pela condição do pedido de compra.'
               : ''),
@@ -704,7 +744,6 @@ export function importarNota(banco: Banco, xml: string, usuario: Registro, opcoe
     duplicatas: nota.duplicatas,
     pagamentos: nota.pagamentos,
     destinatarioDocumento: nota.destinatarioDocumento,
-    parcelasSemVencimento: nota.parcelasSemVencimento,
     pedidoCompraId: null,
     pedidoCompraNumero: null,
     itens,
@@ -822,8 +861,9 @@ export function gravarContagem(r: Registro, corpo: Record<string, unknown>, usua
   evento(r, 'contar', `Contagem gravada de ${gravados} item(ns).`, usuario)
 }
 
-/** Entrada no estoque do que foi contado e ordens de guarda. */
+/** Entrada no estoque do que foi contado e ordens de guarda. Sem o vencimento das parcelas, não entra. */
 function darEntrada(banco: Banco, r: Registro, usuario: Registro) {
+  exigirVencimentos(banco, r)
   const area = areaDoTipo(banco, 'recebimento')
   const guardas: Registro[] = []
   const semGuarda: string[] = []
@@ -1027,6 +1067,7 @@ function gerarDevolucao(banco: Banco, r: Registro, usuario: Registro): Devolucao
  */
 export function aceitarContagem(banco: Banco, r: Registro, corpo: Record<string, unknown>, usuario: Registro) {
   exigirStatus(r, ['divergente'], 'aceitar a contagem')
+  exigirVencimentos(banco, r)
   const motivo = String(corpo.motivo ?? '').trim()
   if (motivo.length < 5) throw new ErroRecebimentoCompra('Escreva o motivo para aceitar a contagem diferente da nota.')
   const resolucao = String(corpo.resolucao ?? '')

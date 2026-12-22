@@ -227,6 +227,8 @@ export type ResultadoComissao = {
   /** Base dos produtos com percentual próprio. */
   baseEspecial: number
   comissao: number
+  /** Comissão antes do limite de zero: negativa quando se devolveu mais do que se vendeu. */
+  comissaoBruta: number
   regra: RegraComissaoNomeada | null
   /** Itens de produtos sem "Gera comissão" (nunca pagam). */
   baseSemComissao: number
@@ -237,7 +239,7 @@ export type ResultadoComissao = {
  * percentual próprio paga o dele; o resto entra na base da regra (percentual ou faixas).
  * As devoluções são descontadas item a item, pela mesma regra da venda: o produto que não gera
  * comissão não abate nada, e o de percentual próprio abate com o percentual dele. A comissão do
- * período nunca fica negativa (as bases podem ficar, quando se devolve mais do que se vendeu).
+ * período nunca fica negativa: o que passa de zero vem em comissaoBruta e vai para o mês seguinte.
  */
 export function calcularComissaoVendedor(
   c: ConfigComissaoVendas,
@@ -265,10 +267,12 @@ export function calcularComissaoVendedor(
   // Devolveu mais do que vendeu nesta base: o excesso abate a comissão dos outros percentuais.
   const comissaoRegra = !regra ? 0 : baseRegra < 0 ? -comissaoPelaRegra(regra, -baseRegra) : comissaoPelaRegra(regra, baseRegra)
   const comissaoEspecial = [...especiais.entries()].reduce((s, [pct, base]) => s + (base * pct) / 100, 0)
+  const comissaoBruta = arred(comissaoRegra + comissaoEspecial)
   return {
     baseRegra: arred(baseRegra),
     baseEspecial: arred(baseEspecial),
-    comissao: Math.max(0, arred(comissaoRegra + comissaoEspecial)),
+    comissao: Math.max(0, comissaoBruta),
+    comissaoBruta,
     regra,
     baseSemComissao: arred(baseSemComissao),
   }

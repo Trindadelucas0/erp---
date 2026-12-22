@@ -98,3 +98,48 @@ describe('execução pela tela (itens 16 e 61)', () => {
     expect(saldoNoEndereco(b, 'pa', 'A-01')).toBe(10)
   })
 })
+
+describe('mover ou repor sem destino', () => {
+  const total = (b: Banco) => (b.saldosEndereco as Registro[]).reduce((s, x) => s + Number(x.quantidade), 0)
+  const semDestino = (tipoOperacao: string, extra: Record<string, unknown> = {}): Registro => ({
+    id: 'q1', numero: 9, tipoOperacao, status: 'disponivel', prioridade: 3, produtoId: 'pa', quantidade: 10, origemCodigo: 'P-01', destinoCodigo: null, responsavelId: null, eventos: [], ...extra,
+  })
+
+  it('não deixa criar, nem com destino que não existe', () => {
+    const b = banco()
+    for (const tipoOperacao of ['movimentacao', 'reposicao']) {
+      expect(() => criar(b, { tipoOperacao, destinoCodigo: null })).toThrow(/endereço de destino/)
+      expect(() => criar(b, { tipoOperacao, destinoCodigo: undefined, destinoEnderecoId: 'nao-existe' })).toThrow(/endereço de destino/)
+    }
+    expect(b.requisicoes).toEqual([])
+  })
+
+  it('ordem antiga sem destino: não inicia; com o destino na ficha, anda e o saldo total não muda', () => {
+    const b = banco({ requisicoes: [semDestino('movimentacao')], enderecosWms: [{ id: 'e1', codigoCompleto: 'A-01', status: 'ativo' }] })
+    expect(chamar(b, 'GET', ['q1'])).toMatchObject({ faltaDestino: expect.stringContaining('endereço de destino') })
+    expect(() => chamar(b, 'POST', ['q1', 'iniciar'])).toThrow(/requisição nº 9/)
+    expect(chamar(b, 'PATCH', ['q1'], { destinoEnderecoId: 'e1' }).destinoCodigo).toBe('A-01')
+    executar(b, 'q1', passos)
+    chamar(b, 'POST', ['q1', 'concluir'])
+    expect([saldoNoEndereco(b, 'pa', 'P-01'), saldoNoEndereco(b, 'pa', 'A-01'), total(b)]).toEqual([40, 10, 50])
+  })
+
+  it('já em execução sem destino: não conclui nem mexe no saldo, e aceita o destino que faltava', () => {
+    for (const tipo of ['reposicao', 'armazenagem']) {
+      const feito = { status: 'em_execucao', responsavelId: 'u1', qtdExecutada: 10, conferidoOrigemEm: 'x', conferidoProdutoEm: 'x', conferidoQuantidadeEm: 'x' }
+      const b = banco({ requisicoes: [semDestino(tipo, feito)], enderecosWms: [{ id: 'e1', codigoCompleto: 'A-01', status: 'ativo' }] })
+      expect(() => chamar(b, 'POST', ['q1', 'concluir'])).toThrow(/endereço de destino/)
+      expect(saldoNoEndereco(b, 'pa', 'P-01')).toBe(50)
+      chamar(b, 'PATCH', ['q1'], { destinoEnderecoId: 'e1' })
+      chamar(b, 'POST', ['q1', 'conferir'], { etapa: 'destino', valor: 'A-01' })
+      chamar(b, 'POST', ['q1', 'concluir'])
+      expect([saldoNoEndereco(b, 'pa', 'P-01'), saldoNoEndereco(b, 'pa', 'A-01')]).toEqual([40, 10])
+    }
+  })
+
+  it('ordem sem destino não é entregue a uma pessoa, que ficaria presa a ela', () => {
+    const b = banco({ funcionarios: [{ id: 'u1', nome: 'João' }], requisicoes: [semDestino('movimentacao')], enderecosWms: [{ id: 'e1', codigoCompleto: 'A-01', status: 'ativo' }] })
+    expect(() => chamar(b, 'POST', ['q1', 'atribuir'], { usuarioId: 'u1' })).toThrow(/endereço de destino/)
+    expect(chamar(b, 'PATCH', ['q1'], { responsavelId: 'u1', destinoEnderecoId: 'e1' })).toMatchObject({ responsavelId: 'u1', destinoCodigo: 'A-01' })
+  })
+})

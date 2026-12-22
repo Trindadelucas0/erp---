@@ -428,8 +428,9 @@ export async function cancelarLinkCartao(id: string, quem: string, motivo = ''):
     return falha(`A empresa de pagamento não confirmou o cancelamento do link, que continua valendo: ${mensagemDe(e)} Tente de novo em instantes.`, 502)
   }
   if (fora.situacao === 'paga' || fora.situacao === 'autorizada') {
-    await consultarLinkCartao(id)
-    return falha(JA_PAGO, 409)
+    const depois = await consultarLinkCartao(id)
+    if (depois?.situacao === 'paga') return falha(JA_PAGO, 409)
+    return falha('O cliente está pagando o link agora: o cancelamento não foi confirmado e o link continua valendo. Tente de novo em instantes.', 409)
   }
   if (fora.situacao !== 'cancelada') return falha('A empresa de pagamento não confirmou o cancelamento do link, que continua valendo. Tente de novo em instantes.', 502)
   const atualizado = await alterarBanco((b) => {
@@ -439,6 +440,45 @@ export async function cancelarLinkCartao(id: string, quem: string, motivo = ''):
     return { ...alvo }
   })
   return atualizado ? { corpo: { link: paraTela(atualizado) } } : falha('Link de cartão não encontrado.', 404)
+}
+
+/**
+ * Links do orçamento que o cliente ainda pode ter pago e que não fazem parte deste recebimento.
+ * `soOsQueValem`: deixa de fora os vencidos (já conferidos na empresa de pagamento).
+ */
+export function linksNaoCitadosEmAberto(banco: Banco, orcamentoId: string, citado: string, soOsQueValem = false): Registro[] {
+  return colecao(banco, 'linksCartao').filter(
+    (l) => l.orcamentoId === orcamentoId && !l.usadaEm && (l.situacao === 'ativa' || l.situacao === 'paga') && l.id !== citado && (!soOsQueValem || l.situacao === 'paga' || aindaVale(l))
+  )
+}
+
+const UM_DIA_MS = 24 * 60 * 60_000
+
+/**
+ * Antes de receber o orçamento de outra forma: cancela na empresa de pagamento os links que ainda valem
+ * e confere os vencidos. Devolve o motivo para não receber ('' = pode): o cliente já pagou ou o
+ * cancelamento não foi confirmado.
+ */
+export async function encerrarLinksNaoCitados(orcamentoId: string, citado: string): Promise<string> {
+  for (const l of linksNaoCitadosEmAberto(await lerBanco(), orcamentoId, citado)) {
+    const id = String(l.id)
+    const valor = reais(l.valor)
+    const jaPago = `O cliente já pagou o link de cartão de ${valor} deste orçamento. Não receba de novo: conclua pelo link já pago (Vendas › Orçamentos, quadro Links de cartão).`
+    if (l.situacao === 'paga') return jaPago
+    if (aindaVale(l)) {
+      const r = await cancelarLinkCartao(id, 'Sistema', 'O orçamento foi recebido de outra forma.')
+      if ((r.status ?? 200) < 400) continue
+      if ((await lerLink(id))?.situacao === 'paga') return jaPago
+      return `Este orçamento tem um link de cartão de ${valor} que o cliente ainda pode pagar. Para não receber duas vezes, o link precisa ser cancelado antes, e isso não foi possível: ${(r.corpo as { mensagem?: string }).mensagem ?? ''}`.trim()
+    }
+    const depois = await consultarLinkCartao(id)
+    if (depois?.situacao === 'paga') return jaPago
+    // Venceu há pouco e a empresa de pagamento não respondeu: pode ter sido pago no último instante.
+    if (depois?.situacao === 'ativa' && conectorDoLinkCartao(l.provedor) && Date.now() - new Date(String(l.expiraEm)).getTime() < UM_DIA_MS) {
+      return `O link de cartão de ${valor} deste orçamento venceu, mas ainda não foi possível confirmar na empresa de pagamento se o cliente pagou antes. Para não receber duas vezes, tente de novo em instantes.`
+    }
+  }
+  return ''
 }
 
 /** O orçamento foi recebido de outro jeito (ou perdido): os links ainda em aberto dele deixam de valer. */

@@ -140,6 +140,8 @@ import {
 import {
   cancelarLinkCartao,
   cancelarLinksEmAbertoDoOrcamento,
+  encerrarLinksNaoCitados,
+  linksNaoCitadosEmAberto,
   concluirLinkPago,
   conferirLinkDoRecebimento,
   estornarLinkSemVenda,
@@ -1898,6 +1900,21 @@ async function rotaEspecial(
             custoCondicao: doCaixa.custos,
       }
     }
+    // Antes de passar o cartão no pinpad: o link enviado ao cliente deixa de valer, senão ele poderia pagar duas vezes.
+    if (metodo === 'POST' && segmentos[1] === 'orcamentos' && segmentos[3] === 'encerrar-link' && segmentos.length === 4) {
+      const banco = await lerBanco()
+      const o = colecao(banco, 'orcamentos').find((x) => x.id === segmentos[2])
+      if (!o) return erro('Orçamento não encontrado.', 404)
+      const quem = quemMexeNoPix(banco, usuario)
+      if (!quem.noCaixa) {
+        if (!quem.vendedorLiberado) return erro('Seu cargo não tem liberação para receber Pix e cartão no orçamento. Encaminhe o cliente ao caixa.', 403)
+        if (ehVendedorRestrito(banco, usuario, 'orcamentos') && String(o.vendedorId || o.criadoPor || '') !== usuario.id) return erro('Este orçamento é de outro vendedor.', 404)
+      }
+      const havia = linksNaoCitadosEmAberto(banco, String(o.id), '', true).length > 0
+      const recusa = await encerrarLinksNaoCitados(String(o.id), '')
+      if (recusa) return erro(recusa, 409)
+      return json({ ok: true, cancelado: havia })
+    }
     if (segmentos[1] === 'orcamentos' && segmentos[2] && segmentos.length === 3) {
       const id = segmentos[2]
       if (metodo === 'GET') {
@@ -1916,7 +1933,8 @@ async function rotaEspecial(
       }
       if (metodo === 'POST') {
         const pixCitados = [corpo.pixCobrancaId, ...(Array.isArray(corpo.pagamentos) ? (corpo.pagamentos as Record<string, unknown>[]) : []).map((p) => p.pixCobrancaId)].filter(Boolean).map(String)
-        // `vencidosConferidos`: os Pix vencidos já foram consultados no banco; só um que ainda vale segura a venda.
+        const linkCitado = String(corpo.linkCartaoId ?? '')
+        // `vencidosConferidos`: os Pix e links vencidos já foram consultados; só um que ainda vale segura a venda.
         const receberVenda = (vencidosConferidos: boolean) => alterarBanco((banco) => {
           const o = colecao(banco, 'orcamentos').find((x) => x.id === id)
           if (!o) return { erro: 'Orçamento não encontrado.', status: 404 }
@@ -2179,10 +2197,11 @@ async function rotaEspecial(
 
           // Pedido que o vendedor já fechou: o caixa recebe e a venda segue para a logística.
           const fechado = fechadoAntes
-          // Outro Pix em aberto deste orçamento: antes de receber de outra forma, ele é cancelado no banco
-          // (fora daqui), senão o cliente ainda poderia pagá-lo e pagaria duas vezes.
-          const temOutroPix = pixNaoCitadosEmAberto(banco, id, pixCitados, vencidosConferidos).length > 0
-          if (fechado && temOutroPix) return { pixEmAberto: true as const }
+          // Outro Pix ou link de cartão em aberto deste orçamento: antes de receber de outra forma, ele é cancelado
+          // no banco ou na empresa de pagamento (fora daqui), senão o cliente ainda poderia pagá-lo e pagaria duas vezes.
+          const temOutraCobranca =
+            pixNaoCitadosEmAberto(banco, id, pixCitados, vencidosConferidos).length > 0 || linksNaoCitadosEmAberto(banco, id, linkCitado, vencidosConferidos).length > 0
+          if (fechado && temOutraCobranca) return { cobrancaEmAberto: true as const }
           if (fechado) {
             fechado.pagamento = pagamento
             fechado.status = 'aguardando_separacao'
@@ -2204,7 +2223,7 @@ async function rotaEspecial(
           // Frete fora do permitido: o vendedor corrige. Quem já pagou (Pix ou link) recebe assim mesmo.
           const recusaDaVenda = recusaDaVendaEmAberto(banco, o, usuario, !!(cobrancaPix || linkPago))
           if (recusaDaVenda) return recusaDaVenda
-          if (temOutroPix) return { pixEmAberto: true as const }
+          if (temOutraCobranca) return { cobrancaEmAberto: true as const }
           // Voltou do caixa por prazo e foi recebido direto no orçamento: o marcador antigo sai, como ao fechar.
           delete o.voltouDoRecebimento
           o.status = 'convertido'
@@ -2223,12 +2242,12 @@ async function rotaEspecial(
           throw falha
         })
         let resultado = await receberVenda(false)
-        if ('pixEmAberto' in resultado) {
-          const recusa = await encerrarPixNaoCitados(id, pixCitados)
+        if ('cobrancaEmAberto' in resultado) {
+          const recusa = (await encerrarPixNaoCitados(id, pixCitados)) || (await encerrarLinksNaoCitados(id, linkCitado))
           if (recusa) return erro(recusa, 409)
           resultado = await receberVenda(true)
         }
-        if ('pixEmAberto' in resultado) return erro('Outro Pix deste orçamento foi gerado agora mesmo. Confira com quem gerou e receba de novo.', 409)
+        if ('cobrancaEmAberto' in resultado) return erro('Outro Pix ou link de cartão deste orçamento foi gerado agora mesmo. Confira com quem gerou e receba de novo.', 409)
         if ('erro' in resultado) return erro(String(resultado.erro), Number(resultado.status))
         // Boleto em banco integrado: a venda já está gravada; agora o boleto vai ao banco (fora da
         // gravação). Se o banco falhar, a venda fica de pé e o boleto pode ser tentado de novo.
@@ -2242,7 +2261,7 @@ async function rotaEspecial(
             return d ? { ...b, situacao: d.situacao, nossoNumero: d.nossoNumero, linhaDigitavel: d.linhaDigitavel, erro: d.erro } : b
           })
         }
-        // Recebido: um Pix deste orçamento que ainda estivesse em aberto deixa de valer (o cliente não paga duas vezes).
+        // Já foram cancelados antes de receber; isto pega só o que tenha sido gerado no mesmo instante.
         void cancelarPixEmAbertoDoOrcamento(id, 'O orçamento foi recebido de outra forma.').catch(() => undefined)
         void cancelarLinksEmAbertoDoOrcamento(id, 'O orçamento foi recebido de outra forma.').catch(() => undefined)
         return json(resultado, 201)

@@ -26,8 +26,11 @@ import {
   cancelar,
   concluirConferencia,
   achadosDaNegociacao,
+  definirVencimentos,
   desistirDevolucao,
   divergencias,
+  exigirVencimentos,
+  faltaVencimento,
   desligarItem,
   esperado,
   gravarContagem,
@@ -79,8 +82,8 @@ const INDISPONIVEL: Record<string, string> = {
   'definir-cfop-entrada-nota': 'A conferência fiscal (CFOP de entrada) não está disponível nesta versão.',
   'importar-fiscal-produto': 'A conferência fiscal não está disponível nesta versão.',
   'finalidade-entrada': 'Nesta versão toda nota importada é de mercadoria para revenda.',
-  'financeiro-documental': 'As contas a pagar saem das duplicatas da nota (ou da condição do pedido de compra) na entrada. Para mudar o vencimento, edite o título em Contas a Pagar.',
-  'definir-prazo': 'As contas a pagar saem das duplicatas da nota (ou da condição do pedido de compra) na entrada. Para mudar o vencimento, edite o título em Contas a Pagar.',
+  'financeiro-documental': 'As contas a pagar saem das duplicatas da nota (ou da condição do pedido de compra) na entrada. O vencimento que faltar é informado no quadro “Vencimento das parcelas”; para mudar depois da entrada, edite o título em Contas a Pagar.',
+  'definir-prazo': 'As contas a pagar saem das duplicatas da nota (ou da condição do pedido de compra) na entrada. O vencimento que faltar é informado no quadro “Vencimento das parcelas”; para mudar depois da entrada, edite o título em Contas a Pagar.',
   'liberar-criticas': 'Não há crítica para liberar com senha: a nota só anda com fornecedor cadastrado e itens ligados a produtos.',
   'cancelar-liberacao': 'Não há liberação de críticas nesta versão.',
   'contato-fornecedor': 'A observação de contato não está disponível nesta versão. A diferença de contagem é resolvida na aba Lançamento.',
@@ -223,13 +226,14 @@ function analise(banco: Banco, r: Registro) {
   const achados = achadosDaNegociacao(banco, r)
   const dePreco = achados.filter((a) => a.categoria === 'preco')
   const semPagamento = notaSemPagamento(r) && !r.recorrenciaFinanceiraId ? ['O fornecedor marcou a nota como "sem pagamento" (brinde ou bonificação): a entrada não cria conta a pagar. Se houver cobrança, lance em Contas a pagar.'] : []
-  const deParcelas = avisoDasParcelas(r)
+  const encerrada = r.status === 'concluido' || r.status === 'cancelado'
+  const deParcelas = [encerrada ? '' : faltaVencimento(banco, r), avisoDasParcelas(r)].filter(Boolean)
   return {
     cadastro: { status: travas.length ? 'bloqueante' : 'ok', avisos: [], bloqueios: travas, bloqueiosNaoLiberaveis: travas },
     fiscal: { status: 'ok', avisos: ['A conferência fiscal (CFOP e impostos) não está disponível nesta versão.'], bloqueios: [] },
     negociacao: {
-      status: achados.length || semPagamento.length || deParcelas ? 'aviso' : 'ok',
-      avisos: [...semPagamento, ...(deParcelas ? [deParcelas] : []), ...(r.pedidoCompraId
+      status: achados.length || semPagamento.length || deParcelas.length ? 'aviso' : 'ok',
+      avisos: [...semPagamento, ...deParcelas, ...(r.pedidoCompraId
         ? [
             ...(dePreco.length ? [`${dePreco.length} item(ns) com preço diferente do pedido de compra. Confira antes de lançar: a diferença vai para o contas a pagar.`] : []),
             ...achados.map((a) => a.mensagem),
@@ -288,7 +292,7 @@ function paraDetalhe(banco: Banco, r: Registro) {
     recorrenciaFinanceiraId: (r.recorrenciaFinanceiraId as string) ?? null,
     recorrenciaFinanceira: recorrencia ? { valor: Number(recorrencia.valor) || 0, diaVencimento: Number(recorrencia.diaVencimento) || 1, descricao: String(recorrencia.descricao ?? '') } : null,
     finalidadeEntrada: 'revenda',
-    prazoPagamentoXml: duplicatas.length ? `${duplicatas.length} parcela(s): ${duplicatas.map((d) => d.vencimento.split('-').reverse().join('/')).join(', ')}` : null,
+    prazoPagamentoXml: duplicatas.length ? `${duplicatas.length} parcela(s): ${duplicatas.map((d) => d.vencimento.split('-').reverse().join('/') || 'sem vencimento').join(', ')}` : null,
     prazoPagamentoTexto: null,
     divergenciaDesfecho: null,
     anexoDivergencia: anexo,
@@ -380,6 +384,12 @@ function paraDetalhe(banco: Banco, r: Registro) {
       .filter((c) => c.origem === 'recebimento_compra' && c.origemId === r.id)
       .map((c) => ({ id: c.id, codigo: String(c.codigo ?? ''), origem: 'mercadoria', status: String(c.status ?? ''), valorTotal: Number(c.valorTotal) || 0, nfeRecebidaId: r.id })),
     parcelasFinanceiras: concluida ? [] : parcelasDaNota(banco, r).parcelas.map((p) => ({ numeroDocumento: p.numero || null, vencimento: p.vencimento, valor: p.valor })),
+    /** Parcelas que vão para Contas a Pagar; as que vieram sem data são preenchidas por quem dá a entrada. */
+    parcelasEntrada:
+      concluida || r.status === 'cancelado'
+        ? []
+        : parcelasDaNota(banco, r).parcelas.map((p, indice) => ({ indice, numero: p.numero || null, valor: p.valor, vencimento: p.vencimento || null, faltouNoXml: !!p.faltouNoXml })),
+    faltaVencimento: concluida || r.status === 'cancelado' ? '' : faltaVencimento(banco, r),
     auditadaEm: (r.auditadaEm as string) ?? null,
     auditadaPorNome: (r.auditadaPorNome as string) ?? null,
     // Regras da diferença de contagem (motor de compras).
@@ -727,6 +737,10 @@ export function contagemConvocadaPara(banco: Banco, pessoaId: string) {
 
 function liberarParaContagem(banco: Banco, r: Registro, usuario: Registro) {
   if (r.status !== 'vinculo') throw falha('Esta nota já foi liberada para contagem.', 409)
+  const travas = travasDaLiberacao(r, banco)
+  if (travas.length) throw falha(travas[0])
+  // Quem dá a entrada preenche o vencimento antes: na contagem, quem conta não tem como saber.
+  exigirVencimentos(banco, r)
   liberar(r, usuario)
   r.aguardandoChegada = false
   porNaFilaDaContagem(r)
@@ -830,10 +844,14 @@ function tratarNota(banco: Banco, metodo: string, segmentos: string[], corpo: Re
       if (r.status !== 'vinculo') throw falha('Esta nota já saiu da análise.', 409)
       const travas = travasDaLiberacao(r, banco)
       if (travas.length) throw falha(travas[0])
+      exigirVencimentos(banco, r)
       r.aguardandoChegada = true
       r.updatedAt = agora()
       break
     }
+    case 'definir-vencimentos':
+      definirVencimentos(banco, r, corpo, usuario)
+      break
     case 'voltar-etapa':
       if (r.status !== 'vinculo') throw falha('A nota já foi liberada para contagem: não dá mais para voltar à análise.', 409)
       r.aguardandoChegada = false

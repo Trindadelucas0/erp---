@@ -13,6 +13,7 @@
  * salário (Lei 7.418/1985); FGTS de 8% (só informativo: é encargo da empresa).
  * Feriados (Pessoas › Feriados) entram no ponto e no VA/VT, mas ainda não no cálculo do DSR.
  */
+import type { SobraComissao } from '@/lib/vendas/sobra-comissao'
 import { domingosDaCompetencia, type ApuracaoMes } from './ponto'
 
 export type FaixaInss = { ate: number | null; aliquota: number }
@@ -323,6 +324,8 @@ export type Contracheque = {
   baseFgts?: number
   fgts?: number
   baseComissao: number
+  /** Desconto de comissão trazido do mês anterior e o que passa para o seguinte. */
+  sobraComissao?: SobraComissao | null
   status: 'rascunho' | 'fechado'
   avisos: string[]
   geradoEm?: string
@@ -358,6 +361,8 @@ export type EntradaContracheque = {
    * Quando vem, substitui o cálculo simples de `comissao` sobre `baseComissao`.
    */
   valorComissao?: number
+  /** Desconto de comissão trazido do mês anterior (já abatido de valorComissao) e o que passa adiante. */
+  sobraComissao?: SobraComissao | null
   /**
    * Prêmios do mês (Pessoas › Salários › Premiações) já apurados. Prêmio por desempenho não
    * integra a remuneração nem é base de INSS/FGTS (CLT art. 457 §§2º e 4º), mas é renda: entra no IRRF.
@@ -488,7 +493,9 @@ export function calcularContracheque(e: EntradaContracheque): Omit<Contracheque,
     proventos.push({
       codigo: '020',
       descricao: `Comissão (${e.comissao.nome})`,
-      referencia: formatarMoeda(e.baseComissao),
+      referencia:
+        formatarMoeda(e.baseComissao) +
+        (e.sobraComissao && e.sobraComissao.trazido > 0 ? ` − ${formatarMoeda(e.sobraComissao.trazido)} trazidos do mês anterior` : ''),
       valor: comissao,
     })
   }
@@ -624,6 +631,7 @@ export function calcularContracheque(e: EntradaContracheque): Omit<Contracheque,
     baseFgts: baseInss,
     fgts: arredondar((baseInss * config.aliquotaFgts) / 100),
     baseComissao: e.baseComissao,
+    sobraComissao: e.sobraComissao ?? null,
     avisos,
   }
 }

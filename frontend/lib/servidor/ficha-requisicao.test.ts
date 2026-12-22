@@ -120,10 +120,12 @@ describe('salvar a ficha (item 66)', () => {
     expect(mudancasDaFicha({ ...requisicaoParaForm(item), prioridade: '1' }, item)).toEqual({ prioridade: 1 })
   })
 
-  it('trocar ou limpar o endereço de propósito continua valendo', () => {
+  it('trocar o endereço vale; limpar o destino de uma reposição é recusado', () => {
     const b = banco([reposicao()])
     expect(chamar(b, 'PATCH', ['q1'], { destinoEnderecoId: 'e2' }).destinoCodigo).toBe('A-02')
-    expect(chamar(b, 'PATCH', ['q1'], { destinoEnderecoId: null }).destinoCodigo).toBeNull()
+    expect(() => chamar(b, 'PATCH', ['q1'], { destinoEnderecoId: null })).toThrow(/endereço de destino/)
+    expect(chamar(b, 'PATCH', ['q1'], { origemEnderecoId: 'e1' }).origemCodigo).toBe('A-01')
+    expect(chamar(b, 'PATCH', ['q1'], { origemEnderecoId: null }).origemCodigo).toBeNull()
     expect(() => chamar(b, 'PATCH', ['q1'], { destinoEnderecoId: 'nao-existe' })).toThrow(/não encontrado/)
   })
 

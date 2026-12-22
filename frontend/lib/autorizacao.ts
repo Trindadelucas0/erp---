@@ -475,7 +475,7 @@ const SALARIOS_POR_RECURSO: Record<string, string> = {
   'configuracoes-rh': 'salarios/config-rh',
 }
 
-const ENTRADA_ANALISE = new Set(['analisar', 'vincular-item', 'desvincular-item', 'definir-pedido', 'voltar-etapa', 'liberar-para-contagem'])
+const ENTRADA_ANALISE = new Set(['analisar', 'vincular-item', 'desvincular-item', 'definir-pedido', 'definir-vencimentos', 'voltar-etapa', 'liberar-para-contagem'])
 const ENTRADA_DIVERGENCIA = new Set(['resolver-divergencia', 'comprovante-devolucao', 'desistir-devolucao', 'voltar-para-contagem', 'resolver-pendencia'])
 
 /** Item da Entrada de Notas que cobre a gravação, ou ''. */

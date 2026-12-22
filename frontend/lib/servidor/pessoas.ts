@@ -66,7 +66,7 @@ import {
 import { marcacoesPorTurno, somarDias } from '@/lib/rh/turnos'
 import { alterarBanco, colecao, hashSenha, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { contasDaPessoa, gravarContasDaPessoa, type ContaBancariaPessoa } from '@/lib/servidor/contas-pessoa'
-import { comissaoDoFuncionario } from '@/lib/servidor/vendas-gestao'
+import { comissaoDoMes } from '@/lib/servidor/vendas-gestao'
 import { apuradorDePremios } from '@/lib/servidor/premiacoes'
 import { completarConfigComissao, descreverRegra, type ConfigComissaoVendas } from '@/lib/vendas/comissao'
 
@@ -840,8 +840,8 @@ export async function tratarPessoas(
         if (!diasDeContratoNoMes(competencia, admissao, desligamento)) continue
         const regra = regraDoCargo(regras, f.cargoId as string | undefined)
         // Comissão pelas vendas do mês (mesmo cálculo de Relatórios › Comissão).
-        const vendas = comissaoDoFuncionario(banco, String(f.id), competencia)
-        const comissao: RegraComissao | null = vendas
+        const vendas = comissaoDoMes(banco, String(f.id), competencia)
+        const comissao: RegraComissao | null = vendas.regra
           ? { id: vendas.regra.id, nome: vendas.regra.nome, tipo: vendas.regra.tipo, percentual: vendas.regra.percentual, faixas: vendas.regra.faixas }
           : null
         const jornada = jornadas.find((j) => j.id === f.jornadaId) ?? null
@@ -855,7 +855,7 @@ export async function tratarPessoas(
               { hoje, admissao, desligamento, feriadosFolga: feriadosFolgaDoMes(banco, competencia), ferias: ferias.filter((p) => p.funcionarioId === f.id) }
             )
           : null
-        const baseComissao = vendas?.base ?? 0
+        const baseComissao = vendas.regra ? vendas.base : 0
         const premios = premiosDe(String(f.id), f.cargoId as string | undefined, apuracao)
         const calculado = calcularContracheque({
           competencia,
@@ -880,7 +880,8 @@ export async function tratarPessoas(
           config,
           apuracao,
           baseComissao,
-          valorComissao: vendas?.comissao,
+          valorComissao: vendas.comissao,
+          sobraComissao: { comissaoDoMes: vendas.comissaoDoMes, trazido: vendas.trazido, sobra: vendas.sobra },
           premios: premios.premios,
           avisosPremios: premios.avisos,
         })

@@ -506,6 +506,18 @@ function tratarAjustesInventario(banco: Banco, metodo: string, ajusteId: string 
   throw new ErroEndereco('Rota de ajuste de inventário não encontrada.', 404)
 }
 
+/**
+ * Mover e repor precisam de destino, e guardar também quando tira de um endereço com saldo: sem ele a
+ * mercadoria sairia da origem sem constar em lugar nenhum. Vazio = nada falta.
+ */
+export function faltaDestino(banco: Banco, r: Registro): string {
+  if (String(r.destinoCodigo ?? '').trim()) return ''
+  const tipo = String(r.tipoOperacao)
+  const tiraDaOrigem =
+    tipo === 'movimentacao' || tipo === 'reposicao' || (tipo === 'armazenagem' && !!r.produtoId && !!r.origemCodigo && enderecoControlado(banco, String(r.produtoId), String(r.origemCodigo)))
+  return tiraDaOrigem ? 'Escolha o endereço de destino. Sem ele a mercadoria sairia da origem e não constaria em lugar nenhum.' : ''
+}
+
 /** Requisição concluída: guardar/mover/repor mexem nos saldos; inventário define o saldo. */
 export function aoConcluirRequisicaoEndereco(banco: Banco, r: Registro, usuario: Registro) {
   const produtoId = r.produtoId ? String(r.produtoId) : ''
@@ -528,6 +540,8 @@ export function aoConcluirRequisicaoEndereco(banco: Banco, r: Registro, usuario:
     return
   }
   if (!['reposicao', 'movimentacao', 'armazenagem'].includes(String(r.tipoOperacao)) || qtd <= 0) return
+  const semDestino = faltaDestino(banco, r)
+  if (semDestino) throw new ErroEndereco(semDestino, 409)
   // Guarda só tira da origem quando ela é um endereço com saldo (ex.: a área de recebimento).
   if (r.origemCodigo && (r.tipoOperacao !== 'armazenagem' || enderecoControlado(banco, produtoId, String(r.origemCodigo)))) {
     moverSaldo(banco, produtoId, String(r.origemCodigo), -qtd, `Saída para ${r.destinoCodigo ?? 'outro local'} (${ref})`, usuario, String(r.id))

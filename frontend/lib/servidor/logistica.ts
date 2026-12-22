@@ -45,6 +45,7 @@ import {
   aoConcluirRequisicaoEndereco,
   criarDevolucaoAoEndereco,
   enderecoControlado,
+  faltaDestino,
   idDoEndereco,
   moverSaldo,
   saldoForaDeUso,
@@ -175,6 +176,8 @@ function paraTela(banco: Banco, r: Registro) {
     qtdDisponivel: produto ? saldosDoProduto(banco, String(produto.id)).qtdDisponivel : null,
     qtdExecutada: Number(r.qtdExecutada) || 0,
     passosExigidos: passos,
+    /** Texto do que falta quando a ordem não tem para onde levar; vazio = nada. */
+    faltaDestino: ['concluida', 'cancelada'].includes(String(r.status)) ? '' : faltaDestino(banco, r),
     conferenciaOk: separacao ? qtdOk && (!r.origemCodigo || !!r.conferidoOrigemEm) : outrasOk,
     eventos: r.eventos ?? [],
     /** Guarda cancelada de devolução com problema: segue fora da venda e pode ser reaberta. */
@@ -750,6 +753,10 @@ export function tratarRequisicoes(
       createdAt: agora(),
       updatedAt: agora(),
     }
+    if (tipo !== 'armazenagem') {
+      const semDestino = faltaDestino(banco, req)
+      if (semDestino) throw new ErroLogistica(semDestino)
+    }
     // Guarda sem destino escolhido: o sistema sugere (picking com espaço, pulmão ou endereço livre).
     if (tipo === 'armazenagem' && !req.destinoCodigo && produto) {
       const s = sugerirEnderecoGuarda(banco, produto, Number(req.quantidade) || 1)
@@ -759,6 +766,7 @@ export function tratarRequisicoes(
         req.observacao = [req.observacao, `Destino sugerido: ${s.endereco}. ${s.motivo}`].filter(Boolean).join(' ')
       }
     }
+    if (responsavel && faltaDestino(banco, req)) throw new ErroLogistica(`${faltaDestino(banco, req)} Só depois dele a ordem pode ir para uma pessoa.`)
     evento(req, 'criar', responsavel ? 'atribuida' : 'disponivel', usuario)
     requisicoes.push(req)
     return { corpo: { requisicao: paraTela(banco, req) }, status: 201 }
@@ -791,6 +799,10 @@ export function tratarRequisicoes(
       if (corpo.responsavelId && !pessoa) throw new ErroLogistica('Responsável não encontrado.', 404)
       exigirNaoBloqueado(r, pessoa?.id)
       if (emAndamento) throw new ErroLogistica('Requisição em execução: pause ou cancele antes de trocar o responsável.', 409)
+      // Sem destino a pessoa não conseguiria iniciar e ficaria presa à ordem. Vale o destino que vem junto.
+      if (pessoa && !r.devolucaoId && !codigoDoEndereco(banco, corpo.destinoEnderecoId) && faltaDestino(banco, r)) {
+        throw new ErroLogistica(`${faltaDestino(banco, r)} Só depois dele a ordem pode ir para uma pessoa.`, 409)
+      }
       r.responsavelId = pessoa?.id ?? null
       r.responsavelNome = pessoa?.nome ?? null
       evento(r, 'atribuir', pessoa ? 'atribuida' : 'disponivel', usuario)
@@ -826,9 +838,20 @@ export function tratarRequisicoes(
         if (!mudou(campoId, r[campoId] ?? idDoEndereco(banco, r[campoCodigo]))) continue
         const codigo = codigoDoEndereco(banco, corpo[campoId])
         if (corpo[campoId] && !codigo) throw new ErroLogistica('Endereço não encontrado em Endereços WMS.', 404)
-        r[campoId] = corpo[campoId] ?? null
+        r[campoId] = corpo[campoId] || null
         r[campoCodigo] = codigo
+        if (campoCodigo === 'destinoCodigo' && !codigo && r.tipoOperacao !== 'armazenagem') {
+          const semDestino = faltaDestino(banco, r)
+          if (semDestino) throw new ErroLogistica(semDestino)
+        }
       }
+    }
+    // Já começou sem destino (ordem antiga ou guarda sem sugestão): dá para escolher e então concluir.
+    if (emAndamento && !r.destinoCodigo && corpo.destinoEnderecoId && MOVEM_SALDO.includes(String(r.tipoOperacao))) {
+      const codigo = codigoDoEndereco(banco, corpo.destinoEnderecoId)
+      if (!codigo) throw new ErroLogistica('Endereço não encontrado em Endereços WMS.', 404)
+      r.destinoEnderecoId = corpo.destinoEnderecoId
+      r.destinoCodigo = codigo
     }
     r.updatedAt = agora()
     return { corpo: { requisicao: paraTela(banco, r) } }
@@ -841,6 +864,9 @@ export function tratarRequisicoes(
       if (!['pendente', 'disponivel', 'atribuida'].includes(String(r.status))) throw new ErroLogistica('Esta requisição não pode ser iniciada agora.', 409)
       exigirNaoBloqueado(r, usuario.id)
       exigirVezNaConvocacao(banco, r, usuario)
+      // A guarda de devolução acha o destino na conferência de qualidade; as outras precisam dele antes.
+      const semDestino = r.devolucaoId ? '' : faltaDestino(banco, r)
+      if (semDestino) throw new ErroLogistica(`${semDestino} O destino é preenchido na ficha da requisição nº ${r.numero}, em Requisições.`, 409)
       if (!r.responsavelId) {
         r.responsavelId = usuario.id
         r.responsavelNome = usuario.nome ?? null
@@ -882,6 +908,8 @@ export function tratarRequisicoes(
         r.updatedAt = agora()
         return { corpo: { requisicao: paraTela(banco, r), aviso: comProblema.aviso } }
       }
+      const semDestino = faltaDestino(banco, r)
+      if (semDestino) throw new ErroLogistica(`${semDestino} O destino é preenchido na ficha da requisição nº ${r.numero}, em Requisições.`, 409)
       if (!paraTela(banco, r).conferenciaOk) {
         throw new ErroLogistica(
           r.tipoOperacao !== 'separacao'

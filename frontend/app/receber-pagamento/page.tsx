@@ -677,6 +677,8 @@ function ConteudoDaPagina() {
           setErroReceber(`Sem estoque disponível: ${semEstoque.join('; ')}. Nada foi cobrado.`)
           return
         }
+        // Link de cartão com o cliente: deixa de valer antes de cobrar no pinpad. Já pago ou não cancelado, para aqui.
+        await clienteHttp.post(`/receber-pagamento/orcamentos/${detalhe.id}/encerrar-link`, {})
       }
 
       // Dividido: cada cartão passa no pinpad, um por vez; negou um, desfaz os anteriores.
@@ -1107,7 +1109,7 @@ function ConteudoDaPagina() {
                   <p id="receber-aviso-link" className="rounded-md border border-amber-600/40 bg-amber-50 p-3 text-sm dark:bg-amber-950/30" role="status">
                     {linkDoSelecionado === 'paga'
                       ? 'O cliente já pagou o link de cartão deste orçamento: o recebimento é concluído pelo link (Vendas › Orçamentos, quadro Links de cartão), não aqui.'
-                      : 'O vendedor enviou um link de cartão deste orçamento ao cliente. Confirme com o cliente antes de receber aqui: ao receber, o link é cancelado.'}
+                      : 'O vendedor enviou um link de cartão deste orçamento ao cliente. Ao receber aqui, o link é cancelado antes de a venda ser gravada. Se ele já tiver sido pago ou não puder ser cancelado, nada é recebido e o motivo aparece na tela.'}
                   </p>
                 ) : null}
                 {pago ? (

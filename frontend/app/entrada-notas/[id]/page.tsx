@@ -44,6 +44,7 @@ import {
   NegociacaoResumo,
   type AchadoNegociacao,
 } from '@/components/entrada-notas/negociacao-resumo'
+import { VencimentosDaNota, type ParcelaEntrada } from '@/components/entrada-notas/vencimentos-da-nota'
 import { CadastroResumo } from '@/components/entrada-notas/cadastro-resumo'
 import { EtapaResumo } from '@/components/entrada-notas/etapa-resumo'
 import { CheckCircle2, Paperclip, Download } from 'lucide-react'
@@ -381,6 +382,9 @@ type DetalheNota = {
     nfeRecebidaId: string | null
   }>
   planoFinanceiroId?: string | null
+  /** Parcelas que vão para Contas a Pagar e o que falta de vencimento (vazio = nada). */
+  parcelasEntrada?: ParcelaEntrada[]
+  faltaVencimento?: string
   parcelasFinanceiras?: Array<{
     numeroDocumento: string | null
     vencimento: string | null
@@ -1291,7 +1295,8 @@ function ConteudoDetalheEntrada() {
           path !== '/definir-cfop-entrada' &&
           path !== '/definir-cfop-entrada-cte' &&
           path !== '/definir-cfop-entrada-nota' &&
-          path !== '/finalidade-entrada'
+          path !== '/finalidade-entrada' &&
+          path !== '/definir-vencimentos'
         ) {
           setAbaAtiva(abaInicial(data.nota))
         }
@@ -1415,6 +1420,8 @@ function ConteudoDetalheEntrada() {
           )
         } else if (path === '/desvincular-item') {
           setMensagem('Produto desvinculado. Concilie o produto correto e clique em Reanalisar.')
+        } else if (path === '/definir-vencimentos') {
+          setMensagem('Vencimento gravado.')
         } else if (path === '/vincular-item') {
           setMensagem('Produto vinculado. Concilie os demais itens e clique em Reanalisar.')
         }
@@ -2289,6 +2296,14 @@ function ConteudoDetalheEntrada() {
           </div>
         )}
       </CardPadrao>
+
+      <VencimentosDaNota
+        key={nota.id}
+        parcelas={nota.parcelasEntrada ?? []}
+        emissao={nota.dataEmissao}
+        ocupado={acao}
+        aoSalvar={(parcelas) => postAcao('/definir-vencimentos', { parcelas })}
+      />
 
       <Abas
         abas={abas}
@@ -3362,12 +3377,13 @@ function ConteudoDetalheEntrada() {
                   <div className="flex flex-wrap items-end gap-3">
                     <BotaoPrimario
                       type="button"
-                      disabled={acao || abaBloqueada('lancamento')}
+                      disabled={acao || abaBloqueada('lancamento') || !!nota.faltaVencimento}
                       onClick={() => postAcao('/lancar', { modo: 'contagem' })}
                     >
                       Liberar para contagem
                     </BotaoPrimario>
                   </div>
+                  {nota.faltaVencimento && <p className="mt-3 text-sm text-destructive">{nota.faltaVencimento}</p>}
                   <p className="mt-3 text-xs text-muted-foreground">
                     A mercadoria só entra no estoque depois da contagem: quando a contagem bate, entra
                     na hora; quando não bate, ao decidir a diferença. Os títulos em Contas a Pagar são
@@ -3477,9 +3493,10 @@ function ConteudoDetalheEntrada() {
                     </Link>
                     .
                   </p>
+                  {nota.faltaVencimento && <p className="text-sm text-destructive">{nota.faltaVencimento}</p>}
                   <BotaoPrimario
                     type="button"
-                    disabled={acao || Boolean(nota.auditoriaChegada?.pendente)}
+                    disabled={acao || Boolean(nota.auditoriaChegada?.pendente) || !!nota.faltaVencimento}
                     onClick={() => postAcao('/liberar-para-contagem', {})}
                   >
                     Liberar para contagem

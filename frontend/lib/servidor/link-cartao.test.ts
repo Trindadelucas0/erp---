@@ -84,6 +84,7 @@ function bancoDeTeste() {
       orcamento('o3', 3, 'c-nao'),
       orcamento('o4', 4, 'c-sem-final'),
       orcamento('o5', 5, 'c-ok'),
+      ...[6, 7, 8, 9, 10].map((n) => orcamento(`o${n}`, n, 'c-ok')),
     ],
     pedidosVenda: [],
   }
@@ -264,5 +265,108 @@ describe('link em aberto', () => {
     expect(linkDoOrcamento('o5')).toMatchObject({ descartada: true })
     expect(lerColecao('linksCartaoSimulador').find((s) => s.id === link.idNoProvedor)?.situacao).toBe('cancelada')
     expect((await editar('o5', 'c-ok')).status).toBe(200)
+  })
+})
+
+describe('receber de outra forma com link em aberto', () => {
+  const receberPorFora = (id: string) => chamar('POST', `/receber-pagamento/orcamentos/${id}`, { formaPagamento: 'pix', origem: 'caixa' }, 'tk-adm')
+  const situacaoDo = (id: string) => lerColecao('orcamentos').find((o) => o.id === id)?.status
+  const original = () => modulo.conectorDoLinkCartao('simulador')!
+  const comConector = async (mudancas: Partial<ReturnType<typeof original>>, fazer: () => Promise<void>) => {
+    const desfazer = modulo.trocarConectorLinkParaTeste('simulador', { ...original(), ...mudancas })
+    try {
+      await fazer()
+    } finally {
+      desfazer()
+    }
+  }
+
+  it('o link é cancelado ANTES de a venda ser gravada', async () => {
+    expect((await gerar('o6')).status).toBe(201)
+    const conector = original()
+    let vendaNaHora: unknown = 'não cancelou'
+    await comConector(
+      {
+        cancelar: async (idNoProvedor) => {
+          vendaNaHora = situacaoDo('o6')
+          return conector.cancelar(idNoProvedor)
+        },
+      },
+      async () => {
+        const r = await receberPorFora('o6')
+        expect([r.status, r.mensagem]).toEqual([201, ''])
+      }
+    )
+    expect(vendaNaHora).toBe('em_aberto')
+    expect(linkDoOrcamento('o6')).toMatchObject({ situacao: 'cancelada' })
+    expect((await pagarNoSimulador(linkDoOrcamento('o6').token, '1234')).status).toBe(409)
+  })
+
+  it('cancelamento que falha: não recebe, diz por quê e o link continua valendo', async () => {
+    expect((await gerar('o7')).status).toBe(201)
+    await comConector(
+      {
+        cancelar: async () => {
+          throw new Error('sem resposta.')
+        },
+      },
+      async () => {
+        const r = await receberPorFora('o7')
+        expect(r.status).toBe(409)
+        expect(r.mensagem).toMatch(/ainda pode pagar.*precisa ser cancelado antes.*não confirmou o cancelamento.*sem resposta/)
+        expect((await chamar('POST', '/receber-pagamento/orcamentos/o7/encerrar-link', {}, 'tk-adm')).status).toBe(409)
+      }
+    )
+    expect([situacaoDo('o7'), linkDoOrcamento('o7').situacao]).toEqual(['em_aberto', 'ativa'])
+    // A empresa voltou a responder: recebe.
+    expect((await receberPorFora('o7')).status).toBe(201)
+  })
+
+  it('o cliente pagou no último instante: não recebe de novo e manda concluir pelo link', async () => {
+    expect((await gerar('o8')).status).toBe(201)
+    const link = linkDoOrcamento('o8')
+    // Pago na empresa de pagamento, sem o sistema ter conferido ainda.
+    await original().consultar(String(link.idNoProvedor))
+    const arquivo = path.join(pasta, 'dados', 'db.json')
+    const banco = JSON.parse(readFileSync(arquivo, 'utf8'))
+    Object.assign(banco.linksCartaoSimulador.find((s: { id: string }) => s.id === link.idNoProvedor), { situacao: 'autorizada', finalCartao: '1234' })
+    writeFileSync(arquivo, JSON.stringify(banco))
+    for (let vez = 0; vez < 2; vez++) {
+      const r = await receberPorFora('o8')
+      expect(r.status).toBe(409)
+      expect(r.mensagem).toMatch(/já pagou o link de cartão/)
+    }
+    expect([situacaoDo('o8'), linkDoOrcamento('o8').situacao]).toEqual(['em_aberto', 'paga'])
+    expect((await chamar('POST', `/receber-pagamento/link-cartao/${link.id}/concluir`, {})).status).toBeLessThan(300)
+    expect(situacaoDo('o8')).toBe('convertido')
+  })
+
+  it('link vencido: sem resposta da empresa não recebe; com resposta, recebe', async () => {
+    expect((await gerar('o9')).status).toBe(201)
+    const arquivo = path.join(pasta, 'dados', 'db.json')
+    const banco = JSON.parse(readFileSync(arquivo, 'utf8'))
+    banco.linksCartao.find((l: { orcamentoId: string }) => l.orcamentoId === 'o9').expiraEm = new Date(Date.now() - 60_000).toISOString()
+    writeFileSync(arquivo, JSON.stringify(banco))
+    await comConector(
+      {
+        consultar: async () => {
+          throw new Error('fora do ar')
+        },
+      },
+      async () => {
+        expect((await receberPorFora('o9')).mensagem).toMatch(/venceu, mas ainda não foi possível confirmar/)
+      }
+    )
+    expect((await receberPorFora('o9')).status).toBe(201)
+    expect(linkDoOrcamento('o9').situacao).toBe('expirada')
+  })
+
+  it('antes do pinpad: encerra o link, e só quem pode receber', async () => {
+    expect((await gerar('o10')).status).toBe(201)
+    expect((await chamar('POST', '/receber-pagamento/orcamentos/o10/encerrar-link', {}, 'tk-sem')).status).toBe(403)
+    expect(linkDoOrcamento('o10').situacao).toBe('ativa')
+    expect((await chamar('POST', '/receber-pagamento/orcamentos/o10/encerrar-link', {}, 'tk-adm')).json).toEqual({ ok: true, cancelado: true })
+    expect(linkDoOrcamento('o10').situacao).toBe('cancelada')
+    expect((await chamar('POST', '/receber-pagamento/orcamentos/o10/encerrar-link', {}, 'tk-adm')).json).toEqual({ ok: true, cancelado: false })
   })
 })

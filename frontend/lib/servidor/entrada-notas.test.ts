@@ -66,6 +66,7 @@ function ateContagem(b: Banco): string {
   const nota = chamar(b, 'GET', `entrada-notas/${id}`).nota
   const parafuso = nota.itens.find((i: Corpo) => !i.produtoId)
   chamar(b, 'POST', `entrada-notas/${id}/vincular-item`, { itemId: parafuso.id, produtoId: 'p2', itensPorEmbalagem: 100 })
+  chamar(b, 'POST', `entrada-notas/${id}/definir-vencimentos`, { parcelas: [{ indice: 0, vencimento: '2026-12-31' }] })
   chamar(b, 'POST', `entrada-notas/${id}/lancar`, { modo: 'contagem' })
   chamar(b, 'POST', `entrada-notas/${id}/liberar-para-contagem`)
   return id

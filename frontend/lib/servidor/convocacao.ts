@@ -27,6 +27,7 @@ import {
   notasAguardandoContagem,
   porNaFilaDaContagem,
 } from '@/lib/servidor/entrada-notas'
+import { faltaDestino } from '@/lib/servidor/estoque-enderecos'
 import { atividadesDaPessoa, podeContarEntrada } from '@/lib/servidor/funcoes-logistica'
 import { ErroLogistica, eventoRequisicao, situacaoDosColaboradores } from '@/lib/servidor/logistica'
 import {
@@ -101,6 +102,8 @@ function filaDeTrabalho(banco: Banco, agora: Date): Trabalho[] {
   for (const r of colecao(banco, 'requisicoes')) {
     const tipo = String(r.tipoOperacao) as AtividadeLogistica
     if (!ATIVIDADES_DO_DEPOSITO.includes(tipo) || r.responsavelId || !TAREFA_LIVRE.includes(String(r.status))) continue
+    // Sem destino a ordem não pode ser feita: espera alguém preencher a ficha, sem travar quem está no coletor.
+    if (!r.devolucaoId && faltaDestino(banco, r)) continue
     const desde = String(r.createdAt ?? '')
     const prioridade = Number(r.prioridade) || 3
     fila.push({ atividade: tipo, id: String(r.id), prioridade, prioridadeEfetiva: efetiva(prioridade, desde), desde, descricao: `${rotuloAtividade(tipo)} nº ${r.numero ?? ''}`.trim(), requisicao: r })

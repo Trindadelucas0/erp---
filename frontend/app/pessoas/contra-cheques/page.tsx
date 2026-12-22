@@ -26,6 +26,7 @@ import {
   useColecao,
 } from '@/components/pessoas/comum'
 import { formatarMoeda, type Contracheque } from '@/lib/rh/folha'
+import { textosDaSobra } from '@/lib/vendas/sobra-comissao'
 
 function mesAnterior(c: string) {
   const [a, m] = c.split('-').map(Number)
@@ -113,7 +114,7 @@ function ConteudoContracheques() {
         <div className="mb-4 space-y-3 rounded-md border border-border p-3">
           <p className="text-sm text-muted-foreground">
             A comissão sai sozinha das vendas do mês de cada vendedor, pela regra de comissão escolhida na regra de salário do cargo (Pessoas › Salários) — o
-            mesmo cálculo de Relatórios › Comissão.
+            mesmo cálculo de Relatórios › Comissão. Se as devoluções passarem das vendas, o desconto que sobra vai para o mês seguinte.
           </p>
           <BotaoPrimario type="button" onClick={gerar} disabled={gerando}>
             {gerando ? 'Calculando...' : contracheques.itens.length ? `Recalcular contracheques de ${nomeCompetencia(competencia)}` : `Gerar contracheques de ${nomeCompetencia(competencia)}`}
@@ -239,6 +240,14 @@ function ConteudoContracheques() {
               {aberto.fgts != null ? ` · FGTS do mês (${formatarMoeda(aberto.baseFgts)}): ${formatarMoeda(aberto.fgts)}` : ''}
               {aberto.baseComissao ? ` · Vendas: ${formatarMoeda(aberto.baseComissao)}` : ''}
             </p>
+            {textosDaSobra(aberto.sobraComissao).length > 0 && (
+              <div className="rounded-md border border-border p-3 text-sm">
+                <p className="font-medium">Comissão: desconto entre meses</p>
+                {textosDaSobra(aberto.sobraComissao).map((t) => (
+                  <p key={t}>{t}</p>
+                ))}
+              </div>
+            )}
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border bg-muted/50">

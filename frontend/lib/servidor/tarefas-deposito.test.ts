@@ -25,7 +25,7 @@ describe('tarefas do depósito na convocação', () => {
   it('convoca a livre de maior prioridade; no empate, a ordem da função e depois a mais antiga', () => {
     const b = banco([
       req('r1', { createdAt: '2026-12-07T09:00:00Z' }),
-      req('r2', { tipoOperacao: 'reposicao', prioridade: 1, createdAt: '2026-12-07T11:00:00Z' }),
+      req('r2', { tipoOperacao: 'reposicao', destinoCodigo: 'A-01', prioridade: 1, createdAt: '2026-12-07T11:00:00Z' }),
       req('r3', { tipoOperacao: 'inventario', prioridade: 1, createdAt: '2026-12-07T10:30:00Z' }),
     ])
     const { tarefa, fila } = proximaTarefaDoDeposito(b, 'u1')
@@ -33,6 +33,10 @@ describe('tarefas do depósito na convocação', () => {
     expect([tarefa?.id, tarefa?.tipoOperacao, tarefa?.minha, fila]).toEqual(['r2', 'reposicao', false, 3])
     const soGuarda = banco([req('r1', { createdAt: '2026-12-07T11:00:00Z' }), req('r5', { createdAt: '2026-12-07T09:00:00Z' })])
     expect(proximaTarefaDoDeposito(soGuarda, 'u1').tarefa?.id).toBe('r5')
+  })
+
+  it('ordem sem destino não vai para o coletor: espera o destino na ficha', () => {
+    expect(proximaTarefaDoDeposito(banco([req('r1', { tipoOperacao: 'reposicao' })]), 'u1').tarefa).toBeNull()
   })
 
   it('a tarefa que já é da pessoa vem antes das livres', () => {

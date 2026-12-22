@@ -40,6 +40,7 @@ import {
   type MomentoComissao,
   type RegraComissaoNomeada,
 } from '@/lib/vendas/comissao'
+import { SOBRA_COMISSAO_DESDE, abaterSobra, proximaCompetencia, type SobraComissao } from '@/lib/vendas/sobra-comissao'
 import { diaBrasilia, hojeBrasilia, mesBrasilia } from '@/lib/data-brasilia'
 import { regraDoCargo, type RegraSalario } from '@/lib/rh/folha'
 import { entregaSemFrete, erroProdutosRepetidos, rotuloTipoEntrega } from '@/lib/orcamento-layout'
@@ -1157,26 +1158,76 @@ function textoSemRegra(escolha: string | null | undefined): string {
   return 'Nenhuma regra para este vendedor'
 }
 
+const mesInteiro = (competencia: string) => {
+  const [a, m] = competencia.split('-').map(Number)
+  return { inicio: `${competencia}-01`, fim: `${competencia}-${String(new Date(Date.UTC(a, m, 0)).getUTCDate()).padStart(2, '0')}` }
+}
+
+/**
+ * Desconto de comissão que cada vendedor traz para a competência (lib/vendas/sobra-comissao). É sempre
+ * recalculado a partir do primeiro mês, e não um saldo guardado: gerar a folha de novo não desconta
+ * duas vezes. Mês com contracheque fechado não é recalculado: vale o que ficou escrito nele, e só a
+ * diferença entre o que ele descontou e o que devia ter trazido segue adiante.
+ */
+export function descontosTrazidos(banco: Banco, config: ConfigComissaoVendas, competencia: string, soDoVendedor?: string): Map<string, number> {
+  const saldos = new Map<string, number>()
+  if (competencia <= SOBRA_COMISSAO_DESDE) return saldos
+  // Daqui a dois anos não há venda nem devolução: o saldo não muda mais, e não há o que recalcular.
+  const [ano, m] = hojeBrasilia().split('-')
+  const limite = `${Number(ano) + 2}-${m}`
+  if (competencia > limite) competencia = limite
+  const fechados = colecao(banco, 'contracheques').filter((c) => c.status === 'fechado' && (!soDoVendedor || c.funcionarioId === soDoVendedor))
+  for (let mes = SOBRA_COMISSAO_DESDE; mes < competencia; mes = proximaCompetencia(mes)) {
+    const vendas = vendasPorVendedor(banco, config, mesInteiro(mes), soDoVendedor)
+    const doMes = new Map(fechados.filter((c) => c.competencia === mes).map((c) => [String(c.funcionarioId), c.sobraComissao as SobraComissao | null | undefined]))
+    for (const vendedor of new Set([...vendas.keys(), ...saldos.keys(), ...doMes.keys()])) {
+      const trazido = saldos.get(vendedor) ?? 0
+      const a = vendas.get(vendedor)
+      let sobra: number
+      if (doMes.has(vendedor)) {
+        const escrito = doMes.get(vendedor)
+        sobra = arred((escrito?.sobra ?? 0) + trazido - (escrito?.trazido ?? 0))
+      } else {
+        const calculo = calcularComissaoVendedor(config, vendedor, a?.itens ?? [], a?.devolucoes ?? [], escolhaComissaoDoCargo(banco, vendedor))
+        sobra = abaterSobra(calculo.comissaoBruta, trazido, !!calculo.regra).sobra
+      }
+      if (sobra) saldos.set(vendedor, sobra)
+      else saldos.delete(vendedor)
+    }
+  }
+  return saldos
+}
+
 /**
  * Comissão do funcionário na competência (AAAA-MM), para o contracheque. Mesmo cálculo de
- * Relatórios › Comissão. null = sem comissão (sem regra ou comissão desligada).
+ * Relatórios › Comissão. regra null = sem comissão no mês (o desconto trazido, se houver, segue adiante).
  */
+export function comissaoDoMes(
+  banco: Banco,
+  funcionarioId: string,
+  competencia: string
+): SobraComissao & { regra: RegraComissaoNomeada | null; base: number; comissao: number } {
+  const config = completarConfigComissao(banco.configComissaoVendas as Partial<ConfigComissaoVendas>)
+  const escolha = escolhaComissaoDoCargo(banco, funcionarioId)
+  const vendas = vendasPorVendedor(banco, config, mesInteiro(competencia), funcionarioId).get(funcionarioId)
+  const trazido = descontosTrazidos(banco, config, competencia, funcionarioId).get(funcionarioId) ?? 0
+  const calculo = calcularComissaoVendedor(config, funcionarioId, vendas?.itens ?? [], vendas?.devolucoes ?? [], escolha)
+  const saldo = abaterSobra(calculo.comissaoBruta, trazido, !!calculo.regra)
+  // Antes do primeiro mês, o que passava de zero era perdoado: continua assim.
+  if (competencia < SOBRA_COMISSAO_DESDE) saldo.sobra = 0
+  // Cargo sem regra de salário e sem venda nem desconto no mês (ex.: financeiro): nada de linha "Comissão R$ 0,00".
+  const semNada = escolha === undefined && !vendas?.pedidos.length && !saldo.trazido && !saldo.sobra
+  return { ...saldo, regra: semNada ? null : calculo.regra, base: Math.max(0, arred(calculo.baseRegra + calculo.baseEspecial)) }
+}
+
+/** O mesmo, ou null quando não há comissão no mês. */
 export function comissaoDoFuncionario(
   banco: Banco,
   funcionarioId: string,
   competencia: string
 ): { regra: RegraComissaoNomeada; base: number; comissao: number } | null {
-  const config = completarConfigComissao(banco.configComissaoVendas as Partial<ConfigComissaoVendas>)
-  const [a, m] = competencia.split('-').map(Number)
-  const ultimo = new Date(Date.UTC(a, m, 0)).getUTCDate()
-  const p = { inicio: `${competencia}-01`, fim: `${competencia}-${String(ultimo).padStart(2, '0')}` }
-  const escolha = escolhaComissaoDoCargo(banco, funcionarioId)
-  const vendas = vendasPorVendedor(banco, config, p, funcionarioId).get(funcionarioId) ?? { itens: [], pedidos: [], devolucoes: [], valorDevolvido: 0 }
-  // Cargo sem regra de salário e sem venda no mês (ex.: financeiro): nada de linha "Comissão R$ 0,00".
-  if (escolha === undefined && !vendas.pedidos.length) return null
-  const calculo = calcularComissaoVendedor(config, funcionarioId, vendas.itens, vendas.devolucoes, escolha)
-  if (!calculo.regra) return null
-  return { regra: calculo.regra, base: Math.max(0, arred(calculo.baseRegra + calculo.baseEspecial)), comissao: calculo.comissao }
+  const r = comissaoDoMes(banco, funcionarioId, competencia)
+  return r.regra ? { regra: r.regra, base: r.base, comissao: r.comissao } : null
 }
 
 function relatorioComissao(banco: Banco, query: URLSearchParams, usuario: Registro): Resposta {
@@ -1184,10 +1235,17 @@ function relatorioComissao(banco: Banco, query: URLSearchParams, usuario: Regist
   const config = completarConfigComissao(banco.configComissaoVendas as Partial<ConfigComissaoVendas>)
   const restrito = ehVendedorRestrito(banco, usuario, 'pedidos-venda')
   const funcionarios = colecao(banco, 'funcionarios')
-  const porVendedor = vendasPorVendedor(banco, config, p, restrito ? String(usuario.id) : undefined)
+  const so = restrito ? String(usuario.id) : undefined
+  const porVendedor = vendasPorVendedor(banco, config, p, so)
+  // O valor trazido é do mês: só entra quando o período é um mês só, a partir do dia 1º.
+  const mes = p.inicio.slice(0, 7)
+  const umMes = p.inicio.endsWith('-01') && p.fim.slice(0, 7) === mes
+  const trazidos = umMes ? descontosTrazidos(banco, config, mes, so) : new Map<string, number>()
+  for (const v of trazidos.keys()) if (!porVendedor.has(v)) porVendedor.set(v, { itens: [], pedidos: [], devolucoes: [], valorDevolvido: 0 })
   const vendedores = [...porVendedor.entries()].map(([vendedorId, a]) => {
     const escolha = escolhaComissaoDoCargo(banco, vendedorId)
     const calculo = calcularComissaoVendedor(config, vendedorId, a.itens, a.devolucoes, escolha)
+    const saldo = umMes && mes >= SOBRA_COMISSAO_DESDE ? abaterSobra(calculo.comissaoBruta, trazidos.get(vendedorId) ?? 0, !!calculo.regra) : null
     return {
       vendedorId,
       nome: String(funcionarios.find((f) => f.id === vendedorId)?.nome ?? vendedorId),
@@ -1196,7 +1254,9 @@ function relatorioComissao(banco: Banco, query: URLSearchParams, usuario: Regist
       devolucoes: arred(a.valorDevolvido),
       baseRegra: calculo.baseRegra,
       baseEspecial: calculo.baseEspecial,
-      comissao: calculo.comissao,
+      comissao: saldo?.comissao ?? calculo.comissao,
+      sobraComissao: saldo && { comissaoDoMes: saldo.comissaoDoMes, trazido: saldo.trazido, sobra: saldo.sobra },
+      contrachequeFechado: umMes && colecao(banco, 'contracheques').some((c) => c.status === 'fechado' && c.competencia === mes && c.funcionarioId === vendedorId),
       baseSemComissao: calculo.baseSemComissao,
       regra: calculo.regra
         ? `${calculo.regra.nome}: ${descreverRegra(calculo.regra)} · conta ${calculo.regra.momento === 'pago' ? 'quando o cliente paga' : 'quando o pedido é fechado'}${escolha ? ' (regra de salário do cargo)' : ''}`
@@ -1209,6 +1269,7 @@ function relatorioComissao(banco: Banco, query: URLSearchParams, usuario: Regist
     corpo: {
       periodo: p,
       config: { regras: config.regras.length },
+      descontoTrazidoIncluido: umMes && mes >= SOBRA_COMISSAO_DESDE,
       vendedores,
       totais: {
         vendas: arred(vendedores.reduce((s, v) => s + v.vendas, 0)),

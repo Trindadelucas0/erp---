@@ -510,7 +510,7 @@ export function PainelComissaoVendas({ aoSalvar, embutido }: { aoSalvar?: () => 
             Vale para todas as regras
           </h3>
           <p>
-            As devoluções do período são sempre descontadas da base. Só entram os produtos marcados “Gera comissão” no cadastro de produtos. Vendas para
+            As devoluções do período são sempre descontadas da base; se passarem das vendas do mês, o desconto que sobra vai para o mês seguinte. Só entram os produtos marcados “Gera comissão” no cadastro de produtos. Vendas para
             cliente marcado “Calcula comissão sobre este cliente?: não” ficam de fora, com as devoluções dele. O frete não entra: só o valor dos produtos, já
             com desconto.
           </p>

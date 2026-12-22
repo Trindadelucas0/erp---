@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Search, X } from 'lucide-react'
 import Link from 'next/link'
@@ -31,6 +31,8 @@ type PosicaoDropdown = {
 
 type Props = {
   rotulo?: string
+  /** `name` do campo. */
+  nome?: string
   valor: string
   aoMudar: (codigoCompletoOuId: string) => void
   /** Padrão: grava o código completo. `id` grava o UUID do apartamento (Requisições). */
@@ -60,12 +62,14 @@ function statusHttp(erro: unknown): number | undefined {
 
 export function ComboboxEnderecoWms({
   rotulo = 'Endereço *',
+  nome,
   valor,
   aoMudar,
   tipoValor = 'codigoCompleto',
   disabled,
   mensagemDeErro,
 }: Props) {
+  const idCampo = useId()
   const [aberto, setAberto] = useState(false)
   const [busca, setBusca] = useState('')
   const [opcoes, setOpcoes] = useState<EnderecoOpcao[]>([])
@@ -294,12 +298,16 @@ export function ComboboxEnderecoWms({
 
   return (
     <div className="space-y-1" ref={containerRef}>
-      <Label>{rotulo}</Label>
+      <Label htmlFor={idCampo}>{rotulo}</Label>
       <div className="relative" {...zonaHover}>
         <div className="relative flex gap-1" ref={inputRowRef}>
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <input
+            id={idCampo}
+            name={nome}
             type="text"
+            aria-invalid={!!mensagemDeErro}
+            aria-describedby={mensagemDeErro ? `${idCampo}-erro` : undefined}
             value={aberto ? busca : tipoValor === 'id' ? escolhido?.codigoCompleto ?? '' : valor}
             onChange={(e) => {
               setBusca(e.target.value)
@@ -335,7 +343,7 @@ export function ComboboxEnderecoWms({
           className="space-y-0.5 text-xs text-muted-foreground"
         />
       ) : null}
-      {mensagemDeErro && <p className="text-sm text-destructive">{mensagemDeErro}</p>}
+      {mensagemDeErro && <p id={`${idCampo}-erro`} role="alert" className="text-sm text-destructive">{mensagemDeErro}</p>}
     </div>
   )
 }

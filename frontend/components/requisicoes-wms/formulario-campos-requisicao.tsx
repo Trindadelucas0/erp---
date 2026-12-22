@@ -65,6 +65,10 @@ export function formParaPayload(form: FormRequisicao) {
   }
 }
 
+/** Mover e repor sem destino tiraria a mercadoria da origem para lugar nenhum: o servidor também recusa. */
+export const exigeDestino = (tipoOperacao: string) => tipoOperacao === 'reposicao' || tipoOperacao === 'movimentacao'
+export const ERRO_SEM_DESTINO = 'Escolha o endereço de destino.'
+
 /** Só os campos que a pessoa mudou na ficha: o que ela não tocou não é regravado. */
 export function mudancasDaFicha(form: FormRequisicao, item: RequisicaoWms) {
   const antes: Record<string, unknown> = formParaPayload(requisicaoParaForm(item))
@@ -78,9 +82,11 @@ type Props = {
   aoMudar: (form: FormRequisicao) => void
   operadores: Operador[]
   disabled?: boolean
+  /** Erro escrito embaixo do campo Destino. */
+  erroDestino?: string
 }
 
-export function FormularioCamposRequisicao({ form, aoMudar, operadores, disabled }: Props) {
+export function FormularioCamposRequisicao({ form, aoMudar, operadores, disabled, erroDestino }: Props) {
   const [produtos, setProdutos] = useState<ProdutoOpcao[]>([])
   const [carregandoProdutos, setCarregandoProdutos] = useState(false)
 
@@ -146,13 +152,16 @@ export function FormularioCamposRequisicao({ form, aoMudar, operadores, disabled
       />
       <ComboboxEnderecoWms
         rotulo="Origem"
+        nome="origemEnderecoId"
         valor={form.origemEnderecoId}
         aoMudar={(origemEnderecoId) => patch({ origemEnderecoId })}
         tipoValor="id"
         disabled={disabled}
       />
       <ComboboxEnderecoWms
-        rotulo="Destino"
+        rotulo={exigeDestino(form.tipoOperacao) ? 'Destino (obrigatório)' : 'Destino'}
+        nome="destinoEnderecoId"
+        mensagemDeErro={form.destinoEnderecoId ? undefined : erroDestino || undefined}
         valor={form.destinoEnderecoId}
         aoMudar={(destinoEnderecoId) => patch({ destinoEnderecoId })}
         tipoValor="id"

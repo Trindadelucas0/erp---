@@ -9,6 +9,8 @@ import {
   achadosDaNegociacao,
   anexarComprovante,
   avisoDasParcelas,
+  definirVencimentos,
+  faltaVencimento,
   concluirConferencia,
   custoMedio,
   desistirDevolucao,
@@ -82,6 +84,7 @@ const contar = (r: Registro, quantidades: number[]) =>
 function ateConferencia(b: Banco): Registro {
   const r = importarNota(b, XML, usuario)
   ligarItem(b, r, itens(r)[1].id, { produtoId: 'p2', fator: '100' }, usuario)
+  definirVencimentos(b, r, { parcelas: [{ indice: 0, vencimento: '2026-12-31' }] }, usuario)
   liberar(r, usuario)
   return r
 }
@@ -256,6 +259,7 @@ describe('diferença resolvida com nota de devolução', () => {
     // Cimento: 40 sacos por 1.200 com desconto de 40, frete de 20, IPI de 60 e ST de 80.
     const comImpostos = XML.replace('<vProd>1200.00</vProd></prod>', '<vProd>1200.00</vProd><vDesc>40.00</vDesc><vFrete>20.00</vFrete></prod><imposto><ICMS><ICMS10><vICMSST>80.00</vICMSST></ICMS10></ICMS><IPI><IPITrib><vIPI>60.00</vIPI></IPITrib></IPI></imposto>')
     const r = importarNota(b, comImpostos, usuario)
+    definirVencimentos(b, r, { parcelas: [{ indice: 0, vencimento: '2026-12-31' }] }, usuario)
     ligarItem(b, r, itens(r)[1].id, { produtoId: 'p2', fator: '100' }, usuario)
     liberar(r, usuario)
     contar(r, [36, 200])
@@ -472,21 +476,56 @@ describe('pedido de compra, contas a pagar e custo', () => {
     expect((pedido.itens as Registro[]).map((i) => i.qtdRecebida ?? 0)).toEqual([0, 0])
   })
 
-  it('parcela sem vencimento no XML: a nota entra, com aviso do que faltou no contas a pagar (item 104)', () => {
-    const nota = (xml: string) => {
-      const lida = lerXmlNfe(xml)
-      return { duplicatas: lida.duplicatas, parcelasSemVencimento: lida.parcelasSemVencimento, valorTotal: 1300 }
-    }
+  it('parcelas que não fecham com o total da nota continuam avisadas', () => {
+    const nota = (xml: string) => ({ duplicatas: lerXmlNfe(xml).duplicatas, valorTotal: 1300 })
     expect(avisoDasParcelas(nota(COM_DUPLICATAS))).toBe('')
-    const semData = nota(COM_DUPLICATAS.replace('<dVenc>2027-01-30</dVenc>', ''))
-    expect(semData.duplicatas).toHaveLength(1)
-    expect(avisoDasParcelas(semData).replace(/\s/g, ' ')).toContain('1 parcela veio sem vencimento no XML. As parcelas com vencimento somam R$ 700,00 e a nota é de R$ 1.300,00: R$ 600,00')
-    // Nota antiga, importada antes do aviso: a diferença sozinha já avisa.
-    expect(avisoDasParcelas({ duplicatas: semData.duplicatas, valorTotal: 1300 })).toContain('600,00')
-    expect(avisoDasParcelas(nota(COM_DUPLICATAS.replace(/<dVenc>[^<]*<\/dVenc>/g, '')))).toContain('2 parcelas vieram sem vencimento')
+    expect(avisoDasParcelas(nota(COM_DUPLICATAS.replace('600.00', '500.00')))).toContain('100,00')
   })
 
-  it('as duplicatas da nota valem mais que a condição do pedido; sem nada, sai uma parcela para conferir', () => {
+  it('parcela sem vencimento no XML: a nota só anda e só entra com a data preenchida (item 104)', () => {
+    const b = comPedido()
+    const r = importarNota(b, COM_DUPLICATAS.replace('<dVenc>2027-01-30</dVenc>', ''), usuario)
+    // O valor aparece e a data fica vazia, mesmo com condição no pedido: nada de data inventada.
+    expect(parcelasDaNota(b, r).parcelas).toEqual([
+      { numero: '001', vencimento: '2026-12-31', valor: 700 },
+      { numero: '002', vencimento: '', valor: 600, faltouNoXml: true },
+    ])
+    const abrir = () => (tratarEntradaNotas(b, 'GET', ['entrada-notas', r.id], new URLSearchParams(), {}, usuario)?.corpo as { nota: Record<string, any> }).nota // eslint-disable-line @typescript-eslint/no-explicit-any
+    const acao = (nome: string, corpo = {}) => tratarEntradaNotas(b, 'POST', ['entrada-notas', r.id, nome], new URLSearchParams(), corpo, usuario)
+    expect(abrir().parcelasEntrada[1]).toEqual({ indice: 1, numero: '002', valor: 600, vencimento: null, faltouNoXml: true })
+    expect(abrir().faltaVencimento).toContain('parcela 002')
+    ligarItem(b, r, itens(r)[1].id, { produtoId: 'p2', fator: '100' }, usuario)
+    expect(() => acao('lancar', { modo: 'contagem' })).toThrow(/Falta o vencimento de 1 parcela/)
+
+    // Mesmo que a nota chegue à contagem por outro caminho, a entrada não se conclui.
+    const outro = structuredClone(b)
+    const s = (outro.recebimentosCompra as Registro[])[0]
+    liberar(s, usuario)
+    contar(s, [40, 200])
+    expect(() => concluirConferencia(outro, s, usuario)).toThrow(/Falta o vencimento/)
+    expect([contas(outro).length, (outro.produtos as Registro[])[0].estoque]).toEqual([0, 0])
+
+    const informar = (indice: number, vencimento: string) => acao('definir-vencimentos', { parcelas: [{ indice, vencimento }] })
+    expect(() => informar(1, '')).toThrow(/preencha a data/)
+    expect(() => informar(1, '2027-02-31')).toThrow(/preencha a data/)
+    expect(() => informar(1, '2026-11-30')).toThrow(/antes da emissão/)
+    expect(() => informar(0, '2027-03-01')).toThrow(/vieram sem data/)
+    informar(1, '2027-02-10')
+    // Errou? Dá para corrigir até a nota entrar.
+    informar(1, '2027-02-15')
+    expect(abrir().faltaVencimento).toBe('')
+    acao('lancar', { modo: 'contagem' })
+    acao('liberar-para-contagem')
+    contar(r, [40, 200])
+    concluirConferencia(b, r, usuario)
+    expect(contas(b).map((c) => [c.vencimento, c.valorTotal])).toEqual([
+      ['2026-12-31', 700],
+      ['2027-02-15', 600],
+    ])
+    expect(() => informar(1, '2027-03-01')).toThrow()
+  })
+
+  it('as duplicatas da nota valem mais que a condição do pedido; sem nada, uma parcela com a data informada', () => {
     const b = comPedido()
     const r = importarNota(b, COM_DUPLICATAS, usuario)
     expect(parcelasDaNota(b, r)).toMatchObject({ fonte: 'nota', parcelas: [{ valor: 700 }, { valor: 600 }] })
@@ -506,7 +545,7 @@ describe('pedido de compra, contas a pagar e custo', () => {
     expect(parcelasDaNota(semNada, s)).toMatchObject({ fonte: 'sem_prazo', parcelas: [{ valor: 1300 }] })
     contar(s, [40, 200])
     concluirConferencia(semNada, s, usuario)
-    expect(contas(semNada).map((c) => [c.valorTotal, /confira o vencimento/.test(String(c.observacao))])).toEqual([[1300, true]])
+    expect(contas(semNada).map((c) => [c.valorTotal, c.vencimento, /vencimento informado na entrada por Ana/.test(String(c.observacao))])).toEqual([[1300, '2026-12-31', true]])
   })
 })
 
@@ -595,6 +634,7 @@ describe('nota que não é compra da empresa (item 54)', () => {
     const brinde = importarNota(b, com('', '', pag('90')), usuario)
     expect(parcelasDaNota(b, brinde)).toEqual({ fonte: 'sem_pagamento', parcelas: [] })
     const c = banco()
-    expect(parcelasDaNota(c, importarNota(c, com('', '', pag('15')), usuario))).toMatchObject({ fonte: 'sem_prazo', parcelas: [{ valor: 1300 }] })
+    expect(parcelasDaNota(c, importarNota(c, com('', '', pag('15')), usuario))).toMatchObject({ fonte: 'sem_prazo', parcelas: [{ valor: 1300, vencimento: '' }] })
+    expect([faltaVencimento(b, brinde), faltaVencimento(c, (c.recebimentosCompra as Registro[])[0])]).toEqual(['', expect.stringContaining('1 parcela')])
   })
 })
