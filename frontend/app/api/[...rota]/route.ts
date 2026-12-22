@@ -2501,7 +2501,7 @@ async function crud(
     if (!item && acao) return json(vazio(resto))
     if (!item) return erro('Registro não encontrado', 404)
     if (acao) return json({ ...vazio(resto), [recurso.singular]: limpar(paraTela(banco, item)) })
-    if (recurso.colecao === 'produtos') return json({ [recurso.singular]: limpar(comSimilares(banco, item)) })
+    if (recurso.colecao === 'produtos') return json({ [recurso.singular]: limpar(comSimilares(banco, paraTela(banco, item))) })
     return json({ [recurso.singular]: limpar(recurso.colecao === 'pedidosCompra' ? comAnexosDoPedido(banco, item) : paraTela(banco, item)) })
   }
 
