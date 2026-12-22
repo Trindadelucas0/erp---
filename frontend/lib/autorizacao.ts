@@ -135,7 +135,8 @@ const REGRAS: Record<string, RegraRecurso> = {
   'comissao-vendas': { telasGravar: ['salarios'], telasLer: ['salarios'] },
   'configuracoes-rh': { telasGravar: ['salarios'], telasLer: ['salarios', 'contra-cheques', 'ferias'] },
   contracheques: { telasGravar: ['contra-cheques'], telasLer: ['contra-cheques'] },
-  ferias: { telasGravar: ['ferias'], telasLer: ['ferias'] },
+  // O ponto e o desempenho leem as férias: dia de férias não é falta.
+  ferias: { telasGravar: ['ferias'], telasLer: ['ferias', 'controle-ponto', 'desempenho'] },
   // Calendário de feriados: grava quem tem a tela; o ponto, o contracheque e as férias leem.
   feriados: { telasGravar: ['feriados'], telasLer: ['feriados', 'controle-ponto', 'contra-cheques', 'ferias', 'desempenho'] },
   'desempenho-lancamentos': { telasGravar: ['desempenho'], telasLer: ['desempenho'] },

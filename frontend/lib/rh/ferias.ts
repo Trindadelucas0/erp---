@@ -9,7 +9,7 @@
  *  - pagamento até 2 dias antes do início (art. 145);
  *  - férias fora do período concessivo são pagas em dobro (art. 137).
  */
-import { apurarMes, type RegistroPonto } from './ponto'
+import { apurarMes, type PeriodoFerias, type RegistroPonto } from './ponto'
 import type { Jornada } from './jornadas'
 
 export type ProgramacaoFerias = {
@@ -54,22 +54,38 @@ export function maximoAbono(direito: number): number {
   return Math.floor(direito / 3)
 }
 
-/** Faltas sem justificativa entre duas datas, pela apuração do ponto. */
+/**
+ * Desde quando as faltas do funcionário podem ser contadas: o dia da primeira marcação dele.
+ * Antes disso ele não usava o ponto (admitido antes de a empresa começar a usar), e a ausência
+ * de marcação não prova falta. Sem nenhuma marcação: null (não há falta a contar).
+ */
+export function inicioDoUsoDoPonto(registros: Pick<RegistroPonto, 'data' | 'batidas'>[]): string | null {
+  let primeira: string | null = null
+  for (const r of registros) {
+    const data = r.data.slice(0, 10)
+    if (r.batidas?.length && (!primeira || data < primeira)) primeira = data
+  }
+  return primeira
+}
+
+/** Faltas sem justificativa entre duas datas, pela apuração do ponto (registros de um funcionário só). */
 export function faltasNoPeriodo(
   registros: Pick<RegistroPonto, 'data' | 'batidas' | 'abono'>[],
   jornada: Pick<Jornada, 'periodos' | 'dias' | 'toleranciaMinutos'> | null,
   inicio: string,
   fim: string,
-  opcoes: { hoje: string; admissao?: string | null; desligamento?: string | null; feriadosFolga?: readonly string[] }
+  opcoes: { hoje: string; admissao?: string | null; desligamento?: string | null; feriadosFolga?: readonly string[]; ferias?: readonly PeriodoFerias[] }
 ): number {
-  if (!jornada) return 0
+  const usoDoPonto = inicioDoUsoDoPonto(registros)
+  if (!jornada || !usoDoPonto) return 0
+  const desde = inicio > usoDoPonto ? inicio : usoDoPonto
   let faltas = 0
-  let competencia = inicio.slice(0, 7)
+  let competencia = desde.slice(0, 7)
   const ultima = (fim < opcoes.hoje ? fim : opcoes.hoje).slice(0, 7)
   while (competencia <= ultima) {
     const doMes = registros.filter((r) => r.data.startsWith(competencia))
     const apuracao = apurarMes(competencia, doMes, jornada, opcoes)
-    faltas += apuracao.dias.filter((d) => d.falta && d.data >= inicio && d.data <= fim).length
+    faltas += apuracao.dias.filter((d) => d.falta && d.data >= desde && d.data <= fim).length
     const [a, m] = competencia.split('-').map(Number)
     competencia = m === 12 ? `${a + 1}-01` : `${a}-${String(m + 1).padStart(2, '0')}`
   }

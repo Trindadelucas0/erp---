@@ -48,6 +48,7 @@ import {
   type RegistroPonto,
   type TipoAbono,
 } from '@/lib/rh/ponto'
+import type { ProgramacaoFerias } from '@/lib/rh/ferias'
 import type { Funcionario } from '@/lib/funcionarios'
 import { PainelConfiguracaoPonto, PainelDigitais, PainelFiscalizacao, SoConsulta, useConfigPonto } from '@/components/pessoas/painel-portaria-671'
 import { PainelPontoCelular } from '@/components/pessoas/painel-ponto-celular'
@@ -75,6 +76,7 @@ function rotuloDia(data: string) {
 
 function situacaoDoDia(d: ApuracaoDia, hoje: string, tolerancia: number): { rotulo: string; variante: Variante } {
   if (d.foraDoContrato) return { rotulo: 'Fora do contrato', variante: 'inativo' }
+  if (d.ferias) return { rotulo: 'Férias', variante: 'info' }
   if (d.futuro) return { rotulo: '—', variante: 'inativo' }
   if (d.data === hoje && (d.incompleto || !d.batidas.length)) return { rotulo: 'Hoje — em andamento', variante: 'info' }
   if (d.abonado) return { rotulo: 'Abonado', variante: 'sucesso' }
@@ -111,6 +113,7 @@ function ConteudoPonto() {
   const funcionarios = useColecao<Funcionario>('/funcionarios', 'funcionarios')
   const jornadas = useColecao<Jornada>('/jornadas', 'jornadas')
   const registros = useColecao<RegistroPonto>('/registros-ponto', 'registros')
+  const ferias = useColecao<ProgramacaoFerias>('/ferias', 'ferias')
   const configPonto = useConfigPonto()
   const [aba, setAba] = useState<Aba>('tratar')
   const [competencia, setCompetencia] = useState(competenciaAtual())
@@ -164,11 +167,12 @@ function ConteudoPonto() {
           desligamento: f.dataDesligamento,
           ultimaSaidaMesAnterior: anteriores.length % 2 === 0 ? anteriores[anteriores.length - 1] ?? null : null,
           feriadosFolga: feriadosDoMes.folgaNoMes,
+          ferias: ferias.itens.filter((p) => p.funcionarioId === f.id),
         })
         return [f.id, { jornada, apuracao, registrosDoMes: doMes }] as const
       })
     )
-  }, [ativos, jornadas.itens, registros.itens, competencia, hoje, feriadosDoMes.folgaNoMes])
+  }, [ativos, jornadas.itens, registros.itens, ferias.itens, competencia, hoje, feriadosDoMes.folgaNoMes])
 
   const pendencias: Pendencia[] = useMemo(() => {
     const lista: Pendencia[] = []
@@ -197,7 +201,7 @@ function ConteudoPonto() {
 
   const selecionado = ativos.find((f) => f.id === funcionarioId)
   const detalhe = selecionado ? apuracoes.get(selecionado.id) : undefined
-  const carregando = funcionarios.carregando || jornadas.carregando || registros.carregando
+  const carregando = funcionarios.carregando || jornadas.carregando || registros.carregando || ferias.carregando
   const registroEdicao = edicao ? registros.itens.find((r) => r.funcionarioId === edicao.funcionario.id && r.data === edicao.data) : undefined
   const originais = registroEdicao?.originais ?? registroEdicao?.batidas ?? []
 
@@ -285,6 +289,7 @@ function ConteudoPonto() {
           <div role="tabpanel" id="painel-ponto-tratar" aria-labelledby="aba-ponto-tratar" className="space-y-5">
             {mensagem && <Aviso tipo={mensagem.tipo}>{mensagem.texto}</Aviso>}
             {registros.erro && <Aviso tipo="erro">{registros.erro}</Aviso>}
+            {ferias.erro && <Aviso tipo="erro">Férias não carregadas ({ferias.erro}): dias de férias podem aparecer como falta.</Aviso>}
 
             <div className="flex flex-wrap items-end gap-3 print:hidden">
               <SeletorCompetencia valor={competencia} aoMudar={setCompetencia} />

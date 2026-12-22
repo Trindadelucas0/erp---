@@ -32,6 +32,7 @@ import {
   type RealizadoSeparacao,
 } from '@/lib/rh/desempenho'
 import { apurarMes, type RegistroPonto } from '@/lib/rh/ponto'
+import type { ProgramacaoFerias } from '@/lib/rh/ferias'
 import type { Jornada } from '@/lib/rh/jornadas'
 import type { Funcionario } from '@/lib/funcionarios'
 
@@ -131,6 +132,7 @@ function ConteudoDesempenho() {
   const cargos = useColecao<Cargo>('/cargos', 'cargos')
   const jornadas = useColecao<Jornada>('/jornadas', 'jornadas')
   const registros = useColecao<RegistroPonto>('/registros-ponto', 'registros')
+  const ferias = useColecao<ProgramacaoFerias>('/ferias', 'ferias')
   const lancamentos = useColecao<LancamentoDesempenho>(`/desempenho-lancamentos?competencia=${competencia}`, 'lancamentos')
   const hoje = hojeIsoLocal()
   const { folgaNoMes } = useFeriados(competencia)
@@ -177,6 +179,7 @@ function ConteudoDesempenho() {
               admissao: f.dataAdmissao,
               desligamento: f.dataDesligamento,
               feriadosFolga: folgaNoMes,
+              ferias: ferias.itens.filter((p) => p.funcionarioId === f.id),
             })
           : null
         const doFuncionario = lancamentos.itens.filter((l) => l.funcionarioId === f.id)
@@ -188,7 +191,7 @@ function ConteudoDesempenho() {
           semJornada: !jornada,
         }
       })
-  }, [funcionarios.itens, cargos.itens, jornadas.itens, registros.itens, lancamentos.itens, competencia, cargoFiltro, hoje, folgaNoMes, separacao])
+  }, [funcionarios.itens, cargos.itens, jornadas.itens, registros.itens, ferias.itens, lancamentos.itens, competencia, cargoFiltro, hoje, folgaNoMes, separacao])
 
   const comNota = avaliacoes.filter((a) => a.nota != null)
   const media = comNota.length ? Math.round((comNota.reduce((s, a) => s + (a.nota ?? 0), 0) / comNota.length) * 10) / 10 : null

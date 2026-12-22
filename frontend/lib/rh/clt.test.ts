@@ -257,7 +257,7 @@ describe('folha (CLT)', () => {
     const apuracao = {
       dias: [], previsto: 0, trabalhado: 0, saldo: 0, extras: 0, extras100: 0, debito: 0, faltas: 0,
       semanasComFalta: 0, abonos: 0, noturno: 105, diasTrabalhados: 20, diasComAtraso: 0, incompletos: 0, diasComAlerta: 0,
-      bancoHoras: 0, compensacao: 'hora_extra', diasUteis: 20, feriadosNoMes: 0, diasTrabalhoEmFolga: 0,
+      bancoHoras: 0, compensacao: 'hora_extra', diasUteis: 20, feriadosNoMes: 0, diasTrabalhoEmFolga: 0, diasFerias: 0, diasFeriasComMarcacao: 0,
     } satisfies ApuracaoMes
     const cc = calcularContracheque({
       competencia: '2026-11',

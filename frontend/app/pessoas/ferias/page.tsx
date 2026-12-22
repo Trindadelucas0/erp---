@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button'
 import { CardPadrao } from '@/components/ui/card-padrao'
 import { InputPadrao } from '@/components/ui/input-padrao'
 import { Modal } from '@/components/ui/modal'
+import { useFolgasDesde } from '@/components/pessoas/use-feriados'
 import { clienteHttp } from '@/services/api'
 import { cn } from '@/lib/utils'
 import { Aviso, LinhaVazia, LinhasCarregando, SelectNativo, Th, dataBr, hojeIsoLocal, mensagemDeErroApi, useColecao } from '@/components/pessoas/comum'
@@ -22,6 +23,7 @@ import {
   dataPagamentoFerias,
   faltasNoPeriodo,
   fimDasFerias,
+  inicioDoUsoDoPonto,
   maximoAbono,
   valorEstimadoFerias,
   periodosAquisitivos,
@@ -58,6 +60,8 @@ function ConteudoFerias() {
   const [erro, setErro] = useState('')
   const [mensagem, setMensagem] = useState('')
   const hoje = hojeIsoLocal()
+  // As faltas só contam a partir da primeira marcação: basta carregar os feriados desde esse ano.
+  const feriadosFolga = useFolgasDesde(Number((inicioDoUsoDoPonto(registros.itens) ?? hoje).slice(0, 4)))
 
   const resumo = useMemo(
     () =>
@@ -68,7 +72,7 @@ function ConteudoFerias() {
           const jornada = jornadas.itens.find((j) => j.id === f.jornadaId) ?? null
           const doFuncionario = registros.itens.filter((r) => r.funcionarioId === f.id)
           const periodos = periodosAquisitivos(f.dataAdmissao, hoje, progs, f.dataDesligamento, (inicio, fim) =>
-            faltasNoPeriodo(doFuncionario, jornada, inicio, fim, { hoje, admissao: f.dataAdmissao, desligamento: f.dataDesligamento })
+            faltasNoPeriodo(doFuncionario, jornada, inicio, fim, { hoje, admissao: f.dataAdmissao, desligamento: f.dataDesligamento, feriadosFolga, ferias: progs })
           )
           const completos = periodos.filter((p) => p.completo)
           const saldo = completos.reduce((s, p) => s + Math.max(0, p.saldo), 0)
@@ -76,10 +80,10 @@ function ConteudoFerias() {
           const proxima = progs.filter((p) => statusProgramacao(p, hoje) !== 'concluida').sort((a, b) => a.inicio.localeCompare(b.inicio))[0]
           const emFerias = progs.some((p) => statusProgramacao(p, hoje) === 'em_gozo')
           const limiteMaisProximo = completos.filter((p) => p.saldo > 0).map((p) => p.limiteConcessivo).sort()[0]
-          return { f, progs, periodos, saldo, vencidos, proxima, emFerias, limiteMaisProximo }
+          return { f, progs, periodos, saldo, vencidos, proxima, emFerias, limiteMaisProximo, usoDoPonto: inicioDoUsoDoPonto(doFuncionario) }
         })
         .sort((a, b) => b.vencidos - a.vencidos || (a.limiteMaisProximo ?? '9999').localeCompare(b.limiteMaisProximo ?? '9999')),
-    [funcionarios.itens, ferias.itens, jornadas.itens, registros.itens, hoje]
+    [funcionarios.itens, ferias.itens, jornadas.itens, registros.itens, hoje, feriadosFolga]
   )
 
   const atual = resumo.find((r) => r.f.id === selecionadoId)
@@ -240,6 +244,11 @@ function ConteudoFerias() {
                 </tbody>
               </table>
             </div>
+            <p className="text-xs text-muted-foreground">
+              {atual.usoDoPonto
+                ? `Faltas contadas pelo ponto desde ${dataBr(atual.usoDoPonto)}, a primeira marcação deste funcionário. Feriados de folga e dias de férias não contam.`
+                : 'Este funcionário ainda não tem marcação de ponto: nenhuma falta foi contada.'}
+            </p>
 
             <form onSubmit={programar} noValidate className="space-y-3 rounded-md border border-border p-3">
               <p className="text-sm font-semibold">Programar férias</p>

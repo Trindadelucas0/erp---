@@ -100,6 +100,13 @@ export function feriadosFolgaDoMes(banco: Banco, competencia: string): string[] 
   return datasDeFolga(feriadosDoAno(ano, calendarioDoAno(banco, ano))).filter((d) => d.startsWith(competencia))
 }
 
+/** Feriados de folga entre duas datas (vários anos), para contar as faltas do período aquisitivo. */
+function feriadosFolgaEntre(banco: Banco, inicio: string, fim: string): string[] {
+  const datas: string[] = []
+  for (let ano = Number(inicio.slice(0, 4)); ano <= Number(fim.slice(0, 4)); ano++) datas.push(...datasDeFolga(feriadosDoAno(ano, calendarioDoAno(banco, ano))))
+  return datas
+}
+
 export function linhasTransporte(banco: Banco): LinhaTransporte[] {
   return (colecao(banco, 'linhasTransporte') as unknown as LinhaTransporte[]).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
 }
@@ -788,6 +795,7 @@ export async function tratarPessoas(
       const regras = colecao(banco, 'regrasSalario') as unknown as RegraSalario[]
       const jornadas = colecao(banco, 'jornadas') as unknown as Jornada[]
       const registros = colecao(banco, 'registrosPonto')
+      const ferias = colecao(banco, 'ferias') as unknown as ProgramacaoFerias[]
       const premiosDe = apuradorDePremios(banco, competencia)
       const novos: Registro[] = []
       for (const f of colecao(banco, 'funcionarios')) {
@@ -816,7 +824,7 @@ export async function tratarPessoas(
                 .filter((r) => r.funcionarioId === f.id && String(r.data).startsWith(competencia))
                 .map((r) => ({ data: String(r.data), batidas: (r.batidas as string[]) ?? [], abono: (r.abono as RegistroPonto['abono']) ?? null })),
               jornada,
-              { hoje, admissao, desligamento, feriadosFolga: feriadosFolgaDoMes(banco, competencia) }
+              { hoje, admissao, desligamento, feriadosFolga: feriadosFolgaDoMes(banco, competencia), ferias: ferias.filter((p) => p.funcionarioId === f.id) }
             )
           : null
         const baseComissao = vendas?.base ?? 0
@@ -936,9 +944,14 @@ export async function tratarPessoas(
     const pontos = colecao(banco, 'registrosPonto')
       .filter((r) => r.funcionarioId === nova.funcionarioId)
       .map((r) => ({ data: String(r.data), batidas: (r.batidas as string[]) ?? [], abono: (r.abono as RegistroPonto['abono']) ?? null }))
-    const periodos = periodosAquisitivos(admissao, hoje, outras, desligamento, (inicio, fim) =>
-      faltasNoPeriodo(pontos, jornada, inicio, fim, { hoje, admissao, desligamento })
-    )
+    const opcoesFaltas = {
+      hoje,
+      admissao,
+      desligamento,
+      feriadosFolga: feriadosFolgaEntre(banco, admissao, hoje),
+      ferias: todas.filter((p) => p.funcionarioId === nova.funcionarioId),
+    }
+    const periodos = periodosAquisitivos(admissao, hoje, outras, desligamento, (inicio, fim) => faltasNoPeriodo(pontos, jornada, inicio, fim, opcoesFaltas))
     const periodo = periodos.find((p) => p.inicio === nova.periodoAquisitivoInicio)
     const erros = validarProgramacao(nova, periodo, periodo?.programacoes ?? [], outras)
     if (erros.length) return falha(erros[0])

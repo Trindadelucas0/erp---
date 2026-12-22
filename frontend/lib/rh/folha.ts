@@ -419,6 +419,16 @@ export function calcularContracheque(e: EntradaContracheque): Omit<Contracheque,
     )
   }
 
+  if (apuracao?.diasFerias) {
+    avisos.push(
+      `Férias: ${apuracao.diasFerias} dia${apuracao.diasFerias > 1 ? 's' : ''} neste mês, sem contar falta nem VA/VT. ` +
+        'O pagamento das férias (1/3, abono, INSS e IRRF sobre elas) não é calculado aqui e o salário base saiu inteiro: confira com o contador antes de fechar.'
+    )
+  }
+  if (apuracao?.diasFeriasComMarcacao) {
+    avisos.push(`Há marcação de ponto em ${apuracao.diasFeriasComMarcacao} dia(s) de férias programadas: contaram como dia normal. Confira as férias e o ponto.`)
+  }
+
   const dias = diasDeContratoNoMes(e.competencia, e.funcionario.dataAdmissao, e.funcionario.dataDesligamento)
   const salarioMes = arredondar((salarioContratual / 30) * dias)
   proventos.push({ codigo: '001', descricao: 'Salário base', referencia: `${dias} dias`, valor: salarioMes })
