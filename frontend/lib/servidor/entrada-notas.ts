@@ -57,7 +57,7 @@ import {
   travasDaLiberacao,
   type ItemRecebimento,
 } from '@/lib/servidor/recebimento-compras'
-import { exigirMotivoSemCte, faltaCte, freteNaNota } from '@/lib/servidor/frete-cte'
+import { cteDaNota, exigirMotivoSemCte, faltaCte, freteNaNota } from '@/lib/servidor/frete-cte'
 import { destinoDaNota, ehDestino } from '@/lib/servidor/destino-nota'
 import { cadastrarFornecedoresDasNotas, confirmarDestinos, criarProdutoDoItem, filaDaNota, guardasAbertas, painelDeNotas, pendenciasDaNota } from '@/lib/servidor/preparo-nota'
 import { compararCodigoPlano, planoEhDespesa, planoEhSubgrupo, type PlanoCatalogo } from '@/lib/plano-financeiro'
@@ -867,6 +867,11 @@ function tratarNota(banco: Banco, metodo: string, segmentos: string[], params: U
   ligarFornecedor(banco, r, usuario)
 
   if (!acao && metodo === 'GET') return respostaDaNota(banco, r)
+  if (acao === 'ctes' && extra && metodo === 'GET') {
+    const cte = cteDaNota(banco, r, extra)
+    if (!cte) throw falha('Este CT-e não está mais vinculado à nota. Atualize a página.', 404)
+    return { corpo: cte }
+  }
   if (acao === 'anexo-divergencia' && extra2 === 'download' && metodo === 'GET') {
     const comprovante = (r.devolucao as { comprovante?: { base64: string; mimeType: string; nomeArquivo: string } | null } | null | undefined)?.comprovante
     if (!comprovante) throw falha('Esta nota não tem foto de devolução anexada.', 404)

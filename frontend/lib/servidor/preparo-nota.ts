@@ -8,6 +8,7 @@ import { prepararCodigoNovo } from '@/lib/servidor/codigo-produto'
 import { documentoDaPessoa } from '@/lib/servidor/contas-pessoa'
 import { prepararContatoEEndereco } from '@/lib/servidor/contato-endereco-pessoa'
 import { destinoDaNota, ehDestino } from '@/lib/servidor/destino-nota'
+import { freteNaNota } from '@/lib/servidor/frete-cte'
 import { gravarPessoaDoRegistro, papeisDaPessoa, repetidoNoMesmoPapel } from '@/lib/servidor/pessoa-unica'
 import {
   ErroRecebimentoCompra,
@@ -102,6 +103,7 @@ function situacaoEAcao(r: Registro, fila: FilaDaNota, pendencias: PendenciaDaNot
   }
 }
 
+/** A linha sem os CT-e: eles só são procurados para as notas que vão para a tela. */
 function linhaDaFila(banco: Banco, r: Registro, hoje: string): LinhaDaFila {
   const pendencias = pendenciasDaNota(banco, r)
   const fila = filaDaNota(banco, r, pendencias)
@@ -125,6 +127,7 @@ function linhaDaFila(banco: Banco, r: Registro, hoje: string): LinhaDaFila {
     pedidoNumero: pedido ? String(pedido.numero ?? '') : null,
     previsaoEntrega: String(pedido?.previsaoEntrega ?? '').slice(0, 10) || null,
     venceAteHoje: parcelasPrevistas(banco, r).some((p) => p.vencimento && p.vencimento <= hoje),
+    ctes: [],
   }
 }
 
@@ -166,6 +169,7 @@ export function painelDeNotas(banco: Banco, params: URLSearchParams): PainelDeNo
   const pedida = params.get('fila') as FilaDaNota | null
   const fila: FilaDaNota = pedida && pedida in contagens ? pedida : 'resolver'
   const daFila = linhas.filter((l) => l.fila === fila).sort(compararLinhas)
+  const porId = new Map(filtradas.map((r) => [r.id, r]))
 
   // Lotes e vencimentos olham todas as notas: não somem porque alguém filtrou a lista.
   const novos = new Map<string, PainelDeNotas['fornecedoresNovos'][number]>()
@@ -199,7 +203,7 @@ export function painelDeNotas(banco: Banco, params: URLSearchParams): PainelDeNo
     fila,
     contagens,
     total: daFila.length,
-    notas: daFila.slice(0, limite),
+    notas: daFila.slice(0, limite).map((l) => ({ ...l, ctes: freteNaNota(banco, porId.get(l.id)!).ctes })),
     fornecedoresNovos: [...novos.values()].sort((a, b) => a.nome.localeCompare(b.nome)),
     destinosParaConfirmar: todas
       .filter((r) => r.status === 'vinculo' && !r.canceladaNaSefazEm && !destinoDaNota(r).confirmado)

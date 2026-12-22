@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useParams, useSearchParams } from 'next/navigation'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
+import { SeloCteVinculado } from '@/components/entrada-notas/cte-vinculado'
 import { DiferencaDaContagem } from '@/components/entrada-notas/diferenca-da-contagem'
 import { DocumentoDaNota } from '@/components/entrada-notas/documento-da-nota'
 import { ItensDaNota } from '@/components/entrada-notas/itens-da-nota'
@@ -83,7 +84,6 @@ function Resumo({ nota }: { nota: NotaAberta }) {
     ...(nota.volumes ? ([['Volumes', String(nota.volumes)]] as [string, string][]) : []),
     ['Frete', nota.frete.pagador],
     ...(nota.frete.pagoPelaEmpresa && !nota.frete.ctes.length ? ([['CT-e do frete', 'nenhum vinculado ainda']] as [string, string][]) : []),
-    ...nota.frete.ctes.map((c): [string, string] => [`CT-e ${c.numero} vinculado`, `${c.transportadoraNome} · ${moeda(c.valor)}${c.notas > 1 ? ` (dividido entre ${c.notas} notas)` : ''}`]),
     ['Série', nota.serie || 'não informada'],
     ['Chave', nota.chaveNfe],
   ]
@@ -94,6 +94,18 @@ function Resumo({ nota }: { nota: NotaAberta }) {
           <div key={rotulo} className="min-w-0">
             <dt className="text-muted-foreground">{rotulo}</dt>
             <dd className="break-words font-medium">{valor}</dd>
+          </div>
+        ))}
+        {nota.frete.ctes.map((c) => (
+          <div key={c.id} className="min-w-0">
+            <dt className="text-muted-foreground">CT-e do frete</dt>
+            <dd className="space-y-1 break-words font-medium">
+              <p>
+                {c.transportadoraNome} · {moeda(c.valor)}
+                {c.notas > 1 ? ` (dividido entre ${c.notas} notas)` : ''}
+              </p>
+              <SeloCteVinculado notaId={nota.id} cte={c} />
+            </dd>
           </div>
         ))}
       </dl>

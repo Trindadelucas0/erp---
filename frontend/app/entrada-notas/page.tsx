@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation'
 import { CampoBuscaLista } from '@/components/compartilhado/campo-busca-lista'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { BuscaAutomaticaNotas } from '@/components/entrada-notas/busca-automatica-notas'
+import { SeloCteVinculado } from '@/components/entrada-notas/cte-vinculado'
 import { ImportarXmlNota } from '@/components/entrada-notas/importar-xml-nota'
 import { DestinosParaConfirmar, FornecedoresNovos } from '@/components/entrada-notas/lotes-de-notas'
 import { BadgeStatus } from '@/components/ui/badge-status'
@@ -42,6 +43,11 @@ const isoLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).pad
 /** Onde a ação da linha é feita: na janela em lote desta tela ou na aba certa da nota. */
 const ABA_DA_ACAO: Record<string, string> = { itens: 'itens', conversao: 'itens', vencimento: 'pagamento', pagamento: 'pagamento' }
 
+/** Larguras da lista: iguais no cabeçalho e nas linhas. Em tela estreita, um campo embaixo do outro. */
+const COLUNAS = 'gap-x-3 xl:grid-cols-[5.5rem_minmax(0,2fr)_6.5rem_minmax(0,1.6fr)_7.5rem_12rem]'
+/** Nome do campo escrito na linha quando não há cabeçalho; o leitor de tela sempre lê. */
+const ROTULO_DA_COLUNA = 'font-normal text-muted-foreground xl:sr-only'
+
 function LinhaDaNota({ nota: n, hoje, aoCadastrar, aoConfirmarDestino }: { nota: LinhaDaFila; hoje: string; aoCadastrar: () => void; aoConfirmarDestino: () => void }) {
   const primeira = n.pendencias[0]?.tipo
   const aba = n.fila === 'resolver' ? ABA_DA_ACAO[primeira ?? ''] : undefined
@@ -49,13 +55,20 @@ function LinhaDaNota({ nota: n, hoje, aoCadastrar, aoConfirmarDestino }: { nota:
   const rotuloDoBotao = `${n.acao}: NF ${n.numeroNota} de ${n.fornecedorNome}`
   const fechada = n.fila === 'concluidas' || n.fila === 'recusadas'
   return (
-    <li className="grid gap-x-4 gap-y-2 py-3 text-sm lg:grid-cols-[minmax(0,2fr)_minmax(0,1.6fr)_7.5rem_12rem] lg:items-center">
-      <div className="min-w-0">
-        <Link href={`/entrada-notas/${n.id}`} className="break-words font-medium text-foreground underline">
-          NF {n.numeroNota} · {n.fornecedorNome}
+    <li className={cn('grid gap-y-2 py-3 text-sm xl:items-center', COLUNAS)}>
+      <p>
+        <span className={ROTULO_DA_COLUNA}>Nº </span>
+        <Link href={`/entrada-notas/${n.id}`} aria-label={`Abrir NF ${n.numeroNota} de ${n.fornecedorNome}`} className="inline-flex min-h-8 items-center break-all font-medium tabular-nums text-foreground underline">
+          {n.numeroNota}
         </Link>
+      </p>
+      <div className="min-w-0">
+        <p className="break-words font-medium">
+          <span className={ROTULO_DA_COLUNA}>Fornecedor: </span>
+          {n.fornecedorNome}
+        </p>
         <p className="break-words text-muted-foreground">
-          Emitida em {dataBr(n.emitidaEm)} · {n.primeiroItem}
+          {n.primeiroItem}
           {n.qtdItens > 1 ? ` e mais ${n.qtdItens - 1}` : ''}
         </p>
         {(n.pedidoNumero || (n.destino !== 'revenda' && n.destinoConfirmado)) && (
@@ -70,7 +83,11 @@ function LinhaDaNota({ nota: n, hoje, aoCadastrar, aoConfirmarDestino }: { nota:
           </p>
         )}
       </div>
-      <div className="flex min-w-0 flex-wrap gap-1.5">
+      <p className="tabular-nums">
+        <span className={ROTULO_DA_COLUNA}>Data de emissão: </span>
+        {dataBr(n.emitidaEm)}
+      </p>
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         {n.venceAteHoje && <BadgeStatus variante="reprovado">Parcela vencida ou vence hoje</BadgeStatus>}
         {n.pendencias.map((p) => (
           <BadgeStatus key={p.tipo} variante={p.tipo === 'cancelada' ? 'reprovado' : 'pendente'}>
@@ -78,9 +95,15 @@ function LinhaDaNota({ nota: n, hoje, aoCadastrar, aoConfirmarDestino }: { nota:
           </BadgeStatus>
         ))}
         {n.situacao && <span>{n.situacao}</span>}
+        {n.ctes.map((c) => (
+          <SeloCteVinculado key={c.id} notaId={n.id} cte={c} />
+        ))}
       </div>
-      <p className="font-medium tabular-nums lg:text-right">{moeda(n.valorTotal)}</p>
-      <div className="lg:text-right">
+      <p className="font-medium tabular-nums xl:text-right">
+        <span className={ROTULO_DA_COLUNA}>Valor: </span>
+        {moeda(n.valorTotal)}
+      </p>
+      <div>
         {primeira === 'fornecedor' || primeira === 'destino' ? (
           <Button type="button" size="lg" className="w-full" aria-label={rotuloDoBotao} onClick={primeira === 'fornecedor' ? aoCadastrar : aoConfirmarDestino}>
             {n.acao}
@@ -280,7 +303,7 @@ function ConteudoEntradaNotas() {
 
       <CardPadrao titulo={daFila.rotulo}>
         <div className="flex min-w-0 flex-wrap items-end gap-3">
-          <div className="w-full min-w-0 flex-1 space-y-1 sm:min-w-[14rem]">
+          <div className="w-full min-w-0 space-y-1 sm:w-auto sm:min-w-[14rem] sm:flex-1">
             <Label htmlFor="filtro-busca">Pesquisar</Label>
             <CampoBuscaLista
               id="filtro-busca"
@@ -290,11 +313,11 @@ function ConteudoEntradaNotas() {
               placeholder="Número, fornecedor, CNPJ, pedido ou item"
             />
           </div>
-          <div className="min-w-0 flex-1 space-y-1 sm:flex-none">
+          <div className="min-w-[8.75rem] flex-1 space-y-1 sm:flex-none">
             <Label htmlFor="filtro-de">Emissão de</Label>
             <input id="filtro-de" name="dataDe" type="date" value={filtros?.dataDe ?? ''} onChange={(e) => mudar({ dataDe: e.target.value })} className={classesCampoLista} />
           </div>
-          <div className="min-w-0 flex-1 space-y-1 sm:flex-none">
+          <div className="min-w-[8.75rem] flex-1 space-y-1 sm:flex-none">
             <Label htmlFor="filtro-ate">Emissão até</Label>
             <input id="filtro-ate" name="dataAte" type="date" value={filtros?.dataAte ?? ''} onChange={(e) => mudar({ dataAte: e.target.value })} className={classesCampoLista} />
           </div>
@@ -322,7 +345,17 @@ function ConteudoEntradaNotas() {
           )}
         </div>
 
-        <ul aria-label={`Notas: ${daFila.rotulo}`} aria-busy={carregando} className="mt-3 divide-y divide-border border-t border-border">
+        {notas.length > 0 && (
+          <div aria-hidden className={cn('mt-3 hidden pb-2 text-sm font-medium text-muted-foreground xl:grid xl:items-end', COLUNAS)}>
+            <span>Nº</span>
+            <span>Fornecedor</span>
+            <span>Data de emissão</span>
+            <span>Situação</span>
+            <span className="text-right">Valor</span>
+            <span>Próximo passo</span>
+          </div>
+        )}
+        <ul aria-label={`Notas: ${daFila.rotulo}`} aria-busy={carregando} className="mt-3 divide-y divide-border border-t border-border xl:mt-0">
           {notas.map((n) => (
             <LinhaDaNota key={n.id} nota={n} hoje={painel!.hoje} aoCadastrar={() => setJanela('fornecedores')} aoConfirmarDestino={() => setJanela('destinos')} />
           ))}

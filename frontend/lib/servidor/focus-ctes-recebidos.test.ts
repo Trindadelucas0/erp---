@@ -88,7 +88,7 @@ async function chamar(metodo: 'GET' | 'POST', caminho: string, corpo: Linha = {}
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
     ...(metodo === 'POST' ? { body: JSON.stringify(corpo) } : {}),
   })
-  const r = await api[metodo](req, { params: Promise.resolve({ rota: caminho.split('/').filter(Boolean) }) })
+  const r = await api[metodo](req, { params: Promise.resolve({ rota: caminho.split('?')[0].split('/').filter(Boolean) }) })
   const json = ((await r.json().catch(() => null)) ?? {}) as Linha
   return { status: r.status, json, mensagem: String(json.mensagem ?? '') }
 }
@@ -166,7 +166,21 @@ describe('busca de CT-e e vínculo com a NF-e', () => {
     naLista(2, xmlCte(2, { toma: '<toma3><toma>0</toma></toma3>' }))
     naLista(3, xmlCte(3), { situacao: 'cancelado' })
     await motor.buscarCtes()
-    expect((await daNota()).ctes).toEqual([{ numero: '1', transportadoraNome: 'Rápido & Cia', valor: 140, notas: 2 }])
+    const [cte, ...outros] = (await daNota()).ctes
+    expect(outros).toEqual([])
+    expect(cte).toEqual({ id: expect.any(String), numero: '1', transportadoraNome: 'Rápido & Cia', valor: 140, notas: 2 })
+
+    // Na lista, o selo sai na linha da nota; ao clicar, abre o CT-e só por uma nota vinculada a ele.
+    const linha = (await chamar('GET', '/entrada-notas/painel')).json
+    const linhas = [...linha.notas, ...(await chamar('GET', '/entrada-notas/painel?fila=receber')).json.notas]
+    expect(linhas.find((n: Linha) => n.id === 'nf1').ctes).toEqual([cte])
+    const aberto = await chamar('GET', `/entrada-notas/nf1/ctes/${cte.id}`, {}, 'tk-comp')
+    expect(aberto.status).toBe(200)
+    expect(aberto.json.visualizacao).toMatchObject({ tipoDocumento: 'cte', numero: '1', valorTotal: 140, emitente: { nome: 'Rápido & Cia' } })
+    expect(aberto.json.visualizacao.descricaoServico).toContain('Notas transportadas: NF 1, NF 2')
+    expect(aberto.json.xml).toContain('<nCT>1</nCT>')
+    const cancelado = (banco().ctesFocusRecebidos as Linha[]).find((c) => c.chave === chaveCte(3))!
+    expect((await chamar('GET', `/entrada-notas/nf1/ctes/${cancelado.id}`)).status).toBe(404)
   })
 
   it('CT-e chega antes da nota: espera e vincula quando ela entra; se a entrada some, volta a esperar', async () => {

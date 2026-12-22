@@ -10,6 +10,7 @@
  *
  * Caso em dúvida (Para conferir) não se lança sozinho: o Administrador decide na tela, e a decisão fica no CT-e.
  */
+import type { FreteDaNota } from '@/lib/entrada-notas'
 import { planoEhDespesa, planoEhSubgrupo, type PlanoCatalogo } from '@/lib/plano-financeiro'
 import { colecao, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { destinoDaNota } from '@/lib/servidor/destino-nota'
@@ -584,7 +585,7 @@ export function faltaCte(banco: Banco, r: Registro): boolean {
 }
 
 /** Quem paga o frete e os CT-e vinculados, para a tela da nota. Só os CT-e que a empresa paga e que ainda valem. */
-export function freteNaNota(banco: Banco, r: Registro) {
+export function freteNaNota(banco: Banco, r: Registro): FreteDaNota {
   const ctes = colecao(banco, 'ctesFocusRecebidos') as CteDaFocus[]
   const trocados = new Set(ctes.filter((c) => autorizado(c) && ['2', '3', '6'].includes(c.lido?.tipo ?? '')).map((c) => c.lido?.chaveReferida))
   const chave = String(r.chaveAcesso)
@@ -594,9 +595,48 @@ export function freteNaNota(banco: Banco, r: Registro) {
     // O XML só fica guardado quando a empresa é quem paga o CT-e.
     ctes: ctes.flatMap((c) =>
       autorizado(c) && c.xml && c.lido?.tipo !== '2' && c.lido?.chavesNfe.includes(chave) && !trocados.has(c.chave)
-        ? [{ numero: c.lido.numero || numeroDaChave(c.chave), transportadoraNome: c.transportadoraNome, valor: valorDoCte(c), notas: c.lido.chavesNfe.length }]
+        ? [{ id: c.id, numero: c.lido.numero || numeroDaChave(c.chave), transportadoraNome: c.transportadoraNome, valor: valorDoCte(c), notas: c.lido.chavesNfe.length }]
         : []
     ),
+  }
+}
+
+/** O CT-e vinculado à nota, para abrir na tela, com o arquivo XML. null = não está vinculado a ela. */
+export function cteDaNota(banco: Banco, r: Registro, cteId: string) {
+  if (!freteNaNota(banco, r).ctes.some((c) => c.id === cteId)) return null
+  const cte = (colecao(banco, 'ctesFocusRecebidos') as CteDaFocus[]).find((c) => c.id === cteId)!
+  const xml = String(cte.xml)
+  const lido = cte.lido!
+  const ide = blocos(xml, 'ide')[0] ?? ''
+  const emitente = blocos(xml, 'emit')[0] ?? ''
+  const destino = blocos(xml, 'dest')[0] ?? ''
+  const endereco = blocos(emitente, 'enderEmit')[0] ?? ''
+  const local = (cidade: string, uf: string) => [tag(ide, cidade), tag(ide, uf)].filter(Boolean).join('/')
+  const vencimentos = blocos(blocos(xml, 'cobr')[0] ?? '', 'dup').map((d) => tag(d, 'dVenc').split('-').reverse().join('/')).filter(Boolean)
+  const remetente = tag(blocos(xml, 'rem')[0] ?? '', 'xNome')
+  return {
+    xml,
+    visualizacao: {
+      tipoDocumento: 'cte',
+      chaveNfe: cte.chave,
+      numero: lido.numero || numeroDaChave(cte.chave),
+      serie: tag(ide, 'serie') || null,
+      naturezaOperacao: tag(ide, 'natOp') || null,
+      dataEmissao: lido.emitidoEm ?? cte.dataEmissao ?? null,
+      emitente: { nome: lido.transportadoraNome, documento: lido.transportadoraCnpj || null, endereco: [tag(endereco, 'xLgr'), tag(endereco, 'nro'), tag(endereco, 'xMun'), tag(endereco, 'UF')].filter(Boolean).join(', ') || null },
+      destinatario: { nome: tag(destino, 'xNome') || null, documento: documento(destino) || null },
+      valorTotal: valorDoCte(cte),
+      prazoPagamento: vencimentos.join(', ') || null,
+      descricaoServico: [
+        remetente && `Remetente: ${remetente}`,
+        local('xMunIni', 'UFIni') && `Trajeto: ${local('xMunIni', 'UFIni')} até ${local('xMunFim', 'UFFim') || 'não informado'}`,
+        `Notas transportadas: ${listaDeNumeros(lido.chavesNfe)}`,
+        `Valor da prestação: ${reais(lido.valorPrestacao)}`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      itens: [],
+    },
   }
 }
 

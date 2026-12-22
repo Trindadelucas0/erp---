@@ -40,6 +40,10 @@ export function filaDaUrl(valor: string | null): FilaDaNota | null {
   return FILAS.find((f) => f.id === texto)?.id ?? PAINEL_ANTIGO[texto] ?? null
 }
 
+export type CteVinculado = { id: string; numero: string; transportadoraNome: string; valor: number; notas: number }
+/** Quem paga o frete e os CT-e vinculados à nota. `notas` = quantas notas o CT-e cobre. */
+export type FreteDaNota = { pagador: string; pagoPelaEmpresa: boolean; ctes: CteVinculado[] }
+
 export type LinhaDaFila = {
   id: string
   numeroNota: string
@@ -58,6 +62,7 @@ export type LinhaDaFila = {
   pedidoNumero: string | null
   previsaoEntrega: string | null
   venceAteHoje: boolean
+  ctes: CteVinculado[]
 }
 
 export type PainelDeNotas = {
