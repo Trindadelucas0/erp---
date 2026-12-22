@@ -180,6 +180,7 @@ export function contaParaForm(conta: ContaPagarLista): FormContaPagar {
 export function rotuloOrigemContaPagar(origem: string): string {
   if (origem === 'nfe') return 'NFe'
   if (origem === 'cte') return 'CT-e'
+  if (origem === 'nfse') return 'NFS-e'
   if (origem === 'manual') return 'Manual'
   if (origem === 'devolucao_venda') return 'Devolução de venda'
   if (origem === 'boleto_a_mais') return 'Boleto pago a mais'

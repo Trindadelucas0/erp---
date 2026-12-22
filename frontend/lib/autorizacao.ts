@@ -94,6 +94,8 @@ const REGRAS: Record<string, RegraRecurso> = {
   'credito-cliente': { telasGravar: ['orcamentos', 'receber-pagamento'], telasLer: ['orcamentos', 'receber-pagamento'] },
   contas: { modulo: 'financeiro', telasLer: TELAS_CONTAS_BANCARIAS },
   'contas-a-pagar': { modulo: 'financeiro', telasLer: ['contas-a-pagar'] },
+  // Notas de serviço (NFS-e): ficam dentro de Contas a pagar.
+  'notas-servico': { modulo: 'financeiro', telasLer: ['contas-a-pagar'] },
   'contas-a-receber': { modulo: 'financeiro', telasLer: ['contas-a-receber'] },
   'fluxo-de-caixa': { telasGravar: TELAS_MOVIMENTO_FINANCEIRO, telasLer: TELAS_MOVIMENTO_FINANCEIRO },
   'movimentacoes-financeiras': { telasGravar: TELAS_MOVIMENTO_FINANCEIRO, telasLer: TELAS_MOVIMENTO_FINANCEIRO },
@@ -213,6 +215,8 @@ function acaoDoMetodo(metodo: string, segmentos: string[]): string {
   if (metodo === 'POST' && !segmentos[1]) return 'create'
   // Parcelar cria vários títulos de uma vez: é criar, não editar.
   if (metodo === 'POST' && (segmentos[0] === 'contas-a-pagar' || segmentos[0] === 'contas-a-receber') && segmentos[1] === 'lote') return 'create'
+  // Lançar a nota de serviço cria uma conta a pagar.
+  if (segmentos[0] === 'notas-servico' && acao === 'lancar') return 'create'
   if (segmentos[0] === 'orcamentos' && (acao === 'finalizar' || acao === 'copiar')) return 'create'
   if (segmentos[0] === 'pedidos-compra' && acao === 'copiar') return 'create'
   return 'edit'
@@ -418,6 +422,7 @@ const TELAS_DO_RECURSO: Record<string, string[]> = {
   'estrutura-wms': ['enderecos-wms'],
   contas: ['contas'],
   'contas-a-pagar': ['contas-a-pagar'],
+  'notas-servico': ['contas-a-pagar'],
   'contas-a-receber': ['contas-a-receber'],
   configuracoes: ['configuracoes'],
   'condicoes-pagamento': ['configuracoes'],

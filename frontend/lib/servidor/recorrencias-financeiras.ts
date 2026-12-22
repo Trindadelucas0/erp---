@@ -46,6 +46,10 @@ export function margemDaRecorrencia(rec: Registro): number {
 const notasDaRecorrencia = (banco: Banco, recId: unknown, competencia: string) =>
   colecao(banco, 'recebimentosCompra').filter((n) => n.status !== 'cancelado' && n.recorrenciaFinanceiraId === recId && n.recorrenciaCompetencia === competencia)
 
+/** Notas de serviço (NFS-e) já lançadas para a recorrência: vale a conta a pagar delas. */
+const contasDeServico = (banco: Banco, recId: unknown, competencia: string) =>
+  colecao(banco, 'contasAPagar').filter((c) => c.origem === 'nfse' && c.status !== 'cancelado' && c.recorrenciaFinanceiraId === recId && c.recorrenciaCompetencia === competencia)
+
 /**
  * Recorrência que casa com a nota: mesmo fornecedor, habilitada, na vigência da competência da
  * emissão, valor dentro da tolerância e ainda sem nota nessa competência. Havendo mais de uma,
@@ -60,6 +64,7 @@ export function recorrenciaDaNota(banco: Banco, nota: Registro): { recorrencia: 
     .map((rec) => ({ rec, diferenca: Math.abs(valorNota - (Number(rec.valor) || 0)) }))
     .filter((c) => c.diferenca <= margemDaRecorrencia(c.rec) + 0.005)
     .filter((c) => !notasDaRecorrencia(banco, c.rec.id, competencia).some((n) => n.id !== nota.id))
+    .filter((c) => !contasDeServico(banco, c.rec.id, competencia).some((x) => x.origemId !== nota.id))
     .sort((a, b) => a.diferenca - b.diferenca)
   return candidatas.length ? { recorrencia: candidatas[0].rec, competencia } : null
 }
@@ -108,10 +113,11 @@ export function agendaDoMes(banco: Banco, competencia: string, agora = new Date(
     .filter((rec) => rec.ativo !== false && valeNaCompetencia(rec, competencia))
     .map((rec) => {
       const nota = notasDaRecorrencia(banco, rec.id, competencia)[0]
+      const servico = nota ? undefined : contasDeServico(banco, rec.id, competencia)[0]
       const dia = Number(rec.diaVencimento) || 1
       const passou = competencia < mesAtual || (competencia === mesAtual && agora.getDate() > dia)
-      const situacao: SituacaoAgenda = nota ? 'chegou' : passou ? 'atrasada' : 'aguardando'
-      const conta = nota ? colecao(banco, 'contasAPagar').find((c) => c.origem === 'recebimento_compra' && c.origemId === nota.id) : undefined
+      const situacao: SituacaoAgenda = nota || servico ? 'chegou' : passou ? 'atrasada' : 'aguardando'
+      const conta = nota ? colecao(banco, 'contasAPagar').find((c) => c.origem === 'recebimento_compra' && c.origemId === nota.id) : servico
       return {
         recorrenciaId: String(rec.id),
         fornecedorNome: nomeDoFornecedor(fornecedorDe(banco, rec.fornecedorPessoaId)),
@@ -120,8 +126,8 @@ export function agendaDoMes(banco: Banco, competencia: string, agora = new Date(
         diaVencimento: dia,
         situacao,
         notaId: nota ? String(nota.id) : null,
-        numeroNota: nota ? String(nota.numeroNota ?? '') : null,
-        valorNota: nota ? Number(nota.valorTotal) || 0 : null,
+        numeroNota: nota ? String(nota.numeroNota ?? '') : servico ? String(servico.numeroDocumento ?? '') : null,
+        valorNota: nota ? Number(nota.valorTotal) || 0 : servico ? Number(servico.valorTotal) || 0 : null,
         contaCodigo: conta ? String(conta.codigo ?? '') : null,
       }
     })
@@ -242,7 +248,7 @@ export async function tratarRecorrencias(
       const todas = lista(banco)
       const i = todas.findIndex((r) => r.id === id)
       if (i < 0) return falha('Recorrência não encontrada.', 404)
-      const usada = colecao(banco, 'recebimentosCompra').some((n) => n.recorrenciaFinanceiraId === id)
+      const usada = ['recebimentosCompra', 'contasAPagar'].some((nome) => colecao(banco, nome).some((n) => n.recorrenciaFinanceiraId === id))
       if (usada) return falha('Esta recorrência já recebeu nota. Desabilite-a em vez de excluir.', 409)
       todas.splice(i, 1)
       return { corpo: { ok: true } }

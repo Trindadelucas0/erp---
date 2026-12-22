@@ -12,6 +12,8 @@ import { planoEhDespesa, planoEhSubgrupo, type PlanoCatalogo } from '@/lib/plano
 import { colecao, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { destinoDaNota } from '@/lib/servidor/destino-nota'
 import { novaConta, proximoCodigo } from '@/lib/servidor/financeiro-vendas'
+import type { DocumentoDaFocus } from '@/lib/servidor/focus-busca'
+import { blocos, documento, tag } from '@/lib/servidor/xml-fiscal'
 import { esperado, evento, type ItemRecebimento } from '@/lib/servidor/recebimento-compras'
 
 const agora = () => new Date().toISOString()
@@ -21,12 +23,6 @@ const r4 = (v: number) => Math.round(v * 10000) / 10000
 const reais = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 
 // ─── XML do CT-e ─────────────────────────────────────────────────────────────
-
-const ENTIDADES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
-const blocos = (xml: string, nome: string) =>
-  [...xml.matchAll(new RegExp(`<(?:\\w+:)?${nome}(?:\\s[^>]*)?>([\\s\\S]*?)</(?:\\w+:)?${nome}>`, 'g'))].map((m) => m[1])
-const tag = (xml: string, nome: string) => (blocos(xml, nome)[0] ?? '').trim().replace(/&(amp|lt|gt|quot|apos);/g, (_, e: string) => ENTIDADES[e])
-const documento = (bloco: string) => soDigitos(tag(bloco, 'CNPJ') || tag(bloco, 'CPF'))
 
 export type CteLido = {
   chave: string
@@ -82,19 +78,9 @@ function tomadorDoXml(texto: string, ide: string): string {
 
 // ─── Dados guardados ─────────────────────────────────────────────────────────
 
-export type CteDaFocus = Registro & {
-  chave: string
+export type CteDaFocus = DocumentoDaFocus<CteLido> & {
   transportadoraNome: string
   valorTotal: number
-  dataEmissao: string | null
-  /** Como a Focus manda: autorizado, cancelado ou denegado. */
-  situacao: string
-  /** null = o XML ainda não foi baixado. */
-  lido: CteLido | null
-  /** Guardado só quando a empresa paga o frete. */
-  xml?: string
-  tentativas?: number
-  proximaTentativaEm?: string
   /** AAAA-MM-DD, digitado na tela quando o CT-e não traz a cobrança. */
   vencimentoInformado?: string
   vencimentoInformadoPor?: string

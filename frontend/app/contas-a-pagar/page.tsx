@@ -427,6 +427,7 @@ function ConteudoContasAPagar() {
           <p className="text-sm text-muted-foreground" suppressHydrationWarning>{dataPorExtenso}</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button asChild variant="outline"><Link href="/contas-a-pagar/notas-servico">Notas de serviço</Link></Button>
           <Button asChild variant="ghost"><Link href="/fluxo-de-caixa">Ver fluxo de caixa</Link></Button>
           <Button type="button" variant="outline" name="exportar-planilha" onClick={exportar} disabled={visiveis.length === 0}>Exportar planilha</Button>
           {podeCriar && <Button type="button" name="nova-conta" onClick={abrirNova}>Nova conta</Button>}
@@ -499,6 +500,7 @@ function ConteudoContasAPagar() {
               <option value="manual">Lançada à mão</option>
               <option value="nfe">Nota de entrada (NF-e)</option>
               <option value="cte">Frete (CT-e)</option>
+              <option value="nfse">Nota de serviço (NFS-e)</option>
               <option value="devolucao_venda">Devolução de venda</option>
             </select>
           </div>

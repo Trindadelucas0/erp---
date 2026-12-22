@@ -304,6 +304,15 @@ export function PainelRecorrenciasFinanceiras() {
                               <span className="block text-xs text-muted-foreground">Conta a pagar {item.contaCodigo}</span>
                             ) : null}
                           </>
+                        ) : item.numeroNota ? (
+                          <>
+                            <Link href="/contas-a-pagar/notas-servico" className="text-primary underline-offset-2 hover:underline" aria-label={`Abrir as notas de serviço: ${item.numeroNota} de ${item.fornecedorNome}`}>
+                              {item.numeroNota}
+                            </Link>
+                            {' · '}
+                            <span className="tabular-nums">{formatarMoedaBr(item.valorNota ?? 0)}</span>
+                            {item.contaCodigo ? <span className="block text-xs text-muted-foreground">Conta a pagar {item.contaCodigo}</span> : null}
+                          </>
                         ) : (
                           <span className="text-muted-foreground">—</span>
                         )}

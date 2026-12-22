@@ -76,7 +76,7 @@ export function BadgeOrigemContaPagar({
   nfeRecebidaId,
   className,
 }: PropsOrigem) {
-  const auto = origem === 'nfe' || origem === 'cte'
+  const auto = origem === 'nfe' || origem === 'cte' || origem === 'nfse'
   const rotulo = rotuloOrigemComNumero(origem, numeroNota)
   const podeAbrirNota = origem === 'nfe' && Boolean(nfeRecebidaId)
 

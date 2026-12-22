@@ -1,13 +1,10 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { clienteHttp } from '@/services/api'
-import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
-import { CardPadrao } from '@/components/ui/card-padrao'
-import { BotaoPrimario } from '@/components/ui/botao-primario'
+import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { classesCampoLista } from '@/components/ui/classes-campo'
+import { QuadroBuscaFocus, type SituacaoDaBusca } from '@/components/focus-nfe/quadro-busca-focus'
 
 type SituacaoCte = 'vencimento' | 'conferir' | 'aguardando' | 'lendo' | 'vinculado' | 'ignorado'
 
@@ -26,16 +23,7 @@ type Cte = {
   custos: { nota: string; valor: number; noCusto: number; foraDoCusto: number; motivoFora: string }[]
 }
 
-type BuscaDeCtes = {
-  ligada: boolean
-  desde: string
-  impedimento: string
-  temToken: boolean
-  buscando: boolean
-  ultimaEm: string | null
-  ultimoResumo: string
-  erro: string
-  intervaloMinutos: number
+type DadosDosCtes = SituacaoDaBusca & {
   totais: Record<SituacaoCte, number>
   ctes: Cte[]
   totalFobSemCte: number
@@ -54,144 +42,39 @@ const GRUPOS: { situacao: SituacaoCte; titulo: string }[] = [
 const reais = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 const dia = (iso: string | null) => (iso ? iso.slice(0, 10).split('-').reverse().join('/') : 'sem data')
 
+type Enviar = (caminho: string, corpo: object, falha: string) => Promise<boolean>
+
 /** Busca de CT-e (frete) na Focus: liga, escolhe a data e mostra a que nota cada frete pertence. */
 export function BuscaDeCtes() {
-  const [dados, setDados] = useState<BuscaDeCtes | null>(null)
-  const [ligada, setLigada] = useState(false)
-  const [desde, setDesde] = useState('')
-  const [salvando, setSalvando] = useState(false)
-  const [mensagem, setMensagem] = useState('')
-  const [erro, setErro] = useState('')
   const [vencimentos, setVencimentos] = useState<Record<string, string>>({})
   const [lancando, setLancando] = useState('')
-  const preenchido = useRef(false)
 
-  const carregar = useCallback(async () => {
-    try {
-      const { data } = await clienteHttp.get<BuscaDeCtes>('/focus-nfe/recebidas/ctes')
-      setDados(data)
-      // Só na primeira vez: a atualização sozinha não desfaz o que a pessoa está preenchendo.
-      if (!preenchido.current) {
-        preenchido.current = true
-        setLigada(data.ligada)
-        setDesde(data.desde)
-      }
-    } catch (e) {
-      setErro(extrairMensagemApi(e, 'Não foi possível carregar a busca de CT-e.'))
-    }
-  }, [])
-
-  const buscando = dados?.buscando === true
-  useEffect(() => {
-    void carregar()
-    const relogio = window.setInterval(() => void carregar(), buscando ? 3_000 : 60_000)
-    return () => window.clearInterval(relogio)
-  }, [carregar, buscando])
-
-  async function salvar() {
-    setErro('')
-    setMensagem('')
-    setSalvando(true)
-    try {
-      const { data } = await clienteHttp.post<BuscaDeCtes & { mensagem: string }>('/focus-nfe/recebidas/ctes', { ligada, desde })
-      setDados(data)
-      setMensagem(data.mensagem)
-    } catch (e) {
-      setErro(extrairMensagemApi(e, 'Não foi possível salvar a busca de CT-e.'))
-    } finally {
-      setSalvando(false)
-    }
-  }
-
-  async function informarVencimento(cte: Cte) {
-    setErro('')
-    setMensagem('')
+  async function informarVencimento(cte: Cte, enviar: Enviar) {
     setLancando(cte.id)
-    try {
-      const { data } = await clienteHttp.post<BuscaDeCtes & { mensagem: string }>(`/focus-nfe/recebidas/ctes/${cte.id}/vencimento`, { vencimento: vencimentos[cte.id] ?? '' })
-      setDados(data)
-      setMensagem(data.mensagem)
-    } catch (e) {
-      setErro(extrairMensagemApi(e, 'Não foi possível criar a conta a pagar do frete.'))
-    } finally {
-      setLancando('')
-    }
-  }
-
-  async function buscarAgora() {
-    setErro('')
-    setMensagem('')
-    try {
-      const { data } = await clienteHttp.post<{ mensagem: string }>('/focus-nfe/recebidas/ctes/buscar')
-      setMensagem(data.mensagem)
-      await carregar()
-    } catch (e) {
-      setErro(extrairMensagemApi(e, 'Não foi possível buscar os CT-e.'))
-    }
+    await enviar(`/focus-nfe/recebidas/ctes/${cte.id}/vencimento`, { vencimento: vencimentos[cte.id] ?? '' }, 'Não foi possível criar a conta a pagar do frete.')
+    setLancando('')
   }
 
   return (
-    <CardPadrao
+    <QuadroBuscaFocus<DadosDosCtes>
+      id="ctes"
+      nome="CT-e"
       titulo="Busca automática de CT-e (frete de compra)"
       descricao="O sistema consulta sozinho os CT-e na Focus, separa os de frete pago pela empresa (FOB), vincula cada um à NF-e pela chave e lança o frete no custo e no contas a pagar."
-    >
-      <div className="space-y-4">
-        <p className="rounded-md bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-400">
+      aviso={
+        <>
           Com a busca ligada, depois da entrada da mercadoria o frete é <strong>lançado sozinho no custo dos produtos e no contas a
           pagar</strong>, inclusive o de notas que já entraram, a partir da data abaixo. Se algum frete já foi lançado à mão, escolha
-          uma data depois dele para não duplicar. No painel da Focus, o recebimento de
-          CT-e precisa estar ligado para o CNPJ; confira antes o preço, porque a Focus pode cobrar também pelos CT-e que ficam
-          fora. A data inicial definida lá não pode ser mudada depois.
-        </p>
-
-        {dados && (
-          <p className="text-sm" id="busca-ctes-situacao" role="status">
-            {dados.buscando
-              ? 'Situação: buscando agora…'
-              : dados.impedimento
-                ? `Situação: parada. ${dados.impedimento}`
-                : `Situação: ligada, a cada ${dados.intervaloMinutos} minutos. ${dados.ultimaEm ? `Última consulta em ${new Date(dados.ultimaEm).toLocaleString('pt-BR')}. ${dados.erro ? '' : dados.ultimoResumo}` : 'A primeira consulta começa em até um minuto.'}`}
-          </p>
-        )}
-        {dados?.erro && !dados.buscando && (
-          <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-            A última busca falhou: {dados.erro}
-          </p>
-        )}
-
-        <div className="space-y-2">
-          <Label htmlFor="busca-ctes-desde">Buscar CT-e emitidos a partir de</Label>
-          <input id="busca-ctes-desde" name="busca-ctes-desde" type="date" value={desde} onChange={(e) => setDesde(e.target.value)} className={classesCampoLista} />
-        </div>
-
-        <label htmlFor="busca-ctes-ligada" className="flex min-h-10 items-center gap-2 text-sm">
-          <input id="busca-ctes-ligada" name="busca-ctes-ligada" type="checkbox" className="size-5" checked={ligada} onChange={(e) => setLigada(e.target.checked)} />
-          Buscar CT-e automaticamente
-        </label>
-
-        <div className="flex flex-wrap gap-2">
-          <BotaoPrimario type="button" name="salvar-busca-ctes" onClick={() => void salvar()} disabled={salvando || !dados}>
-            {salvando ? 'Conferindo na Focus…' : 'Salvar busca de CT-e'}
-          </BotaoPrimario>
-          <Button type="button" variant="outline" name="buscar-ctes-agora" className="min-h-10" onClick={() => void buscarAgora()} disabled={!dados || !!dados.impedimento || buscando}>
-            {buscando ? 'Buscando…' : 'Buscar CT-e agora'}
-          </Button>
-        </div>
-
-        {mensagem && (
-          <p role="status" id="busca-ctes-resultado" className="rounded-md bg-primary/10 px-3 py-2 text-sm text-primary">
-            {mensagem}
-          </p>
-        )}
-        {erro && (
-          <p role="alert" id="busca-ctes-erro" className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-            {erro}
-          </p>
-        )}
-
-        {dados && dados.ctes.length === 0 && dados.ultimaEm && <p className="text-sm text-muted-foreground">Nenhum CT-e encontrado a partir desta data.</p>}
-        {dados &&
-          GRUPOS.filter((g) => dados.totais[g.situacao] > 0).map((g) => {
+          uma data depois dele para não duplicar. No painel da Focus, o recebimento de CT-e precisa estar ligado para o CNPJ; confira
+          antes o preço, porque a Focus pode cobrar também pelos CT-e que ficam fora. A data inicial definida lá não pode ser mudada
+          depois.
+        </>
+      }
+    >
+      {(dados, enviar) => (
+        <>
+        {dados.ctes.length === 0 && dados.ultimaEm && <p className="text-sm text-muted-foreground">Nenhum CT-e encontrado a partir desta data.</p>}
+        {GRUPOS.filter((g) => dados.totais[g.situacao] > 0).map((g) => {
             const doGrupo = dados.ctes.filter((c) => c.situacao === g.situacao)
             return (
               <details key={g.situacao} open={g.situacao !== 'ignorado'} className="rounded-md border border-border px-3 py-2 text-sm">
@@ -234,7 +117,7 @@ export function BuscaDeCtes() {
                               className={classesCampoLista}
                             />
                           </div>
-                          <Button type="button" variant="outline" name={`criar-conta-cte-${c.numero}`} className="min-h-10" disabled={!vencimentos[c.id] || !!lancando} onClick={() => void informarVencimento(c)}>
+                          <Button type="button" variant="outline" name={`criar-conta-cte-${c.numero}`} className="min-h-10" disabled={!vencimentos[c.id] || !!lancando} onClick={() => void informarVencimento(c, enviar)}>
                             {lancando === c.id ? 'Criando…' : 'Criar conta a pagar'}
                           </Button>
                         </div>
@@ -246,7 +129,7 @@ export function BuscaDeCtes() {
               </details>
             )
           })}
-        {dados && dados.totalFobSemCte > 0 && (
+        {dados.totalFobSemCte > 0 && (
           <details className="rounded-md border border-border px-3 py-2 text-sm">
             <summary className="cursor-pointer py-1 font-medium">Notas FOB que entraram sem CT-e: {dados.totalFobSemCte}</summary>
             <p className="text-muted-foreground">O frete destas notas ainda não está no custo. Se o CT-e chegar depois, ele é lançado sozinho.</p>
@@ -263,7 +146,8 @@ export function BuscaDeCtes() {
             {dados.fobSemCte.length < dados.totalFobSemCte && <p className="py-1 text-muted-foreground">Mostrando as {dados.fobSemCte.length} mais recentes.</p>}
           </details>
         )}
-      </div>
-    </CardPadrao>
+        </>
+      )}
+    </QuadroBuscaFocus>
   )
 }

@@ -60,6 +60,7 @@ export const ROTULO_TIPO_PENDENCIA: Record<string, string> = {
   ajuste_inventario: 'Diferença de inventário',
   pedido_compra_atrasado: 'Pedido de compra atrasado',
   recebimento_liberar: 'Nota de compra para liberar',
+  nota_servico: 'Nota de serviço para conferir',
   frete_vencimento: 'Frete (CT-e) sem vencimento',
   recebimento_conferir: 'Nota de compra aguardando contagem',
   recebimento_baixar: 'Contagem conferida aguardando a baixa',

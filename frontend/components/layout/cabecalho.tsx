@@ -71,6 +71,7 @@ const TITULOS_POR_ROTA: Record<string, string> = {
   '/relatorios/estoque': 'Estoque',
   '/estrutura-wms': 'Estrutura WMS',
   '/contas-a-pagar': 'Contas a Pagar',
+  '/contas-a-pagar/notas-servico': 'Notas de serviço',
   '/contas-a-receber': 'Contas a Receber',
   '/contas': 'Contas',
   '/pendencias': 'Pendências',

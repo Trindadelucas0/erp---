@@ -14,6 +14,7 @@ import { idDoPedidoDeVenda, pedidosDaLogistica } from '@/lib/servidor/partes-ped
 import { ajustesInventarioPendentes, configEnderecos, faltaDestino } from '@/lib/servidor/estoque-enderecos'
 import { planoCiclico } from '@/lib/servidor/wms-operacoes'
 import { ctesSemVencimento } from '@/lib/servidor/focus-ctes-recebidos'
+import { notasServicoPendentes } from '@/lib/servidor/notas-servico'
 import { agendaDoMes, competenciaDe } from '@/lib/servidor/recorrencias-financeiras'
 import type { ItemPendencia, SetorPendencia } from '@/lib/pendencias'
 
@@ -56,6 +57,22 @@ function financeiro(banco: Banco, hoje: string, em7Dias: string, itens: Pendenci
       })
     }
   }
+}
+
+/** Notas de serviço que chegaram e esperam alguém conferir para virar conta a pagar. */
+function servicos(banco: Banco, itens: PendenciaDoServidor[]) {
+  const quantas = notasServicoPendentes(banco)
+  if (!quantas) return
+  itens.push({
+    id: 'notas-servico',
+    tipo: 'nota_servico',
+    urgencia: 'hoje',
+    titulo: `${quantas} nota(s) de serviço para conferir`,
+    descricao: 'Confira o vencimento e o plano para criar a conta a pagar.',
+    href: '/contas-a-pagar/notas-servico',
+    setor: 'financeiro',
+    telas: ['contas-a-pagar'],
+  })
 }
 
 /** Frete de mercadoria que já entrou, sem a data para criar a conta a pagar. Sem tela na lista: só o Administrador vê e resolve. */
@@ -447,6 +464,7 @@ export function calcularPendencias(banco: Banco, agora = new Date()): PendenciaD
   financeiro(banco, hoje, em7Dias, itens)
   recorrencias(banco, agora, itens)
   fretes(banco, itens)
+  servicos(banco, itens)
   vendas(banco, hoje, agora, itens)
   compras(banco, hoje, itens)
   rh(banco, itens)
