@@ -283,7 +283,9 @@ export async function pixAguardandoDoVendedor(usuarioId: string | null, souEu: s
   const agora = Date.now()
   const UM_DIA = 24 * 60 * 60 * 1000
   const meus = colecao(banco, 'pixCobrancas').filter((c) => {
-    if (c.origem !== 'vendedor' || c.descartada) return false
+    // Do caixa: só o Administrador vê, e só o que foi pago e não virou venda (senão o dinheiro fica esquecido).
+    if (c.origem !== 'vendedor') return !usuarioId && !c.descartada && !c.usadaEm && c.situacao === 'paga'
+    if (c.descartada) return false
     if (usuarioId && c.criadoPorId !== usuarioId) return false
     // Já virou venda: fica na lista por um tempo, para o vendedor ver que caiu.
     if (c.usadaEm) return agora - new Date(String(c.usadaEm)).getTime() < configuracaoPix.mostrarConcluidosMs
@@ -320,11 +322,13 @@ export async function pixAguardandoDoVendedor(usuarioId: string | null, souEu: s
       bancoNome: tela.bancoNome,
       aviso: tela.aviso,
       // Pago no banco, mas a venda não pôde ser concluída: o motivo, para alguém resolver.
-      pendencia: c.usadaEm ? '' : pendenciaDe(c),
+      pendencia: c.usadaEm ? '' : pendenciaDe(c) || (c.origem === 'vendedor' ? '' : 'Pix gerado no caixa, pago e ainda sem venda: conclua em Vendas › Receber pagamento ou, se devolveu o dinheiro, dê baixa.'),
       venda,
       concluidaPeloSistema: c.concluidaPeloSistema === true,
       criadoEm: String(c.criadoEm ?? ''),
       criadoPor: String(c.criadoPor ?? ''),
+      // Gerado no caixa: conclui-se na tela do caixa, não por aqui.
+      doCaixa: c.origem !== 'vendedor',
       // Só quem gerou conclui sozinho; o Administrador vê os dos outros e conclui pelo botão.
       meu: c.criadoPorId === souEu,
     })
@@ -470,6 +474,40 @@ export async function cancelarPixEmAbertoDoOrcamento(orcamentoId: string, motivo
   const banco = await lerBanco()
   const abertos = colecao(banco, 'pixCobrancas').filter((c) => c.orcamentoId === orcamentoId && !c.usadaEm && aindaVale(c))
   for (const c of abertos) await cancelarPixDoCaixa(String(c.id), 'Sistema', motivo).catch(() => undefined)
+}
+
+/**
+ * Pix do orçamento que o cliente ainda pode ter pago e que não faz parte deste recebimento.
+ * `soOsQueValem`: deixa de fora os vencidos (já conferidos no banco).
+ */
+export function pixNaoCitadosEmAberto(banco: Banco, orcamentoId: string, citados: string[], soOsQueValem = false): Registro[] {
+  return colecao(banco, 'pixCobrancas').filter(
+    (c) => c.orcamentoId === orcamentoId && !c.usadaEm && c.situacao === 'ativa' && !citados.includes(String(c.id)) && (!soOsQueValem || aindaVale(c))
+  )
+}
+
+/**
+ * Antes de receber o orçamento de outra forma: cancela no banco os Pix que ainda valem e confere os
+ * vencidos. Devolve o motivo para não receber ('' = pode): o cliente já pagou ou o banco não confirmou.
+ */
+export async function encerrarPixNaoCitados(orcamentoId: string, citados: string[]): Promise<string> {
+  for (const c of pixNaoCitadosEmAberto(await lerBanco(), orcamentoId, citados)) {
+    const id = String(c.id)
+    const valor = reais(c.valor)
+    if (aindaVale(c)) {
+      const r = await cancelarPixDoCaixa(id, 'Sistema', 'O orçamento foi recebido de outra forma.')
+      if ((r.status ?? 200) < 400) continue
+      const depois = colecao(await lerBanco(), 'pixCobrancas').find((x) => x.id === id)
+      if (depois?.situacao === 'paga') return `O cliente já pagou o Pix de ${valor} deste orçamento. Feche o recebimento, abra de novo e receba em Pix, pelo QR Code já pago.`
+      return `Este orçamento tem um Pix de ${valor} em aberto, que o cliente ainda pode pagar. Para não receber duas vezes, ele precisa ser cancelado antes: ${(r.corpo as { mensagem?: string }).mensagem ?? ''}`.trim()
+    }
+    ultimaConsulta.delete(id)
+    const r = await consultarPixDoCaixa(id)
+    if ((r.corpo as { pix?: { situacao?: string } }).pix?.situacao === 'paga') {
+      return `O cliente já pagou o Pix de ${valor} deste orçamento. Feche o recebimento, abra de novo e receba em Pix, pelo QR Code já pago.`
+    }
+  }
+  return ''
 }
 
 /** Administrador: o Pix foi pago, a venda não vai acontecer e o dinheiro foi devolvido ao cliente pelo banco. */

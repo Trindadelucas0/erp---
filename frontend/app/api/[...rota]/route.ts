@@ -117,6 +117,7 @@ import {
   baixarPixSemVenda,
   cancelarPixDoCaixa,
   cancelarPixEmAbertoDoOrcamento,
+  encerrarPixNaoCitados,
   concluirPixPago,
   conferirPixDoRecebimento,
   confirmarPixDeHomologacao,
@@ -127,6 +128,7 @@ import {
   pixAguardandoDoVendedor,
   pixDoOrcamento,
   pixEmAbertoDoOrcamento,
+  pixNaoCitadosEmAberto,
   registrarServicosDoPix,
   situacaoDoPixNoCaixa,
   travaDoPixNoOrcamento,
@@ -1882,7 +1884,9 @@ async function rotaEspecial(
         return json({ orcamento: orcamentoParaReceber(banco, o) })
       }
       if (metodo === 'POST') {
-        const resultado = await alterarBanco((banco) => {
+        const pixCitados = [corpo.pixCobrancaId, ...(Array.isArray(corpo.pagamentos) ? (corpo.pagamentos as Record<string, unknown>[]) : []).map((p) => p.pixCobrancaId)].filter(Boolean).map(String)
+        // `vencidosConferidos`: os Pix vencidos já foram consultados no banco; só um que ainda vale segura a venda.
+        const receberVenda = (vencidosConferidos: boolean) => alterarBanco((banco) => {
           const o = colecao(banco, 'orcamentos').find((x) => x.id === id)
           if (!o) return { erro: 'Orçamento não encontrado.', status: 404 }
           // Sem itens ou zerado: não há o que receber (nem pedido a gerar).
@@ -2144,6 +2148,10 @@ async function rotaEspecial(
 
           // Pedido que o vendedor já fechou: o caixa recebe e a venda segue para a logística.
           const fechado = fechadoAntes
+          // Outro Pix em aberto deste orçamento: antes de receber de outra forma, ele é cancelado no banco
+          // (fora daqui), senão o cliente ainda poderia pagá-lo e pagaria duas vezes.
+          const temOutroPix = pixNaoCitadosEmAberto(banco, id, pixCitados, vencidosConferidos).length > 0
+          if (fechado && temOutroPix) return { pixEmAberto: true as const }
           if (fechado) {
             fechado.pagamento = pagamento
             fechado.status = 'aguardando_separacao'
@@ -2165,6 +2173,7 @@ async function rotaEspecial(
           // Frete fora do permitido: o vendedor corrige. Quem já pagou (Pix ou link) recebe assim mesmo.
           const recusaDaVenda = recusaDaVendaEmAberto(banco, o, usuario, !!(cobrancaPix || linkPago))
           if (recusaDaVenda) return recusaDaVenda
+          if (temOutroPix) return { pixEmAberto: true as const }
           // Voltou do caixa por prazo e foi recebido direto no orçamento: o marcador antigo sai, como ao fechar.
           delete o.voltouDoRecebimento
           o.status = 'convertido'
@@ -2182,6 +2191,13 @@ async function rotaEspecial(
           if (falha instanceof ErroRecebimento) return { erro: falha.message, status: falha.status }
           throw falha
         })
+        let resultado = await receberVenda(false)
+        if ('pixEmAberto' in resultado) {
+          const recusa = await encerrarPixNaoCitados(id, pixCitados)
+          if (recusa) return erro(recusa, 409)
+          resultado = await receberVenda(true)
+        }
+        if ('pixEmAberto' in resultado) return erro('Outro Pix deste orçamento foi gerado agora mesmo. Confira com quem gerou e receba de novo.', 409)
         if ('erro' in resultado) return erro(String(resultado.erro), Number(resultado.status))
         // Boleto em banco integrado: a venda já está gravada; agora o boleto vai ao banco (fora da
         // gravação). Se o banco falhar, a venda fica de pé e o boleto pode ser tentado de novo.

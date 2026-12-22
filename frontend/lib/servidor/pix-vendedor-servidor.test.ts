@@ -103,6 +103,7 @@ function bancoDeTeste() {
       orcamento('o5', 5, { status: 'perdido' }),
       orcamento('o6', 6),
       orcamento('o7', 7),
+      orcamento('o8', 8),
     ],
     pedidosVenda: [],
     pixCobrancas: [
@@ -113,6 +114,7 @@ function bancoDeTeste() {
       cobranca('px5', 'o5', 'vend'),
       cobranca('px6', 'o6', 'vend'),
       cobranca('px7', 'o7', 'vend'),
+      cobranca('px8', 'o8', 'caixa', { origem: 'caixa', criadoPorId: null, situacao: 'paga', pagoEm: agora }),
     ],
   }
 }
@@ -314,6 +316,31 @@ describe('o servidor conclui o Pix sozinho', () => {
     expect(r.status).toBe(201)
     expect((r.json.venda as { numero: number }).numero).toBeGreaterThan(0)
     expect(cobrancaNoBanco('px4').concluidaPeloSistema).toBeUndefined()
+  })
+
+  it('Pix em aberto e banco fora do ar: o caixa não recebe de outra forma, porque o cliente ainda pode pagar', async () => {
+    noBancoFalso.foraDoAr = true
+    const r = await chamar('POST', '/receber-pagamento/orcamentos/o7', { formaPagamento: 'pix', origem: 'caixa', pixSemQrMotivo: 'Cliente pagou pela chave' }, 'tk-caixa')
+    expect(r.status).toBe(409)
+    expect(r.mensagem).toMatch(/Para não receber duas vezes/)
+    expect(orcamentoNoBanco('o7').status).toBe('em_aberto')
+  })
+
+  it('o cliente pagou o Pix que a tela ainda mostrava em aberto: não recebe outra vez', async () => {
+    noBancoFalso.pagos.add('tx-px7')
+    const pedidosAntes = lerColecao('pedidosVenda').length
+    const r = await chamar('POST', '/receber-pagamento/orcamentos/o7', { formaPagamento: 'pix', origem: 'caixa', pixSemQrMotivo: 'Cliente pagou pela chave' }, 'tk-caixa')
+    expect(r.status).toBe(409)
+    expect(r.mensagem).toMatch(/já pagou o Pix/)
+    expect(cobrancaNoBanco('px7').situacao).toBe('paga')
+    expect(lerColecao('pedidosVenda').length).toBe(pedidosAntes)
+  })
+
+  it('Pix do caixa pago e sem venda aparece para o Administrador resolver, e só para ele', async () => {
+    const doAdm = (await chamar('GET', '/receber-pagamento/pix/aguardando', undefined, 'tk-adm')).json.pix as { id: string; pendencia: string; doCaixa: boolean }[]
+    expect(doAdm.find((p) => p.id === 'px8')).toMatchObject({ doCaixa: true, pendencia: expect.stringMatching(/gerado no caixa/) })
+    const doVendedor = (await chamar('GET', '/receber-pagamento/pix/aguardando')).json.pix as { id: string }[]
+    expect(doVendedor.some((p) => p.id === 'px8')).toBe(false)
   })
 
   it('recebido no caixa de outra forma: o Pix ainda em aberto é cancelado no banco', async () => {

@@ -209,12 +209,12 @@ describe('recebimento pelo vendedor na API', () => {
     expect(r.mensagem).toMatch(/turno/)
   })
 
-  it('"Pix aguardando" mostra só os do próprio vendedor; o Administrador vê todos', async () => {
+  it('"Pix aguardando" mostra só os do próprio vendedor; o Administrador vê todos e o do caixa pago sem venda', async () => {
     const meus = await chamar('GET', '/receber-pagamento/pix/aguardando')
     expect(meus.status).toBe(200)
     expect((meus.json.pix as { id: string; meu: boolean }[]).map((p) => [p.id, p.meu])).toEqual([['px-vend', true]])
     const todos = await chamar('GET', '/receber-pagamento/pix/aguardando', undefined, 'tk-adm')
-    expect((todos.json.pix as { id: string; meu: boolean }[]).map((p) => p.id).sort()).toEqual(['px-outro', 'px-vend'])
+    expect((todos.json.pix as { id: string; meu: boolean }[]).map((p) => p.id).sort()).toEqual(['px-caixa', 'px-outro', 'px-vend'])
     expect((todos.json.pix as { meu: boolean }[]).every((p) => !p.meu)).toBe(true)
   })
 

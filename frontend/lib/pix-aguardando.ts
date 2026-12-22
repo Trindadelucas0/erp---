@@ -44,6 +44,8 @@ export type PixAguardando = {
   criadoPor: string
   /** Gerado por quem está logado. */
   meu: boolean
+  /** Gerado no caixa, pago e sem venda (só o Administrador vê). */
+  doCaixa?: boolean
 }
 
 export type ResultadoDoPix = { ok: true; venda: VendaDoPix } | { ok: false; erro: string }

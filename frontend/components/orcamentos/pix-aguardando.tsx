@@ -71,7 +71,7 @@ function LinhaPix({ pix, falha, ocupado, ehAdmin }: { pix: PixAguardando; falha:
     }
   }
 
-  const podeConcluir = pix.meu || ehAdmin
+  const podeConcluir = !pix.doCaixa && (pix.meu || ehAdmin)
   const situacao =
     pix.situacao === 'ativa'
       ? `Aguardando o cliente pagar. O QR Code vale até ${dataHora(pix.expiraEm)}. Enquanto isso o orçamento fica travado para alteração.`
@@ -79,7 +79,7 @@ function LinhaPix({ pix, falha, ocupado, ehAdmin }: { pix: PixAguardando; falha:
         ? ocupado
           ? 'Pago. Concluindo o recebimento…'
           : pix.pendencia
-            ? `Pago no ${pix.bancoNome}, mas a venda não foi concluída: ${pix.pendencia} O sistema tenta de novo sozinho a cada 5 minutos.`
+            ? `Pago no ${pix.bancoNome}, mas a venda não foi concluída: ${pix.pendencia}${pix.doCaixa ? '' : ' O sistema tenta de novo sozinho a cada 5 minutos.'}`
             : 'Pago. O sistema conclui o recebimento em instantes.'
         : pix.situacao === 'expirada'
           ? 'Venceu sem pagamento. Abra o orçamento e gere outro QR Code.'
