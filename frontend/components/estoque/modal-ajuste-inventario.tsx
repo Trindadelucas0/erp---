@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { Label } from '@/components/ui/label'
 import { classesCampo, classesCampoBase } from '@/components/ui/classes-campo'
+import { lerNumero } from '@/lib/precificacao'
 import { cn } from '@/lib/utils'
 
 type ModoAjuste = 'quantidade_final' | 'entrada' | 'saida'
@@ -34,13 +35,6 @@ const MODOS: { valor: ModoAjuste; rotulo: string }[] = [
   { valor: 'entrada', rotulo: 'Entrada' },
   { valor: 'saida', rotulo: 'Saída' },
 ]
-
-function parseNumeroBr(texto: string): number | null {
-  const t = texto.trim().replace(/\s/g, '').replace(',', '.')
-  if (!t) return null
-  const n = Number(t)
-  return Number.isFinite(n) ? n : null
-}
 
 function formatarPrecoInput(valor: number | null): string {
   if (valor == null || Number.isNaN(valor)) return ''
@@ -76,7 +70,7 @@ export function ModalAjusteInventario({
   }, [aberto, precoCustoAtual])
 
   const preview = useMemo(() => {
-    const qtd = parseNumeroBr(quantidade)
+    const qtd = lerNumero(quantidade)
     if (qtd == null) return null
 
     let delta: number
@@ -107,9 +101,14 @@ export function ModalAjusteInventario({
 
   async function salvar() {
     setErro('')
-    const qtd = parseNumeroBr(quantidade)
-    if (qtd == null) {
-      setErro('Informe a quantidade válida')
+    const qtd = lerNumero(quantidade)
+    if (qtd == null || qtd < 0) {
+      setErro('Informe uma quantidade válida (zero ou mais)')
+      return
+    }
+    // "1.000" tanto pode ser mil quanto um: com ponto e três casas, a pessoa escreve de um jeito só.
+    if (/^\d{1,3}(\.\d{3})+$/.test(quantidade.trim())) {
+      setErro('Escreva a quantidade sem ponto de milhar (ex.: 1000) ou com vírgula nos decimais (ex.: 1,5)')
       return
     }
     if ((modo === 'entrada' || modo === 'saida') && qtd <= 0) {
@@ -121,7 +120,7 @@ export function ModalAjusteInventario({
       return
     }
 
-    const precoParseado = parseNumeroBr(precoCusto)
+    const precoParseado = lerNumero(precoCusto)
     if (precoCusto.trim() && precoParseado == null) {
       setErro('Preço de custo inválido')
       return
@@ -235,6 +234,8 @@ export function ModalAjusteInventario({
         </div>
 
         <InputPadrao
+          id="ajuste-quantidade"
+          name="ajuste-quantidade"
           rotulo={rotuloQuantidade}
           obrigatorio
           type="text"
@@ -273,6 +274,8 @@ export function ModalAjusteInventario({
         )}
 
         <InputPadrao
+          id="ajuste-preco-custo"
+          name="ajuste-preco-custo"
           rotulo="Preço de custo (na linha)"
           type="text"
           inputMode="decimal"
@@ -285,6 +288,7 @@ export function ModalAjusteInventario({
           <Label htmlFor="fornecedor-inventario">Fornecedor (opcional)</Label>
           <select
             id="fornecedor-inventario"
+            name="ajuste-fornecedor"
             className={classesCampo}
             value={fornecedorPessoaId}
             onChange={(e) => setFornecedorPessoaId(e.target.value)}
@@ -315,13 +319,14 @@ export function ModalAjusteInventario({
           </Label>
           <textarea
             id="obs-inventario"
+            name="ajuste-observacao"
             className={cn(classesCampoBase, 'min-h-[88px] resize-y py-2')}
             value={observacao}
             onChange={(e) => setObservacao(e.target.value)}
             placeholder="Motivo obrigatório do ajuste"
           />
         </div>
-        {erro && <p className="text-sm text-destructive">{erro}</p>}
+        {erro && <p role="alert" className="text-sm text-destructive">{erro}</p>}
       </div>
     </Modal>
   )

@@ -289,7 +289,15 @@ export function kardex(banco: Banco, params: URLSearchParams) {
   }
   const antes = todos.filter((m) => dia(m.data) < de)
   const noPeriodo = todos.filter((m) => dia(m.data) >= de && dia(m.data) <= ate)
-  const saldoFinal = noPeriodo.length ? noPeriodo[noPeriodo.length - 1].saldo : antes.length ? antes[antes.length - 1].saldo : Number(p.estoque) || 0
+  // Nada até o fim do período: o saldo era o de antes do primeiro movimento seguinte, não o de hoje.
+  const depois = todos.find((m) => dia(m.data) > ate)
+  const saldoFinal = noPeriodo.length
+    ? noPeriodo[noPeriodo.length - 1].saldo
+    : antes.length
+      ? antes[antes.length - 1].saldo
+      : depois
+        ? arredQtd(depois.saldo - depois.quantidade)
+        : Number(p.estoque) || 0
   const saldoInicial = noPeriodo.length ? arredQtd(noPeriodo[0].saldo - noPeriodo[0].quantidade) : saldoFinal
   const linhas = noPeriodo.map((m) => ({
     id: m.id,

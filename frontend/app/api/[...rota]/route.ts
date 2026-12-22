@@ -104,6 +104,7 @@ import { versaoPublicadaDoColetor } from '@/lib/servidor/versao-coletor'
 import { CHAVES_DA_LOGISTICA } from '@/lib/menu-grupos'
 import { ErroFuncaoLogistica, tratarFuncoesLogistica } from '@/lib/servidor/funcoes-logistica'
 import { ErroEndereco, tratarEstoqueEnderecos } from '@/lib/servidor/estoque-enderecos'
+import { ajustarEstoqueDoProduto } from '@/lib/servidor/ajuste-estoque'
 import { ErroRecebimentoCompra } from '@/lib/servidor/recebimento-compras'
 import { tratarEntradaNotas } from '@/lib/servidor/entrada-notas'
 import { apagarAnexosDoRegistro, comAnexosDoPedido, tratarAnexos } from '@/lib/servidor/anexos'
@@ -1544,6 +1545,16 @@ async function rotaEspecial(
       produto: { id: p.id, sku: p.sku ?? null, nomeVenda: p.nomeVenda ?? '', unidade: p.unidade ?? 'UN' },
       bloqueioAtivo: null,
     })
+  }
+
+  // Ajuste do estoque físico pelo botão "Ajuste de inventário" do extrato.
+  if (segmentos[0] === 'estoque' && segmentos[2] === 'ajuste-inventario' && metodo === 'POST') {
+    try {
+      return json(await alterarBanco((banco) => ajustarEstoqueDoProduto(banco, segmentos[1], corpo, usuario)), 201)
+    } catch (falha) {
+      if (falha instanceof ErroEndereco) return erro(falha.message, falha.status)
+      throw falha
+    }
   }
 
   // Extrato do produto (entradas, saídas e saldo).
