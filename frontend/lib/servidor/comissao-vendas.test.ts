@@ -60,4 +60,34 @@ describe('Comissão do funcionário (contracheque e relatório)', () => {
     expect(comissaoDoFuncionario(bancoDeTeste(true), 'ana', '2026-12')).toMatchObject({ base: 1500, comissao: 30 })
     expect(comissaoDoFuncionario(bancoDeTeste(undefined), 'ana', '2026-12')).toMatchObject({ base: 1500, comissao: 30 })
   })
+
+  describe('devolução descontada item a item (item 6)', () => {
+    /** Pedido com um produto que gera comissão (p1) e outro que não (p2), mais frete. */
+    function comDevolucao(devolucao: Record<string, unknown>, status = 'entregue') {
+      const banco = bancoDeTeste(true) as unknown as Record<string, unknown>
+      banco.produtos = [{ id: 'p1', sku: '1', flagComissao: true }, { id: 'p2', sku: '2', flagComissao: false }]
+      banco.pedidosVenda = [
+        { id: 'pv0', numero: '9', data: '2026-12-04', status: 'entregue', vendedorId: 'ana', clienteId: 'c1', itens: [{ id: 'i0', produtoId: 'p1', total: 1000 }] },
+        { id: 'pv1', numero: '1', data: '2026-12-05', status, vendedorId: 'ana', clienteId: 'c1', valorFrete: 50, itens: [{ id: 'i1', produtoId: 'p1', total: 1000 }, { id: 'i2', produtoId: 'p2', total: 1000 }] },
+      ]
+      banco.devolucoesVenda = [{ id: 'd1', pedidoId: 'pv1', data: '2026-12-07', status: 'concluida', ...devolucao }]
+      return comissaoDoFuncionario(banco as unknown as Banco, 'ana', '2026-12')
+    }
+
+    it('produto que não gera comissão, com frete: a comissão dos outros não muda', () => {
+      expect(comDevolucao({ itens: [{ itemId: 'i2', total: 1000 }], valorFrete: 50, total: 1050 })).toMatchObject({ base: 2000, comissao: 40 })
+    })
+
+    it('produto que gera comissão: abate só o valor dele, sem o frete', () => {
+      expect(comDevolucao({ itens: [{ itemId: 'i1', total: 500 }], valorFrete: 50, total: 550 })).toMatchObject({ base: 1500, comissao: 30 })
+    })
+
+    it('devolução antiga só com o valor: reparte entre os itens do pedido', () => {
+      expect(comDevolucao({ total: 1000 })).toMatchObject({ base: 1500, comissao: 30 })
+    })
+
+    it('pedido que não conta como venda: a devolução também não abate', () => {
+      expect(comDevolucao({ itens: [{ itemId: 'i1', total: 1000 }], total: 1000 }, 'cancelado')).toMatchObject({ base: 1000, comissao: 20 })
+    })
+  })
 })

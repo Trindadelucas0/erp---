@@ -380,7 +380,7 @@ export function PainelComissaoVendas({ aoSalvar, embutido }: { aoSalvar?: () => 
     if (!config) return null
     const valor = numero(simValor)
     const produto = produtos.find((p) => p.id === simProduto)
-    const r = calcularComissaoVendedor(config, simVendedor, [{ valor, geraComissao: produto ? !!produto.flagComissao : true, produtoId: simProduto || null }], 0)
+    const r = calcularComissaoVendedor(config, simVendedor, [{ valor, geraComissao: produto ? !!produto.flagComissao : true, produtoId: simProduto || null }], [])
     const proprio = r.regra ? percentualEspecial(r.regra, simProduto || null) : null
     return { ...r, proprio, semFlag: !!produto && !produto.flagComissao }
   }, [config, simValor, simVendedor, simProduto, produtos])

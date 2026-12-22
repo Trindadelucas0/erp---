@@ -1033,7 +1033,7 @@ function relatorioVendas(banco: Banco, query: URLSearchParams, usuario: Registro
   }
 }
 
-type VendasDoVendedor = { itens: ItemComissao[]; pedidos: { id: string; numero: string; data: string; cliente: string; valor: number }[]; devolucoes: number }
+type VendasDoVendedor = { itens: ItemComissao[]; pedidos: { id: string; numero: string; data: string; cliente: string; valor: number }[]; devolucoes: ItemComissao[]; valorDevolvido: number }
 
 /**
  * Comissão escolhida na regra de salário do cargo do funcionário (Pessoas › Salários):
@@ -1062,8 +1062,13 @@ function vendasPorVendedor(banco: Banco, config: ConfigComissaoVendas, p: { inic
   const clientesSemComissao = new Set(colecao(banco, 'clientes').filter((c) => c.calculaComissao === false).map((c) => String(c.id)))
   const porVendedor = new Map<string, VendasDoVendedor>()
   const acumulado = (v: string) => {
-    if (!porVendedor.has(v)) porVendedor.set(v, { itens: [], pedidos: [], devolucoes: 0 })
+    if (!porVendedor.has(v)) porVendedor.set(v, { itens: [], pedidos: [], devolucoes: [], valorDevolvido: 0 })
     return porVendedor.get(v)!
+  }
+  // Produto sem "Gera comissão" ou cliente sem comissão: nunca gera comissão (nem se estiver numa regra).
+  const itemComissao = (item: Registro, valor: number, clientePaga: boolean): ItemComissao => {
+    const prod = produtos.find((x) => x.id === item.produtoId || (item.codigo && x.sku === item.codigo))
+    return { valor, geraComissao: clientePaga && !!prod?.flagComissao, produtoId: prod ? String(prod.id) : null }
   }
   const pedidos = colecao(banco, 'pedidosVenda')
   for (const ped of pedidos) {
@@ -1078,11 +1083,9 @@ function vendasPorVendedor(banco: Banco, config: ConfigComissaoVendas, p: { inic
     const clientePaga = !clientesSemComissao.has(String(ped.clienteId ?? ''))
     let valorPedido = 0
     for (const item of (ped.itens as Registro[] | undefined) ?? []) {
-      const prod = produtos.find((x) => x.id === item.produtoId || (item.codigo && x.sku === item.codigo))
       const valor = num(item.total)
       valorPedido += valor
-      // Produto sem "Gera comissão" ou cliente sem comissão: nunca gera comissão (nem se estiver numa regra).
-      a.itens.push({ valor, geraComissao: clientePaga && !!prod?.flagComissao, produtoId: prod ? String(prod.id) : null })
+      a.itens.push(itemComissao(item, valor, clientePaga))
     }
     a.pedidos.push({ id: String(ped.id), numero: String(ped.numero), data: dataBase, cliente: String(ped.clienteNome ?? ''), valor: arred(valorPedido) })
   }
@@ -1093,9 +1096,30 @@ function vendasPorVendedor(banco: Banco, config: ConfigComissaoVendas, p: { inic
     if (!vendedor || (soDoVendedor && vendedor !== soDoVendedor)) continue
     // Devolução de cliente sem comissão não mexe na comissão (a venda dele também não entrou).
     if (clientesSemComissao.has(String(ped?.clienteId ?? ''))) continue
-    acumulado(vendedor).devolucoes += num(d.total ?? d.valorTotal)
+    // Nem a de pedido que não conta como venda (não pago ou cancelado).
+    if (!ped || !pedidoRecebido(ped)) continue
+    const a = acumulado(vendedor)
+    for (const { item, valor } of itensDevolvidos(ped, d)) {
+      a.valorDevolvido += valor
+      a.devolucoes.push(itemComissao(item, valor, true))
+    }
   }
   return porVendedor
+}
+
+/**
+ * O que foi devolvido, item a item e sem o frete (que não entra na comissão). Devolução antiga,
+ * gravada só com o valor: reparte entre os itens do pedido na proporção do que foi vendido.
+ */
+function itensDevolvidos(ped: Registro, d: Registro): { item: Registro; valor: number }[] {
+  const vendidos = (ped.itens as Registro[] | undefined) ?? []
+  const devolvidos = d.itens as Registro[] | undefined
+  if (Array.isArray(devolvidos)) {
+    return devolvidos.map((i) => ({ item: vendidos.find((x) => x.id === i.itemId) ?? i, valor: num(i.total) }))
+  }
+  const valor = Math.max(0, num(d.total ?? d.valorTotal) - num(d.valorFrete))
+  const totalVendido = vendidos.reduce((s, i) => s + num(i.total), 0)
+  return totalVendido > 0 ? vendidos.map((item) => ({ item, valor: (valor * num(item.total)) / totalVendido })) : []
 }
 
 /** Por que o vendedor está sem regra (texto da coluna "Regra"). */
@@ -1119,12 +1143,12 @@ export function comissaoDoFuncionario(
   const ultimo = new Date(Date.UTC(a, m, 0)).getUTCDate()
   const p = { inicio: `${competencia}-01`, fim: `${competencia}-${String(ultimo).padStart(2, '0')}` }
   const escolha = escolhaComissaoDoCargo(banco, funcionarioId)
-  const vendas = vendasPorVendedor(banco, config, p, funcionarioId).get(funcionarioId) ?? { itens: [], pedidos: [], devolucoes: 0 }
+  const vendas = vendasPorVendedor(banco, config, p, funcionarioId).get(funcionarioId) ?? { itens: [], pedidos: [], devolucoes: [], valorDevolvido: 0 }
   // Cargo sem regra de salário e sem venda no mês (ex.: financeiro): nada de linha "Comissão R$ 0,00".
   if (escolha === undefined && !vendas.pedidos.length) return null
   const calculo = calcularComissaoVendedor(config, funcionarioId, vendas.itens, vendas.devolucoes, escolha)
   if (!calculo.regra) return null
-  return { regra: calculo.regra, base: arred(calculo.baseRegra + calculo.baseEspecial), comissao: calculo.comissao }
+  return { regra: calculo.regra, base: Math.max(0, arred(calculo.baseRegra + calculo.baseEspecial)), comissao: calculo.comissao }
 }
 
 function relatorioComissao(banco: Banco, query: URLSearchParams, usuario: Registro): Resposta {
@@ -1141,7 +1165,7 @@ function relatorioComissao(banco: Banco, query: URLSearchParams, usuario: Regist
       nome: String(funcionarios.find((f) => f.id === vendedorId)?.nome ?? vendedorId),
       quantidadePedidos: a.pedidos.length,
       vendas: arred(a.pedidos.reduce((s, x) => s + x.valor, 0)),
-      devolucoes: arred(a.devolucoes),
+      devolucoes: arred(a.valorDevolvido),
       baseRegra: calculo.baseRegra,
       baseEspecial: calculo.baseEspecial,
       comissao: calculo.comissao,

@@ -235,38 +235,40 @@ export type ResultadoComissao = {
 /**
  * Comissão do vendedor no período. Produto sem "Gera comissão" fica de fora sempre; produto com
  * percentual próprio paga o dele; o resto entra na base da regra (percentual ou faixas).
- * As devoluções saem das bases na proporção do que foi vendido.
+ * As devoluções são descontadas item a item, pela mesma regra da venda: o produto que não gera
+ * comissão não abate nada, e o de percentual próprio abate com o percentual dele. A comissão do
+ * período nunca fica negativa (as bases podem ficar, quando se devolve mais do que se vendeu).
  */
 export function calcularComissaoVendedor(
   c: ConfigComissaoVendas,
   vendedorId: string,
   itens: ItemComissao[],
-  devolucoes: number,
+  devolucoes: ItemComissao[],
   escolhaDoCargo?: string | null
 ): ResultadoComissao {
   const regra = regraEfetiva(c, vendedorId, escolhaDoCargo)
   let baseRegra = 0
   let baseSemComissao = 0
   const especiais = new Map<number, number>()
-  for (const i of itens) {
+  const somar = (i: ItemComissao, sinal: 1 | -1) => {
     if (!i.geraComissao || !regra) {
-      baseSemComissao += i.valor
-      continue
+      if (sinal > 0) baseSemComissao += i.valor
+      return
     }
     const proprio = percentualEspecial(regra, i.produtoId)
-    if (proprio == null) baseRegra += i.valor
-    else especiais.set(proprio, (especiais.get(proprio) ?? 0) + i.valor)
+    if (proprio == null) baseRegra += sinal * i.valor
+    else especiais.set(proprio, (especiais.get(proprio) ?? 0) + sinal * i.valor)
   }
+  for (const i of itens) somar(i, 1)
+  for (const i of devolucoes) somar(i, -1)
   const baseEspecial = [...especiais.values()].reduce((s, v) => s + v, 0)
-  const total = baseRegra + baseEspecial
-  // Devoluções do período sempre descontadas.
-  const fator = total ? Math.max(0, total - devolucoes) / total : 1
-  const comissaoRegra = regra ? comissaoPelaRegra(regra, baseRegra * fator) : 0
-  const comissaoEspecial = [...especiais.entries()].reduce((s, [pct, base]) => s + (base * fator * pct) / 100, 0)
+  // Devolveu mais do que vendeu nesta base: o excesso abate a comissão dos outros percentuais.
+  const comissaoRegra = !regra ? 0 : baseRegra < 0 ? -comissaoPelaRegra(regra, -baseRegra) : comissaoPelaRegra(regra, baseRegra)
+  const comissaoEspecial = [...especiais.entries()].reduce((s, [pct, base]) => s + (base * pct) / 100, 0)
   return {
-    baseRegra: arred(baseRegra * fator),
-    baseEspecial: arred(baseEspecial * fator),
-    comissao: arred(comissaoRegra + comissaoEspecial),
+    baseRegra: arred(baseRegra),
+    baseEspecial: arred(baseEspecial),
+    comissao: Math.max(0, arred(comissaoRegra + comissaoEspecial)),
     regra,
     baseSemComissao: arred(baseSemComissao),
   }

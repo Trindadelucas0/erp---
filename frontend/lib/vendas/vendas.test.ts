@@ -22,11 +22,11 @@ describe('Comissão de vendas', () => {
       // Produto sem "Gera comissão": fica de fora sempre.
       { valor: 9999, geraComissao: false },
     ]
-    const r = calcularComissaoVendedor(c, 'v1', itens, 200)
+    const r = calcularComissaoVendedor(c, 'v1', itens, [{ valor: 200, geraComissao: true }])
     expect(r.baseRegra).toBe(800)
     expect(r.baseSemComissao).toBe(9999)
     expect(r.comissao).toBe(16)
-    expect(calcularComissaoVendedor(c, 'v2', itens, 0).comissao).toBe(10)
+    expect(calcularComissaoVendedor(c, 'v2', itens, []).comissao).toBe(10)
   })
 
   it('produtos com percentual próprio na regra; regra do vendedor; produto sem flag nunca paga', () => {
@@ -47,14 +47,20 @@ describe('Comissão de vendas', () => {
       { valor: 1000, geraComissao: false, produtoId: 'serra' },
     ]
     // Bruno (regra geral): cimento 2% + furadeira 5% (maior) + tinta 0,5% (menor).
-    const bruno = calcularComissaoVendedor(c, 'bruno', itens, 0)
+    const bruno = calcularComissaoVendedor(c, 'bruno', itens, [])
     expect(bruno.comissao).toBe(20 + 50 + 5)
     expect(bruno).toMatchObject({ baseRegra: 1000, baseEspecial: 2000, baseSemComissao: 1000 })
     expect(bruno.regra?.id).toBe('g')
     // Ana (regra dela): cimento 3% + furadeira 7% + tinta 3% (não está na lista dela).
-    expect(calcularComissaoVendedor(c, 'ana', itens, 0).comissao).toBe(30 + 70 + 30)
-    // Devolução sai proporcional (1.500 de 3.000 = metade de cada base).
-    expect(calcularComissaoVendedor(c, 'bruno', itens, 1500).comissao).toBe(10 + 25 + 2.5)
+    expect(calcularComissaoVendedor(c, 'ana', itens, []).comissao).toBe(30 + 70 + 30)
+    // Devolução sai item a item, pelo percentual do produto devolvido.
+    const devolver = (produtoId: string, valor: number, geraComissao = true) => calcularComissaoVendedor(c, 'bruno', itens, [{ valor, geraComissao, produtoId }]).comissao
+    expect(devolver('cimento', 500)).toBe(10 + 50 + 5)
+    expect(devolver('furadeira', 500)).toBe(20 + 25 + 5)
+    // Produto que não gera comissão: devolver não tira nada dos outros.
+    expect(devolver('serra', 1000, false)).toBe(20 + 50 + 5)
+    // Devolveu mais do que vendeu no período: abate o excesso, sem ficar negativa.
+    expect(devolver('furadeira', 2000)).toBe(0)
   })
 
   it('a regra de salário do cargo manda na regra do vendedor', () => {
@@ -66,12 +72,12 @@ describe('Comissão de vendas', () => {
     })
     const itens = [{ valor: 1000, geraComissao: true, produtoId: 'cimento' }]
     // Cargo sem regra de salário: vale a escolha por vendedor.
-    expect(calcularComissaoVendedor(c, 'ana', itens, 0).comissao).toBe(30)
+    expect(calcularComissaoVendedor(c, 'ana', itens, []).comissao).toBe(30)
     // Cargo escolheu a regra "Geral": vale ela, mesmo a Ana tendo regra própria.
-    expect(calcularComissaoVendedor(c, 'ana', itens, 0, 'g').comissao).toBe(20)
+    expect(calcularComissaoVendedor(c, 'ana', itens, [], 'g').comissao).toBe(20)
     // Cargo com "Sem comissão", ou regra excluída: não paga.
-    expect(calcularComissaoVendedor(c, 'ana', itens, 0, null)).toMatchObject({ comissao: 0, regra: null })
-    expect(calcularComissaoVendedor(c, 'ana', itens, 0, 'excluida').comissao).toBe(0)
+    expect(calcularComissaoVendedor(c, 'ana', itens, [], null)).toMatchObject({ comissao: 0, regra: null })
+    expect(calcularComissaoVendedor(c, 'ana', itens, [], 'excluida').comissao).toBe(0)
   })
 
   it('validação', () => {
