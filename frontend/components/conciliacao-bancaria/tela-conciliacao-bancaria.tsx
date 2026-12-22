@@ -125,6 +125,14 @@ export function TelaConciliacaoBancaria() {
       .catch((e) => setErro(extrairMensagemApi(e, 'Não foi possível carregar os catálogos.')))
   }, [])
 
+  /** Aberta por um extrato, a tela mostra só ele; mudar a conta ou o período volta à busca comum. */
+  function soltarExtrato() {
+    setExtratoId('')
+    setResultado(VAZIO)
+    setLinhasSelecionadas([])
+    setBaixasSelecionadas([])
+  }
+
   const buscar = useCallback(async () => {
     if (!contaEmpresaId || !dataDe || !dataAte) {
       setErro('Selecione a conta bancária e o período.')
@@ -320,14 +328,14 @@ export function TelaConciliacaoBancaria() {
 
       <CardPadrao permitirOverflow>
         <div className="grid gap-3 md:grid-cols-5">
-          <SelectPadrao rotulo="Conta bancária" valor={contaEmpresaId} aoMudar={setContaEmpresaId} opcoes={contas.map((conta) => ({ value: conta.id, label: conta.nome }))} />
-          <label className="space-y-1 text-sm">Data inicial<Input type="date" value={dataDe} onChange={(e) => setDataDe(e.target.value)} /></label>
-          <label className="space-y-1 text-sm">Data final<Input type="date" value={dataAte} onChange={(e) => setDataAte(e.target.value)} /></label>
+          <SelectPadrao rotulo="Conta bancária" valor={contaEmpresaId} aoMudar={(v) => { setContaEmpresaId(v); soltarExtrato() }} opcoes={contas.map((conta) => ({ value: conta.id, label: conta.nome }))} />
+          <label className="space-y-1 text-sm">Data inicial<Input type="date" value={dataDe} onChange={(e) => { setDataDe(e.target.value); soltarExtrato() }} /></label>
+          <label className="space-y-1 text-sm">Data final<Input type="date" value={dataAte} onChange={(e) => { setDataAte(e.target.value); soltarExtrato() }} /></label>
           <SelectPadrao rotulo="Tipo de lançamento" valor={tipo} aoMudar={setTipo} opcoes={[{ value: '', label: 'Todos' }, { value: 'credito', label: 'Crédito' }, { value: 'debito', label: 'Débito' }]} />
           <SelectPadrao rotulo="Status da conciliação" valor={status} aoMudar={setStatus} opcoes={[{ value: '', label: 'Todos' }, { value: 'conciliado', label: 'Conciliado' }, { value: 'pendente', label: 'Pendente' }, { value: 'nao_identificado', label: 'Não identificado' }, { value: 'nao_encontrado', label: 'Não encontrado' }]} />
         </div>
         <div className="mt-4 flex flex-wrap justify-end gap-2">
-          <Button variant="outline" onClick={() => { setTipo(''); setStatus(''); setResultado(VAZIO) }}>Limpar</Button>
+          <Button variant="outline" onClick={() => { setTipo(''); setStatus(''); soltarExtrato() }}>Limpar</Button>
           <BotaoPrimario onClick={buscar} disabled={carregando}><Search className="mr-2 size-4" />Buscar</BotaoPrimario>
         </div>
       </CardPadrao>

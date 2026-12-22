@@ -37,6 +37,15 @@ describe('leitura do extrato', () => {
     expect(() => lerExtratoCsv('05/12/2026;X;;abc')).toThrow(/Linha 1.*valor/)
   })
 
+  it('CSV separado por vírgula respeita as aspas; valor sem aspas é recusado, não vira centavos (item 30)', () => {
+    expect(lerExtratoCsv('data,historico,documento,valor\n05/12/2026,"PAGTO, LOJA ""A""",123,"-1.500,50"\n06/12/2026,PIX,,1500.00')).toEqual([
+      { data: '2026-12-05', historico: 'PAGTO, LOJA "A"', documento: '123', valor: -1500.5 },
+      { data: '2026-12-06', historico: 'PIX', documento: null, valor: 1500 },
+    ])
+    expect(() => lerExtratoCsv('05/12/2026,PIX,123,-1500,50')).toThrow(/usa vírgula/)
+    expect(lerExtratoCsv('05/12/2026;PIX;123;-1.500')[0].valor).toBe(-1500)
+  })
+
   it('lê lançamentos do OFX', () => {
     const ofx = '<OFX><STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261206120000[-3:BRT]<TRNAMT>-320.50<FITID>A1<CHECKNUM>789<MEMO>BOLETO</STMTTRN></OFX>'
     expect(lerExtratoOfx(ofx)).toEqual([{ data: '2026-12-06', historico: 'BOLETO', documento: '789', valor: -320.5, idBanco: 'A1' }])
@@ -52,6 +61,20 @@ describe('conciliação bancária', () => {
     const { extratos } = chamar(b, 'GET', 'extratos') as unknown as { extratos: Registro[] }
     expect(extratos).toHaveLength(1)
     expect(extratos[0]).toMatchObject({ conta: 'Banco do Brasil', arquivo: 'dez.csv', origem: 'csv', linhas: 3, periodoDe: '2026-12-05', periodoAte: '2026-12-07', usuario: 'Ana' })
+  })
+
+  it('banco que repete o identificador em outro mês: o lançamento novo entra, e reimportar não duplica (item 31)', () => {
+    const b = banco()
+    const ofx = (data: string, valor: string) => `<OFX><STMTTRN><DTPOSTED>${data}<TRNAMT>${valor}<FITID>001<MEMO>PIX</STMTTRN></OFX>`
+    const enviar = (texto: string) => chamar(b, 'POST', 'extratos', { contaEmpresaId: 'c1', nomeArquivo: 'x.ofx', base64Arquivo: base64(texto) })
+    enviar(ofx('20261105', '10.00'))
+    // Linha gravada antes desta regra: o identificador só está na chave.
+    const antiga = (b.linhasExtrato as Registro[])[0]
+    antiga.chave = 'id:001#1'
+    delete antiga.idBanco
+    expect(enviar(ofx('20261105', '10.00'))).toMatchObject({ importadas: 0, duplicadas: 1 })
+    expect(enviar(ofx('20261205', '70.00'))).toMatchObject({ importadas: 1, duplicadas: 0 })
+    expect(enviar(ofx('20261205', '70.00'))).toMatchObject({ importadas: 0, duplicadas: 1 })
   })
 
   it('recusa planilha do Excel com o motivo em texto', () => {

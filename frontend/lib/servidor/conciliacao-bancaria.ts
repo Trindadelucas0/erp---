@@ -64,6 +64,25 @@ function valorDoTexto(texto: string): number | null {
   return Number.isFinite(n) ? arred(n) : null
 }
 
+/** Separa as colunas respeitando as aspas: "1.500,50" é um valor só, mesmo com a vírgula separando. */
+function colunasDoCsv(linha: string, separador: string): string[] {
+  const colunas: string[] = []
+  let atual = ''
+  let aspas = false
+  for (let i = 0; i < linha.length; i++) {
+    const c = linha[i]
+    if (c === '"' && aspas && linha[i + 1] === '"') {
+      atual += '"'
+      i++
+    } else if (c === '"' && (aspas || !atual.trim())) aspas = !aspas
+    else if (c === separador && !aspas) {
+      colunas.push(atual.trim())
+      atual = ''
+    } else atual += c
+  }
+  return [...colunas, atual.trim()]
+}
+
 /** CSV do modelo: data;historico;documento;valor (cabeçalho opcional; aceita ; ou ,). */
 export function lerExtratoCsv(texto: string): LinhaLida[] {
   const linhas = texto.replace(/^﻿/, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
@@ -71,7 +90,7 @@ export function lerExtratoCsv(texto: string): LinhaLida[] {
   const separador = linhas[0].includes(';') ? ';' : ','
   const lidas: LinhaLida[] = []
   linhas.forEach((linha, i) => {
-    const colunas = linha.split(separador).map((c) => c.trim().replace(/^"|"$/g, ''))
+    const colunas = colunasDoCsv(linha, separador)
     const data = dataIso(colunas[0] ?? '')
     if (!data) {
       // A primeira linha sem data é o cabeçalho; qualquer outra é erro do arquivo.
@@ -79,7 +98,13 @@ export function lerExtratoCsv(texto: string): LinhaLida[] {
       throw new ErroConciliacao(`Linha ${i + 1} do arquivo: a data "${colunas[0] ?? ''}" não está no formato dd/mm/aaaa.`)
     }
     if (colunas.length < 4) throw new ErroConciliacao(`Linha ${i + 1} do arquivo: esperado data, histórico, documento e valor (4 colunas). Baixe o modelo.`)
-    const valor = valorDoTexto(colunas[colunas.length - 1])
+    const ultima = colunas[colunas.length - 1]
+    // "-1500,50" sem aspas num arquivo separado por vírgula vira duas colunas: importar só os centavos seria pior que recusar.
+    if (separador === ',' && colunas.length > 4 && /^\d{1,2}$/.test(ultima) && /^[-+]?(R\$)?\s*[-+]?[\d.]+$/.test(colunas[colunas.length - 2])) {
+      throw new ErroConciliacao(`Linha ${i + 1} do arquivo: o valor "${colunas[colunas.length - 2]},${ultima}" usa vírgula, e a vírgula também separa as colunas. Salve o CSV separado por ponto e vírgula (;) ou com o valor entre aspas.`)
+    }
+    // No CSV, ponto seguido de três números é milhar ("1.500" = mil e quinhentos).
+    const valor = valorDoTexto(/^\D*\d{1,3}(\.\d{3})+$/.test(ultima) ? ultima.replace(/\./g, '') : ultima)
     if (valor == null || valor === 0) throw new ErroConciliacao(`Linha ${i + 1} do arquivo: o valor "${colunas[colunas.length - 1]}" não é válido.`)
     lidas.push({ data, historico: colunas[1] || 'Sem histórico', documento: colunas[2] || null, valor })
   })
@@ -224,18 +249,28 @@ function importar(banco: Banco, corpo: Record<string, unknown>, usuario: Registr
 
 /** Grava as linhas lidas (de arquivo ou direto do banco) na conta, pulando as que já existem. */
 export function gravarLinhasDoExtrato(banco: Banco, conta: Registro, lidas: LinhaLida[], origem: { arquivo: string; origem: string; usuario: string }) {
-  const existentes = new Set(linhasDoExtrato(banco).filter((l) => l.contaEmpresaId === conta.id).map((l) => String(l.chave)))
+  // O mesmo identificador do banco só é o mesmo lançamento com a mesma data e o mesmo valor: há banco
+  // que recomeça a numeração. As linhas antigas têm o identificador só dentro da chave.
+  const identidade = (idBanco: string, data: unknown, valor: unknown) => `id:${idBanco}|${String(data).slice(0, 10)}|${centavos(valor)}`
+  const existentes = new Map<string, number>()
+  for (const l of linhasDoExtrato(banco)) {
+    if (l.contaEmpresaId !== conta.id) continue
+    const semOrdem = String(l.chave).replace(/#\d+$/, '')
+    const idBanco = l.idBanco ? String(l.idBanco) : semOrdem.startsWith('id:') ? semOrdem.slice(3) : ''
+    const chave = idBanco ? identidade(idBanco, l.data, l.valor) : semOrdem
+    existentes.set(chave, (existentes.get(chave) ?? 0) + 1)
+  }
   const extratoId = novoId()
   const vezes = new Map<string, number>()
   let duplicadas = 0
   const novas: Registro[] = []
   for (const l of lidas) {
-    const base = l.idBanco ? `id:${l.idBanco}` : `${l.data}|${centavos(l.valor)}|${l.historico.toLowerCase()}|${l.documento ?? ''}`
+    const base = l.idBanco ? identidade(l.idBanco, l.data, l.valor) : `${l.data}|${centavos(l.valor)}|${l.historico.toLowerCase()}|${l.documento ?? ''}`
     // Dois lançamentos iguais no mesmo arquivo são dois lançamentos: a chave leva a ordem.
     const n = (vezes.get(base) ?? 0) + 1
     vezes.set(base, n)
     const chave = `${base}#${n}`
-    if (existentes.has(chave)) {
+    if (n <= (existentes.get(base) ?? 0)) {
       duplicadas++
       continue
     }
@@ -249,6 +284,7 @@ export function gravarLinhasDoExtrato(banco: Banco, conta: Registro, lidas: Linh
       valor: l.valor,
       conciliacaoId: null,
       chave,
+      ...(l.idBanco ? { idBanco: l.idBanco } : {}),
       createdAt: new Date().toISOString(),
     })
   }
