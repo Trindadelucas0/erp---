@@ -73,6 +73,14 @@ describe('Comissão do funcionário (contracheque e relatório)', () => {
     expect(comissaoDoFuncionario(banco as unknown as Banco, 'ana', '2027-01')).toMatchObject({ base: 1000, comissao: 20 })
   })
 
+  it('dois produtos com o mesmo código: vale o produto do item, não o primeiro com aquele código (item 13)', () => {
+    const banco = bancoDeTeste(true) as unknown as Record<string, unknown>
+    banco.produtos = [{ id: 'outro', sku: '1', flagComissao: false }, { id: 'p1', sku: '1', flagComissao: true }]
+    banco.devolucoesVenda = []
+    for (const p of banco.pedidosVenda as { itens: Record<string, unknown>[] }[]) p.itens[0].codigo = '1'
+    expect(comissaoDoFuncionario(banco as unknown as Banco, 'ana', '2026-12')).toMatchObject({ base: 2000, comissao: 40 })
+  })
+
   describe('devolução descontada item a item (item 6)', () => {
     /** Pedido com um produto que gera comissão (p1) e outro que não (p2), mais frete. */
     function comDevolucao(devolucao: Record<string, unknown>, status = 'entregue') {

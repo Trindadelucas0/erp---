@@ -1095,7 +1095,7 @@ function vendasPorVendedor(banco: Banco, config: ConfigComissaoVendas, p: { inic
   }
   // Produto sem "Gera comissão" ou cliente sem comissão: nunca gera comissão (nem se estiver numa regra).
   const itemComissao = (item: Registro, valor: number, clientePaga: boolean): ItemComissao => {
-    const prod = produtos.find((x) => x.id === item.produtoId || (item.codigo && x.sku === item.codigo))
+    const prod = acharProdutoDoItem(produtos, item)
     return { valor, geraComissao: clientePaga && !!prod?.flagComissao, produtoId: prod ? String(prod.id) : null }
   }
   const pedidos = colecao(banco, 'pedidosVenda')

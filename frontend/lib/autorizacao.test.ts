@@ -36,6 +36,12 @@ describe('autorizarRota', () => {
     expect(autorizarRota(vendedor, 'GET', ['clientes'])).toBe('')
   })
 
+  it('as contas bancárias são lidas pelas telas financeiras e por Configurações (conta do Pix e do boleto)', () => {
+    expect(autorizarRota(vendedor, 'GET', ['contas'])).not.toBe('')
+    expect(autorizarRota({ ...vendedor, paginas: ['configuracoes'] }, 'GET', ['contas'])).toBe('')
+    expect(autorizarRota({ ...vendedor, paginas: ['contas-a-receber'] }, 'GET', ['contas'])).toBe('')
+  })
+
   it('rotas livres e consulta por documento', () => {
     expect(autorizarRota(vendedor, 'GET', ['auth', 'me'])).toBe('')
     expect(autorizarRota(vendedor, 'PATCH', ['auth', 'me', 'tema'])).toBe('')

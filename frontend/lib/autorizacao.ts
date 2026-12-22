@@ -37,7 +37,8 @@ const PESSOAS_LEITURA = ['funcionarios', 'cargos', 'jornadas', 'controle-ponto',
 const TELAS_NOTAS = ['emissao-nf', 'nota-manual', 'apuracao-impostos']
 const TELAS_REQUISICOES = ['separacao', 'requisicoes', 'guardar-mercadorias']
 const TELAS_LOGISTICA = ['entregas', 'totem-retirada']
-const TELAS_CONTAS_BANCARIAS = ['contas', 'contas-a-pagar', 'contas-a-receber', 'fluxo-de-caixa', 'conciliacao-bancaria', 'movimentacoes-financeiras', 'extratos-bancarios']
+// Configurações: a conta do Pix e do boleto é escolhida lá.
+const TELAS_CONTAS_BANCARIAS = ['configuracoes', 'contas', 'contas-a-pagar', 'contas-a-receber', 'fluxo-de-caixa', 'conciliacao-bancaria', 'movimentacoes-financeiras', 'extratos-bancarios']
 const TELAS_MOVIMENTO_FINANCEIRO = ['fluxo-de-caixa', 'movimentacoes-financeiras', 'extratos-bancarios']
 
 const REGRAS: Record<string, RegraRecurso> = {
