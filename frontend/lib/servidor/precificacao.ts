@@ -21,6 +21,7 @@ import {
   type NotaDaPrecificacao,
 } from '@/lib/precificacao'
 import { colecao, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { destinoDaNota } from '@/lib/servidor/destino-nota'
 import { parametrosPorNcm } from '@/lib/servidor/ncms'
 import { configFiscal } from '@/lib/servidor/notas-fiscais'
 import { esperado, type ItemRecebimento } from '@/lib/servidor/recebimento-compras'
@@ -75,12 +76,13 @@ type UltimaNota = { rec: Registro; item: ItemRecebimento }
 function ultimasNotas(banco: Banco): { porProduto: Map<string, UltimaNota>; notas: NotaDaPrecificacao[] } {
   const quando = (r: Registro) => String(r.entradaEm ?? r.createdAt ?? '')
   const recebimentos = colecao(banco, 'recebimentosCompra')
-    .filter((r) => r.status !== 'cancelado')
+    // Compra para uso da empresa não é custo de mercadoria.
+    .filter((r) => r.status !== 'cancelado' && destinoDaNota(r).destino === 'revenda')
     .sort((a, b) => quando(b).localeCompare(quando(a)))
   const porProduto = new Map<string, UltimaNota>()
   const notas: NotaDaPrecificacao[] = []
   for (const rec of recebimentos) {
-    const itens = ((rec.itens as ItemRecebimento[] | undefined) ?? []).filter((i) => i.produtoId)
+    const itens = ((rec.itens as ItemRecebimento[] | undefined) ?? []).filter((i) => i.produtoId && !i.conversaoPendente)
     if (!itens.length) continue
     for (const item of itens) if (!porProduto.has(item.produtoId as string)) porProduto.set(item.produtoId as string, { rec, item })
     if (notas.length < 60) {

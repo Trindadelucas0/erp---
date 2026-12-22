@@ -10,7 +10,7 @@
  *   POST /focus-nfe/jobs/sincronizar · GET /focus-nfe/jobs/:id → antecipa a busca e acompanha
  *
  * Caminho da nota: a Focus lista o RESUMO → o servidor registra a CIÊNCIA da operação (evento oficial
- * na SEFAZ, se estiver ligada) → a SEFAZ libera o XML completo → a nota entra em "Em análise", pelo
+ * na SEFAZ, se estiver ligada) → a SEFAZ libera o XML completo → a nota entra em "Para resolver", pelo
  * mesmo caminho da importação manual (importarNota).
  *
  * AMBIENTE: notas de fornecedor só existem em produção. O token de produção daqui serve só para
@@ -152,7 +152,7 @@ function explicar(n: NotaDaFocus, cienciaAutomatica: boolean): string {
   if (n.cienciaErro) {
     return `A ciência não foi registrada: ${n.cienciaErro}. ${
       n.cienciaEncerrada
-        ? 'O sistema não tenta mais sozinho: peça o arquivo XML ao fornecedor e importe no fim desta tela.'
+        ? 'O sistema não tenta mais sozinho: peça o arquivo XML ao fornecedor e use Importar XML, no alto desta tela.'
         : cienciaAutomatica
           ? 'O sistema tenta de novo sozinho.'
           : 'Tente de novo pelo botão.'
@@ -365,7 +365,7 @@ const adiar = (id: string) =>
     n.proximaTentativaEm = esperar(n.tentativas)
   })
 
-/** Baixa o XML completo e põe a nota em "Em análise". */
+/** Baixa o XML completo e põe a nota em "Para resolver". */
 async function trazerXml(token: string, nota: NotaDaFocus): Promise<'importada' | 'ignorada' | 'aguardando'> {
   const r = await chamar(token, `/v2/nfes_recebidas/${nota.chave}.xml`)
   if (r.status !== 200 || !/<(?:\w+:)?infNFe[\s>]/.test(r.texto)) {
@@ -479,7 +479,7 @@ async function rodada(antecipada: boolean): Promise<Resumo> {
 
 function textoDoResumo(r: Resumo): string {
   const partes = [
-    r.importadas ? `${r.importadas} nota(s) entraram em Em análise` : '',
+    r.importadas ? `${r.importadas} nota(s) entraram em Para resolver` : '',
     r.novas ? `${r.novas} nota(s) nova(s) encontrada(s)` : '',
     r.ciencias ? `${r.ciencias} ciência(s) registrada(s)` : '',
     r.ignoradas ? `${r.ignoradas} fora da entrada (veja o motivo na lista)` : '',
@@ -627,7 +627,7 @@ async function cienciaManual(id: string, usuario: Registro): Promise<Resposta> {
   }
   const mensagem =
     fim === 'importada'
-      ? 'Ciência registrada e nota colocada em Em análise.'
+      ? 'Ciência registrada e nota colocada em Para resolver.'
       : fim === 'ignorada'
         ? 'Ciência registrada, mas a nota não entra na Entrada de Notas. Veja o motivo na lista.'
         : 'Ciência registrada. A nota entra sozinha quando a SEFAZ liberar o arquivo completo.'

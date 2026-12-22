@@ -95,7 +95,7 @@ export function BuscaAutomaticaNotas({ versao, aoChegarNota }: { versao: number;
     <section aria-label="Busca automática de notas" className="mb-4 space-y-2 rounded-md border border-border px-3 py-2 text-sm">
       {situacao.impedimento ? (
         <p id="busca-notas-situacao" role="status" className="text-amber-700 dark:text-amber-400">
-          <strong>Busca automática parada.</strong> {situacao.impedimento} Enquanto isso, importe o XML no fim desta tela.
+          <strong>Busca automática parada.</strong> {situacao.impedimento} Enquanto isso, use Importar XML, no alto desta tela.
         </p>
       ) : (
         <p id="busca-notas-situacao" role="status">
@@ -109,7 +109,7 @@ export function BuscaAutomaticaNotas({ versao, aoChegarNota }: { versao: number;
       {situacao.homologacao && !situacao.impedimento && (
         <p className="text-amber-700 dark:text-amber-400">
           O sistema está em modo homologação. As notas daqui são reais: ao encerrar os testes, as entradas feitas são
-          apagadas e as notas voltam sozinhas para Em análise.
+          apagadas e as notas voltam sozinhas para Para resolver.
         </p>
       )}
       {situacao.erro && !situacao.impedimento && (

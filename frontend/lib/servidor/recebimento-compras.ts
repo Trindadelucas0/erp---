@@ -21,11 +21,16 @@
  *   - atualiza o custo do produto pelo custo médio (valor do item + IPI, ST, frete e
  *     despesas, menos desconto).
  *
+ * Nem toda nota vira estoque: uso e consumo, equipamento da empresa e mercadoria que já tinha sido
+ * recebida antes só geram as contas a pagar (ver entradaSemEstoque).
+ *
  * Fica de fora (etapas do backend completo): fiscal/CFOP, crédito de impostos no custo,
  * CT-e e preço de venda.
  */
 import { conversaoDaNota, fatorDaLinha, normalizarUnidade, type ConversaoDaNota } from '@/lib/embalagem-compra'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { planoEhDespesa, planoEhSubgrupo, type PlanoCatalogo } from '@/lib/plano-financeiro'
+import { destinoDaNota, ROTULO_DESTINO, type DestinoDaNota } from '@/lib/servidor/destino-nota'
 import { areaDoTipo } from '@/lib/servidor/caminho-wms'
 import { movimentar } from '@/lib/servidor/estoque'
 import { controlaEndereco, moverSaldo } from '@/lib/servidor/estoque-enderecos'
@@ -217,6 +222,39 @@ export function lerXmlNfe(xml: string): NotaLida {
   }
 }
 
+type EmitenteDaNota = Record<'nome' | 'nomeFantasia' | 'ie' | 'im' | 'telefone' | 'cep' | 'logradouro' | 'numero' | 'complemento' | 'bairro' | 'cidade' | 'estado' | 'codigoIbge', string> & { simplesNacional: boolean }
+
+/** Dados do fornecedor que vêm no XML, para cadastrá-lo sem redigitar. */
+export function lerEmitente(xml: unknown): EmitenteDaNota {
+  const emitente = blocos(String(xml ?? ''), 'emit')[0] ?? ''
+  const endereco = blocos(emitente, 'enderEmit')[0] ?? ''
+  return {
+    nome: tag(emitente, 'xNome'),
+    nomeFantasia: tag(emitente, 'xFant'),
+    ie: tag(emitente, 'IE'),
+    im: tag(emitente, 'IM'),
+    telefone: soDigitos(tag(endereco, 'fone')),
+    cep: soDigitos(tag(endereco, 'CEP')),
+    logradouro: tag(endereco, 'xLgr'),
+    numero: tag(endereco, 'nro'),
+    complemento: tag(endereco, 'xCpl'),
+    bairro: tag(endereco, 'xBairro'),
+    cidade: tag(endereco, 'xMun'),
+    estado: tag(endereco, 'UF'),
+    codigoIbge: soDigitos(tag(endereco, 'cMun')),
+    simplesNacional: ['1', '2', '4'].includes(tag(emitente, 'CRT')),
+  }
+}
+
+/** Transportadora e volumes escritos na nota ('' e 0 = não informados). */
+export function lerTransporte(xml: unknown): { transportadora: string; volumes: number } {
+  const transporte = blocos(String(xml ?? ''), 'transp')[0] ?? ''
+  return {
+    transportadora: tag(blocos(transporte, 'transporta')[0] ?? '', 'xNome'),
+    volumes: blocos(transporte, 'vol').reduce((s, v) => s + (numero(tag(v, 'qVol')) || 0), 0),
+  }
+}
+
 // ─── Regras ──────────────────────────────────────────────────────────────────
 
 const itensDe = (r: Registro) => (r.itens as ItemRecebimento[] | undefined) ?? []
@@ -403,7 +441,7 @@ export function achadosDaNegociacao(banco: Banco, r: Registro): AchadoDaNegociac
  * Soma o recebido nos itens do pedido de compra e muda a situação: parcial ou recebido.
  * A contagem é em unidades de estoque; `qtdRecebida` fica na unidade da linha (caixas).
  */
-function baixarPedidoCompra(banco: Banco, r: Registro): string {
+function baixarPedidoCompra(banco: Banco, r: Registro, recebido: (i: ItemRecebimento) => number = (i) => Number(i.qtdContada) || 0): string {
   const pedido = colecao(banco, 'pedidosCompra').find((p) => p.id === r.pedidoCompraId)
   if (!pedido) return ''
   // Pedido cancelado depois de ligado à nota continua cancelado: a mercadoria entra sem dar baixa nele.
@@ -414,7 +452,7 @@ function baixarPedidoCompra(banco: Banco, r: Registro): string {
   }
   const foraDoPedido: string[] = []
   for (const item of itensDe(r)) {
-    let falta = Number(item.qtdContada) || 0
+    let falta = recebido(item)
     if (falta <= 0) continue
     const linhas = itensDoPedido(pedido).filter((p) => p.produtoId === item.produtoId)
     if (!linhas.length) {
@@ -441,7 +479,7 @@ function baixarPedidoCompra(banco: Banco, r: Registro): string {
   )
 }
 
-const hojeLocal = () => {
+export const hojeLocal = () => {
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
@@ -460,10 +498,41 @@ function dataValida(v: unknown): boolean {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === texto
 }
 
-/** O fornecedor declarou na nota "sem pagamento" (tPag 90) e não pôs duplicatas. */
-export function notaSemPagamento(r: Registro): boolean {
+/** O fornecedor escreveu na nota "sem pagamento" (tPag 90) e não pôs duplicatas. */
+export function declaradaSemPagamento(r: Registro): boolean {
   const pagamentos = (r.pagamentos as string[] | undefined) ?? []
   return pagamentos.length > 0 && pagamentos.every((p) => p === '90') && !((r.duplicatas as unknown[] | undefined) ?? []).length
+}
+
+/** Vale o que a nota declarou, a não ser que alguém tenha dito que há o que pagar. */
+export const notaSemPagamento = (r: Registro) => !r.pagamentoCombinado && declaradaSemPagamento(r)
+
+/** Abaixo disso, "sem pagamento" costuma ser brinde ou amostra e não vale a pergunta. */
+const VALOR_QUE_PEDE_CONFERENCIA = 500
+
+/** A nota diz "sem pagamento", mas tem valor alto: alguém confirma, para não esquecer uma conta. */
+export const pagamentoParaConferir = (r: Registro) =>
+  notaSemPagamento(r) && !r.recorrenciaFinanceiraId && !r.semPagamentoConfirmadoPor && (Number(r.valorTotal) || 0) >= VALOR_QUE_PEDE_CONFERENCIA
+
+export function exigirPagamentoConferido(r: Registro) {
+  if (pagamentoParaConferir(r)) throw new ErroRecebimentoCompra(`A NF ${r.numeroNota} diz "sem pagamento" e vale ${reais(Number(r.valorTotal) || 0)}. Confirme se não há nada a pagar antes de continuar.`, 409)
+}
+
+/** Resposta de quem conferiu a nota "sem pagamento": não há nada a pagar, ou há pagamento combinado. Pode ser corrigida até a nota sair do preparo. */
+export function confirmarPagamento(r: Registro, corpo: Record<string, unknown>, usuario: Registro) {
+  exigirStatus(r, ['vinculo'], 'conferir o pagamento')
+  if (!declaradaSemPagamento(r)) throw new ErroRecebimentoCompra('O pagamento desta nota já veio definido pelo fornecedor.', 409)
+  if (typeof corpo.haPagamento !== 'boolean') throw new ErroRecebimentoCompra('Diga se há ou não pagamento combinado com o fornecedor.')
+  if (corpo.haPagamento) {
+    r.pagamentoCombinado = true
+    r.semPagamentoConfirmadoPor = null
+    evento(r, 'pagamento', 'A nota diz "sem pagamento", mas há pagamento combinado: falta informar o vencimento.', usuario)
+  } else {
+    r.pagamentoCombinado = false
+    r.vencimentoInformado = null
+    r.semPagamentoConfirmadoPor = String(usuario.nome ?? '') || 'Sistema'
+    evento(r, 'pagamento', 'Confirmado: não há nada a pagar por esta nota.', usuario)
+  }
 }
 
 /**
@@ -571,11 +640,17 @@ function gerarContasAPagar(banco: Banco, r: Registro): { contas: Registro[]; fon
       : daNota
   const fornecedor = colecao(banco, 'fornecedores').find((f) => f.id === r.fornecedorId)
   const planoDaRecorrencia = recorrencia?.planoFinanceiroId ? colecao(banco, 'planosFinanceiros').find((p) => p.id === recorrencia.planoFinanceiroId) : undefined
+  const { destino } = destinoDaNota(r)
+  // Sem escolha de quem confirmou, vale o plano do cadastro do fornecedor, quando ele tem um só.
+  const planosDoFornecedor = (fornecedor?.planosFinanceirosIds as string[] | undefined) ?? []
+  const planoDaDespesa = r.planoFinanceiroId ?? (planosDoFornecedor.length === 1 ? planosDoFornecedor[0] : null)
   const planoCompras =
     planoDaRecorrencia ??
     (recorrencia
       ? undefined
-      : colecao(banco, 'planosFinanceiros').find((p) => /compra de mercadoria/i.test(String(p.nome ?? ''))) ?? colecao(banco, 'planosFinanceiros').find((p) => String(p.codigo ?? '') === '2.1.1'))
+      : destino !== 'revenda'
+        ? colecao(banco, 'planosFinanceiros').find((p) => p.id === planoDaDespesa && p.ativo !== false)
+        : colecao(banco, 'planosFinanceiros').find((p) => /compra de mercadoria/i.test(String(p.nome ?? ''))) ?? colecao(banco, 'planosFinanceiros').find((p) => String(p.codigo ?? '') === '2.1.1'))
   const descricaoRecorrencia = recorrencia ? String(recorrencia.descricao ?? '').trim() : ''
   const criadas: Registro[] = []
   let maior = contas.reduce((m, c) => Math.max(m, Number(String(c.codigo ?? '').replace(/\D/g, '')) || 0), 0)
@@ -619,6 +694,8 @@ function gerarContasAPagar(banco: Banco, r: Registro): { contas: Registro[]; fon
       parcelaId: null,
       observacao:
         `Gerada pela entrada da nota (entrada nº ${r.numero})${r.pedidoCompraNumero ? ` (pedido de compra nº ${r.pedidoCompraNumero})` : ''}.` +
+        (!recorrencia && destino !== 'revenda' ? ` ${ROTULO_DESTINO[destino]}: não entrou no estoque.` : '') +
+        (r.semEstoque === 'ja_recebida' ? ' Mercadoria já recebida antes: o estoque não foi alterado.' : '') +
         (recorrencia ? ` Despesa recorrente${descricaoRecorrencia ? ` (${descricaoRecorrencia})` : ''}: entrada automática, sem estoque.` : '') +
         (fonte === 'recorrencia'
           ? ' Vencimento pelo dia da recorrência.'
@@ -694,6 +771,66 @@ export function entradaPorRecorrencia(banco: Banco, r: Registro, usuario: Regist
     usuario
   )
   return true
+}
+
+/** Muda para que é a nota. Vale enquanto ela está em preparação. */
+export function definirDestino(r: Registro, destino: DestinoDaNota, usuario: Registro) {
+  exigirStatus(r, ['vinculo'], 'mudar para que é a nota')
+  r.destino = destino
+  r.aguardandoChegada = false
+  evento(r, 'destino', `Destino da nota: ${ROTULO_DESTINO[destino]}.`, usuario)
+}
+
+/**
+ * Conclui a nota sem contagem e sem mexer em estoque, custo ou guarda: só nascem as contas a pagar.
+ *   destino     = uso e consumo ou equipamento da empresa;
+ *   ja_recebida = mercadoria que já tinha sido recebida e contada antes de a nota chegar aqui.
+ */
+export function entradaSemEstoque(banco: Banco, r: Registro, motivo: 'destino' | 'ja_recebida', corpo: Record<string, unknown>, usuario: Registro) {
+  exigirStatus(r, ['vinculo'], 'concluir a nota sem contagem')
+  if (r.canceladaNaSefazEm) throw new ErroRecebimentoCompra(AVISO_CANCELADA_NA_SEFAZ, 409)
+  const { destino, confirmado } = destinoDaNota(r)
+  if (!confirmado) throw new ErroRecebimentoCompra('Confirme antes para que é esta nota.', 409)
+  if (motivo === 'destino' && destino === 'revenda') throw new ErroRecebimentoCompra('Mercadoria para revenda passa pela contagem: registre a chegada.', 409)
+  if (motivo === 'ja_recebida' && destino !== 'revenda') throw new ErroRecebimentoCompra('Só mercadoria para revenda passa por contagem. Use Confirmar recebimento.', 409)
+  if (!r.fornecedorId) throw new ErroRecebimentoCompra('Cadastre o fornecedor antes: a conta a pagar é dele.', 409)
+  exigirPagamentoConferido(r)
+  exigirVencimentos(banco, r)
+  const planoId = String(corpo.planoFinanceiroId ?? '').trim()
+  if (destino !== 'revenda' && planoId) {
+    const escolhido = colecao(banco, 'planosFinanceiros').find((p) => p.id === planoId && p.ativo !== false && planoEhDespesa(p as unknown as PlanoCatalogo) && planoEhSubgrupo(p as unknown as PlanoCatalogo))
+    if (!escolhido) throw new ErroRecebimentoCompra('Escolha um plano financeiro de despesa.')
+    r.planoFinanceiroId = planoId
+  }
+  r.status = 'concluido' satisfies StatusRecebimento
+  r.entradaEm = agora()
+  r.semEstoque = motivo
+  r.aguardandoChegada = false
+  r.requisicoesGuarda = []
+  r.semGuarda = []
+  r.custosAtualizados = []
+  // O pedido foi ligado sozinho e pode ser outro, ainda por chegar: só baixa se a pessoa disser que é ele.
+  // Item sem produto ou com a conversão por informar não tem quantidade certa para baixar.
+  const baixavel = (i: ItemRecebimento) => !!i.produtoId && !i.conversaoPendente
+  const foraDaBaixa = itensDe(r).filter((i) => !baixavel(i)).length
+  const vaiBaixar = motivo === 'ja_recebida' && corpo.baixarPedido === true && foraDaBaixa < itensDe(r).length
+  const avisoPedido = !r.pedidoCompraId
+    ? ''
+    : vaiBaixar
+      ? `${baixarPedidoCompra(banco, r, (i) => (baixavel(i) ? esperado(i) : 0))}${foraDaBaixa ? ` ${foraDaBaixa} item(ns) sem produto ou sem conversão não baixaram o pedido.` : ''}`
+      : `O pedido de compra nº ${r.pedidoCompraNumero} não recebeu baixa.`
+  const financeiro = gerarContasAPagar(banco, r)
+  r.contasAPagar = financeiro.contas.map((c) => ({ id: c.id, codigo: c.codigo, vencimento: c.vencimento, valor: c.valorTotal }))
+  r.fonteParcelas = financeiro.fonte
+  evento(
+    r,
+    'entrada',
+    (motivo === 'ja_recebida' ? 'Mercadoria já recebida e contada antes: o estoque não foi alterado.' : `${ROTULO_DESTINO[destino]}: recebimento confirmado, sem contagem e sem estoque.`) +
+      ` ${financeiro.contas.length} conta(s) a pagar criada(s).` +
+      (financeiro.contas.length && avisoDasParcelas(r) ? ` Atenção: ${avisoDasParcelas(r)}` : '') +
+      (avisoPedido ? ` ${avisoPedido}` : ''),
+    usuario
+  )
 }
 
 /** Nota que não é compra desta empresa: recusa com o motivo. Outro destinatário, só com confirmação. */
@@ -776,12 +913,16 @@ function exigirStatus(r: Registro, permitidos: StatusRecebimento[], acao: string
 const perguntaDaConversao = (item: ItemRecebimento, produto: Registro | undefined) =>
   `Item ${item.numeroItem} (${item.descricao}): a nota está em ${item.unidade} e o produto em ${produto?.unidade ?? 'UN'}. Informe quantos ${produto?.unidade ?? 'UN'} há em 1 ${item.unidade}.`
 
-/** Desfaz a ligação do item. A ligação lembrada também sai, senão a próxima nota erraria de novo. */
-export function desligarItem(banco: Banco, r: Registro, itemId: string, usuario: Registro) {
+/**
+ * Desfaz a ligação do item, aqui e onde a mesma resposta foi usada. A ligação lembrada também sai,
+ * senão a próxima nota erraria de novo. Devolve em quantos outros itens a ligação foi desfeita.
+ */
+export function desligarItem(banco: Banco, r: Registro, itemId: string, usuario: Registro): number {
   exigirStatus(r, ['vinculo'], 'desvincular o produto')
   const item = itensDe(r).find((i) => i.id === itemId)
   if (!item) throw new ErroRecebimentoCompra('Item não encontrado.', 404)
-  if (!item.produtoId) return
+  if (!item.produtoId) return 0
+  const antes: Resposta = { produtoId: item.produtoId, fator: item.fator }
   const produto = colecao(banco, 'produtos').find((p) => p.id === item.produtoId)
   const vinculos = colecao(banco, 'vinculosFornecedor')
   const lembrado = vinculoLembrado(banco, r.fornecedorCnpj, item.codigoFornecedor)
@@ -791,9 +932,11 @@ export function desligarItem(banco: Banco, r: Registro, itemId: string, usuario:
   item.conversaoPendente = false
   item.sugestaoProdutoId = null
   evento(r, 'desligar', `Item ${item.numeroItem} desligado de ${produto?.nomeVenda ?? 'um produto que não existe mais'}.`, usuario)
+  return repetirResposta(banco, r, item, antes, usuario)
 }
 
-export function ligarItem(banco: Banco, r: Registro, itemId: string, corpo: Record<string, unknown>, usuario: Registro) {
+/** Liga o item ao produto. Devolve em quantos outros itens parados do mesmo fornecedor a resposta foi repetida. */
+export function ligarItem(banco: Banco, r: Registro, itemId: string, corpo: Record<string, unknown>, usuario: Registro): number {
   exigirStatus(r, ['vinculo'], 'ligar o item')
   const item = itensDe(r).find((i) => i.id === itemId)
   if (!item) throw new ErroRecebimentoCompra('Item não encontrado.', 404)
@@ -807,6 +950,7 @@ export function ligarItem(banco: Banco, r: Registro, itemId: string, corpo: Reco
     if (conversao.confirmar) throw new ErroRecebimentoCompra(perguntaDaConversao(item, produto))
     fator = conversao.fator
   }
+  const antes: Resposta = { produtoId: item.produtoId, fator: item.fator }
   item.produtoId = produto.id
   item.fator = arred(fator)
   item.conversaoPendente = false
@@ -820,6 +964,38 @@ export function ligarItem(banco: Banco, r: Registro, itemId: string, corpo: Reco
     else vinculos.push({ id: novoId(), fornecedorCnpj: r.fornecedorCnpj, codigoFornecedor: item.codigoFornecedor, ...dados })
   }
   evento(r, 'ligar', `Item ${item.numeroItem} ligado a ${produto.nomeVenda ?? produto.sku} (1 ${item.unidade} = ${item.fator} ${produto.unidade ?? 'UN'}).`, usuario)
+  return repetirResposta(banco, r, item, antes, usuario)
+}
+
+type Resposta = Pick<ItemRecebimento, 'produtoId' | 'fator'>
+
+/**
+ * Mesmo código e mesma unidade deste fornecedor, em nota ainda em preparação: não se pergunta duas
+ * vezes. Correção também se repete: quem estava com a resposta anterior (`antes`) recebe a nova, senão
+ * o erro entraria no estoque pelas outras notas.
+ */
+function repetirResposta(banco: Banco, r: Registro, feito: ItemRecebimento, antes: Resposta, usuario: Registro): number {
+  if (!r.fornecedorCnpj || !feito.codigoFornecedor) return 0
+  const ligou = !!feito.produtoId
+  let repetidos = 0
+  for (const outra of colecao(banco, 'recebimentosCompra').filter((o) => o.status === 'vinculo' && o.fornecedorCnpj === r.fornecedorCnpj)) {
+    const iguais = itensDe(outra).filter(
+      (i) =>
+        i !== feito &&
+        i.codigoFornecedor === feito.codigoFornecedor &&
+        normalizarUnidade(i.unidade) === normalizarUnidade(feito.unidade) &&
+        !(i.produtoId === feito.produtoId && i.fator === feito.fator && !i.conversaoPendente) &&
+        ((ligou && (!i.produtoId || (i.produtoId === feito.produtoId && i.conversaoPendente === true))) ||
+          (!!i.produtoId && i.produtoId === antes.produtoId && i.fator === antes.fator))
+    )
+    for (const i of iguais) Object.assign(i, { produtoId: feito.produtoId, fator: feito.fator, conversaoPendente: false, sugestaoProdutoId: null })
+    if (iguais.length && outra !== r) {
+      if (!ligou) outra.aguardandoChegada = false
+      evento(outra, ligou ? 'ligar' : 'desligar', `${iguais.length} item(ns) ${ligou ? 'ligado(s)' : 'desligado(s)'} pela resposta dada na NF ${r.numeroNota}.`, usuario)
+    }
+    repetidos += iguais.length
+  }
+  return repetidos
 }
 
 export const AVISO_CANCELADA_NA_SEFAZ = 'O fornecedor cancelou esta nota na SEFAZ: ela não vale mais e não pode entrar no estoque. Recuse a nota e peça outra ao fornecedor.'
@@ -846,6 +1022,10 @@ export function travasDaLiberacao(r: Registro, banco?: Banco): string[] {
   if (!r.fornecedorId) {
     travas.push(`O fornecedor desta nota (${r.fornecedorNome}, CNPJ ${r.fornecedorCnpj || 'não informado'}) não está cadastrado. Cadastre em Fornecedores para continuar a entrada.`)
   }
+  const { destino, confirmado, motivo } = destinoDaNota(r)
+  if (!confirmado) travas.push(`Confirme para que é esta nota: pelo conteúdo (${motivo}), não parece mercadoria para revenda.`)
+  // Uso e consumo e equipamento não entram no estoque: não há produto para ligar.
+  if (destino !== 'revenda') return travas
   const soltos = itensDe(r).filter((i) => !i.produtoId)
   if (soltos.length) travas.push(`Falta ligar ${soltos.length} item(ns) a um produto: ${soltos.slice(0, 3).map((i) => i.descricao).join('; ')}.`)
   for (const item of itensDe(r).filter((i) => i.produtoId && i.conversaoPendente)) {
@@ -856,6 +1036,7 @@ export function travasDaLiberacao(r: Registro, banco?: Banco): string[] {
 
 export function liberar(r: Registro, usuario: Registro) {
   exigirStatus(r, ['vinculo'], 'liberar para a conferência')
+  if (destinoDaNota(r).confirmado && destinoDaNota(r).destino !== 'revenda') throw new ErroRecebimentoCompra('Esta nota não é de mercadoria para revenda: não passa por contagem. Use Confirmar recebimento.', 409)
   const travas = travasDaLiberacao(r)
   if (travas.length) throw new ErroRecebimentoCompra(travas[0])
   r.status = 'conferencia' satisfies StatusRecebimento
@@ -888,6 +1069,8 @@ function darEntrada(banco: Banco, r: Registro, usuario: Registro) {
   const area = areaDoTipo(banco, 'recebimento')
   const guardas: Registro[] = []
   const semGuarda: string[] = []
+  /** Decidido na primeira linha do produto: na segunda, o estoque de antes já inclui o que esta nota pôs. */
+  const ficaSemGuarda = new Map<unknown, boolean>()
   const custos: { produtoNome: string; de: number | null; para: number }[] = []
   const origem = `Entrada nº ${r.numero} (NF ${r.numeroNota})`
   for (const item of itensDe(r)) {
@@ -895,7 +1078,7 @@ function darEntrada(banco: Banco, r: Registro, usuario: Registro) {
     const produto = colecao(banco, 'produtos').find((p) => p.id === item.produtoId)
     if (!produto || qtd <= 0) continue
     const antes = Number(produto.estoque) || 0
-    const controlava = controlaEndereco(banco, produto.id)
+    if (!ficaSemGuarda.has(produto.id)) ficaSemGuarda.set(produto.id, antes > 0 && !controlaEndereco(banco, produto.id))
     // Custo médio pelo custo de aquisição da nota, na unidade de estoque.
     const custoDaNota = esperado(item) > 0 ? (Number(item.custoTotal) || Number(item.valorTotal) || 0) / esperado(item) : 0
     const custoAntes = Number(produto.precoCusto) || 0
@@ -919,8 +1102,9 @@ function darEntrada(banco: Banco, r: Registro, usuario: Registro) {
     if (produto.controlaEstoque === false) continue
     // Produto que tem estoque antigo sem endereço não ganha guarda: mexer só no que chegou
     // faria o saldo antigo aparecer como falta na separação.
-    if (!controlava && antes > 0) {
-      semGuarda.push(String(produto.nomeVenda ?? produto.sku ?? item.descricao))
+    if (ficaSemGuarda.get(produto.id)) {
+      const nome = String(produto.nomeVenda ?? produto.sku ?? item.descricao)
+      if (!semGuarda.includes(nome)) semGuarda.push(nome)
       continue
     }
     if (area) moverSaldo(banco, produto.id, area, qtd, `Entrada da compra (${origem})`, usuario, r.id)
@@ -1206,5 +1390,6 @@ export function cancelar(r: Registro, corpo: Record<string, unknown>, usuario: R
   const motivo = String(corpo.motivo ?? '').trim()
   if (motivo.length < 5) throw new ErroRecebimentoCompra('Escreva o motivo do cancelamento.')
   r.status = 'cancelado' satisfies StatusRecebimento
+  r.motivoCancelamento = motivo
   evento(r, 'cancelar', `Cancelado. Motivo: ${motivo}`, usuario)
 }

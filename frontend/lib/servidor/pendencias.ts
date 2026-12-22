@@ -9,6 +9,7 @@
 import { horasDeEsperaRestantes, normalizarParametrosVendas, retiradaVencida } from '@/lib/entrega-agendada'
 import { etapaDoPedido, modalidadeDoPedido, normalizarCodigo } from '@/lib/logistica'
 import { colecao, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { destinoDaNota } from '@/lib/servidor/destino-nota'
 import { idDoPedidoDeVenda, pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
 import { ajustesInventarioPendentes, configEnderecos, faltaDestino } from '@/lib/servidor/estoque-enderecos'
 import { planoCiclico } from '@/lib/servidor/wms-operacoes'
@@ -188,7 +189,7 @@ function compras(banco: Banco, hoje: string, itens: PendenciaDoServidor[]) {
       urgencia: 'fila',
       titulo: `NF ${r.numeroNota ?? ''} · ${String(r.fornecedorNome ?? '')}`.trim(),
       descricao: 'Contagem aceita com diferença: falta resolver com o fornecedor e marcar a pendência como resolvida.',
-      href: `/entrada-notas/${r.id}?aba=lancamento`,
+      href: `/entrada-notas/${r.id}`,
       setor: 'compras',
       telas: ['entrada-notas', 'pedidos-compra'],
     })
@@ -197,12 +198,14 @@ function compras(banco: Banco, hoje: string, itens: PendenciaDoServidor[]) {
 
 type RegraEntrada = { tipo: string; urgencia: ItemPendencia['urgencia']; descricao: string; setor: 'compras' | 'logistica' }
 /** Nota de compra parada: a contagem é da logística (Contagens de entrada); o resto é de compras (Entrada de Notas). */
-function regraDaEntrada(r: Record<string, unknown>): RegraEntrada | null {
+function regraDaEntrada(r: Registro): RegraEntrada | null {
   switch (String(r.status)) {
     case 'vinculo':
+      if (r.canceladaNaSefazEm) return { tipo: 'recebimento_liberar', urgencia: 'fila', setor: 'compras', descricao: 'O fornecedor cancelou esta nota: recuse-a para tirá-la da lista.' }
+      if (destinoDaNota(r).destino !== 'revenda') return { tipo: 'recebimento_liberar', urgencia: 'fila', setor: 'compras', descricao: 'Nota de compra para uso da empresa: resolva o que falta e confirme o recebimento.' }
       return r.aguardandoChegada
         ? { tipo: 'recebimento_liberar', urgencia: 'fila', setor: 'compras', descricao: 'Nota aguardando a chegada da mercadoria: quando chegar, libere para a contagem.' }
-        : { tipo: 'recebimento_liberar', urgencia: 'fila', setor: 'compras', descricao: 'Nota importada: ligue os itens aos produtos e libere para a contagem.' }
+        : { tipo: 'recebimento_liberar', urgencia: 'fila', setor: 'compras', descricao: 'Nota importada: resolva o que falta e registre a chegada da mercadoria.' }
     case 'conferencia':
       return r.contagemOk
         ? { tipo: 'recebimento_baixar', urgencia: 'hoje', setor: 'compras', descricao: 'A contagem bateu com a nota: dê a baixa para a mercadoria entrar no estoque.' }

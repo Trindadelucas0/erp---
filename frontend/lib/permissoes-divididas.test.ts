@@ -164,7 +164,15 @@ describe('permissões divididas', () => {
     expect(autorizarRota(perfil(tudo(['nota-manual'], ['nota-manual/edit'])), 'POST', ['notas-fiscais', 'manual'])).toMatch(/só para consulta/)
     expect(autorizarRota(p, 'POST', ['entrada-notas', 'r1', 'lancar'], {})).toBe('')
     expect(autorizarRota(p, 'POST', ['entrada-notas', 'r1', 'lancar'], { modo: 'consolidar' })).toMatch(/Dar entrada/)
-    expect(autorizarRota(p, 'POST', ['entrada-notas', 'r1', 'baixar-contagem'])).toMatch(/Dar entrada/)
+    // Concluir a nota gera contas a pagar, mesmo sem estoque; preparar a nota, não.
+    for (const acao of ['baixar-contagem', 'confirmar-recebimento', 'ja-recebida']) expect(autorizarRota(p, 'POST', ['entrada-notas', 'r1', acao])).toMatch(/Dar entrada/)
+    for (const rota of [['destinos'], ['r1', 'definir-destino'], ['r1', 'confirmar-pagamento']]) expect(autorizarRota(p, 'POST', ['entrada-notas', ...rota])).toBe('')
+    // Cadastrar pela nota pede a permissão do cadastro.
+    const comCadastros = perfil(tudo(['entrada-notas', 'fornecedores', 'produtos']))
+    for (const rota of [['cadastrar-fornecedores'], ['r1', 'criar-produto']]) {
+      expect(autorizarRota(p, 'POST', ['entrada-notas', ...rota])).not.toBe('')
+      expect(autorizarRota(comCadastros, 'POST', ['entrada-notas', ...rota])).toBe('')
+    }
   })
 
   it('Requisições: executar fica liberado para quem tem Separação', () => {

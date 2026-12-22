@@ -313,7 +313,9 @@ export function autorizarRota(perfil: PerfilAutorizacao, metodo: string, segment
   if (recurso === 'entrada-notas' && metodo !== 'GET') {
     const tela = segmentos[2] === 'auditar' || segmentos[2] === 'precificacao' ? 'auditoria-entradas' : 'entrada-notas'
     if (!temTela(perfil, [tela])) return 'Você não tem acesso a esta tela.'
-    return soConsulta(perfil, tela)
+    // Cadastrar pela nota pede a mesma permissão de cadastrar pela tela do cadastro.
+    const cadastro = segmentos[1] === 'cadastrar-fornecedores' ? 'fornecedores' : segmentos[2] === 'criar-produto' ? 'produtos' : ''
+    return soConsulta(perfil, tela) || (cadastro ? autorizarRota(perfil, 'POST', [cadastro]) : '')
   }
   // Requisições: criar, executar e trocar o responsável (Separação e Guardar também executam).
   if (recurso === 'requisicoes' && metodo !== 'GET') {
@@ -475,7 +477,7 @@ const SALARIOS_POR_RECURSO: Record<string, string> = {
   'configuracoes-rh': 'salarios/config-rh',
 }
 
-const ENTRADA_ANALISE = new Set(['analisar', 'vincular-item', 'desvincular-item', 'definir-pedido', 'definir-vencimentos', 'voltar-etapa', 'liberar-para-contagem'])
+const ENTRADA_ANALISE = new Set(['analisar', 'vincular-item', 'desvincular-item', 'definir-pedido', 'definir-vencimentos', 'voltar-etapa', 'liberar-para-contagem', 'definir-destino', 'confirmar-pagamento', 'criar-produto'])
 const ENTRADA_DIVERGENCIA = new Set(['resolver-divergencia', 'comprovante-devolucao', 'desistir-devolucao', 'voltar-para-contagem', 'resolver-pendencia'])
 
 /** Item da Entrada de Notas que cobre a gravação, ou ''. */
@@ -483,10 +485,11 @@ function detalheDaEntrada(segmentos: string[], corpo: Record<string, unknown>): 
   const [recurso, id, acao] = segmentos
   if (recurso === 'focus-nfe') return id === 'nfe-recebidas' && ['importar-xml', 'reprocessar-xmls', 'pendentes'].includes(acao ?? '') ? 'entrada-notas/importar' : ''
   if (recurso !== 'entrada-notas') return ''
-  if (id === 'vincular-fornecedores-pendentes' || id === 'vincular-ctes-pendentes') return 'entrada-notas/analisar'
+  if (['vincular-fornecedores-pendentes', 'vincular-ctes-pendentes', 'cadastrar-fornecedores', 'destinos'].includes(id ?? '')) return 'entrada-notas/analisar'
   if (!acao) return ''
   if (acao === 'lancar') return corpo.modo === 'consolidar' ? 'entrada-notas/dar-entrada' : 'entrada-notas/analisar'
-  if (acao === 'baixar-contagem') return 'entrada-notas/dar-entrada'
+  // Concluir a nota gera as contas a pagar, com ou sem estoque.
+  if (['baixar-contagem', 'confirmar-recebimento', 'ja-recebida'].includes(acao)) return 'entrada-notas/dar-entrada'
   if (acao === 'manifestar') return 'entrada-notas/recusar'
   if (ENTRADA_ANALISE.has(acao)) return 'entrada-notas/analisar'
   if (ENTRADA_DIVERGENCIA.has(acao)) return 'entrada-notas/divergencia'

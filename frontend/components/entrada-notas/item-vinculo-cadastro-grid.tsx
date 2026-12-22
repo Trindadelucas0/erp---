@@ -1,7 +1,6 @@
 'use client'
 
-import { useState, type ReactNode } from 'react'
-import { Loader2 } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
@@ -26,8 +25,6 @@ export type ItemVinculoCadastro = {
   conversaoPendente?: boolean
   /** Produto com o SKU igual ao código do fornecedor: palpite que espera confirmação */
   sugestaoProduto?: { id: string; nomeVenda: string; sku?: string | null } | null
-  /** Frete rateado no item (prévia após etapa Frete com destinatário) */
-  custoFreteRateado?: number | null
   produto: {
     id: string
     nomeVenda: string
@@ -37,9 +34,6 @@ export type ItemVinculoCadastro = {
     unidade?: string | null
   } | null
 }
-
-export const MSG_GRAVAR_CODIGO_ORIGINAL_SEM_FORNECEDOR =
-  'Não foi possível gravar o código original: o fornecedor da nota ainda não está vinculado. Use Cadastrar fornecedor no card acima e tente novamente.'
 
 function rotuloVinculoModo(modo: string | null): string | null {
   if (modo === 'barras') return 'código de barras'
@@ -106,16 +100,14 @@ type LinhaEspelhoProps = {
   rotulo: string
   valor: ReactNode
   valorClassName?: string
-  acao?: ReactNode
 }
 
-function LinhaEspelho({ rotulo, valor, valorClassName, acao }: LinhaEspelhoProps) {
+function LinhaEspelho({ rotulo, valor, valorClassName }: LinhaEspelhoProps) {
   return (
     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
       <dt className="font-medium text-foreground/80">{rotulo}</dt>
       <dd className={cn('font-mono', valorClassName)}>
         {valor}
-        {acao ? <span className="ml-1.5 inline-flex align-baseline">{acao}</span> : null}
       </dd>
     </div>
   )
@@ -130,18 +122,13 @@ type Props = {
   onInformarConversao?: () => void
   onConfirmarSugestao?: () => void
   onDesvincular?: () => void
-  onGravarCodigoOriginal?: () => void | Promise<void>
-  /** Após gravar com sucesso nesta sessão da tela */
-  codigoOriginalGravado?: boolean
   /**
-   * Entrada documental (uso/consumo): vínculo não obrigatório.
-   * Se false, oculta Conciliar produto.
+   * Nota que não entra no estoque: ligar o item não é obrigatório.
+   * Se false, oculta os botões de ligar.
    */
   permitirAcoesVinculo?: boolean
   /** Soften “Sem vínculo” quando documental e produto não exigido */
   vinculoNaoExigido?: boolean
-  /** Emitente/fornecedor da nota já vinculado no cadastro */
-  fornecedorVinculado?: boolean
 }
 
 export function ItemVinculoCadastroGrid({
@@ -152,18 +139,13 @@ export function ItemVinculoCadastroGrid({
   onInformarConversao,
   onConfirmarSugestao,
   onDesvincular,
-  onGravarCodigoOriginal,
-  codigoOriginalGravado = false,
   permitirAcoesVinculo = true,
   vinculoNaoExigido = false,
-  fornecedorVinculado = true,
 }: Props) {
-  const [gravandoCodigo, setGravandoCodigo] = useState(false)
-  const [erroGravarCodigo, setErroGravarCodigo] = useState<string | null>(null)
   const vinculado = Boolean(item.produtoId)
   const pendenteDocumental = !vinculado && vinculoNaoExigido
   const itensPorEmbalagem = item.itensPorEmbalagem ?? 1
-  const temMultiploCompra = itensPorEmbalagem > 1
+  const temMultiploCompra = itensPorEmbalagem !== 1
 
   const gtinNf = formatarGtin(item.gtin)
   const gtinSistema = vinculado ? formatarGtin(item.produto?.codigoBarras) : 'sem GTIN'
@@ -171,10 +153,7 @@ export function ItemVinculoCadastroGrid({
     vinculado && gtinNf !== 'sem GTIN' && gtinNf === gtinSistema
 
   const codOrigNf = formatarCodigoOriginal(item.codigoProduto)
-  const codOrigSistemaRaw =
-    item.codigoFornecedorVinculo?.trim() ||
-    (codigoOriginalGravado && item.codigoProduto ? item.codigoProduto.trim() : '')
-  const codOrigSistema = vinculado ? formatarCodigoOriginal(codOrigSistemaRaw) : '—'
+  const codOrigSistema = vinculado ? formatarCodigoOriginal(item.codigoFornecedorVinculo) : '—'
   const codOrigBate =
     vinculado &&
     codOrigNf !== '—' &&
@@ -191,22 +170,6 @@ export function ItemVinculoCadastroGrid({
       : item.valorUnitario
   const qtdEntrada =
     temMultiploCompra && item.qtdTotalUn != null ? item.qtdTotalUn : item.quantidade
-  const freteRateado =
-    item.custoFreteRateado != null && Number.isFinite(item.custoFreteRateado)
-      ? item.custoFreteRateado
-      : null
-  const fretePorUnd =
-    freteRateado != null &&
-    freteRateado > 0 &&
-    qtdEntrada != null &&
-    Number.isFinite(qtdEntrada) &&
-    qtdEntrada > 0
-      ? freteRateado / qtdEntrada
-      : null
-  const fretePorUndTexto =
-    fretePorUnd != null && fretePorUnd > 0
-      ? fretePorUnd.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
-      : null
   const qtdEntradaValorSistema = (
     <>
       <span>{formatarQtdUnit(qtdEntrada, precoUnitarioSistema)}</span>
@@ -217,16 +180,8 @@ export function ItemVinculoCadastroGrid({
       ) : null}
     </>
   )
-  const podeGravarOriginal =
-    vinculado &&
-    !finalizada &&
-    Boolean(item.codigoProduto?.trim()) &&
-    !codigoOriginalGravado &&
-    Boolean(onGravarCodigoOriginal)
-
   const rotuloVinculo = rotuloVinculoModo(item.vinculoModo)
   const unidadeNfTitulo = item.unidade?.trim() || null
-  const mostrarFrete = vinculado && fretePorUndTexto != null
 
   const estiloSistema = vinculado
     ? 'border-l-4 border-l-emerald-500 bg-emerald-50 dark:bg-emerald-950/30'
@@ -277,7 +232,7 @@ export function ItemVinculoCadastroGrid({
               pendenteDocumental ? 'text-muted-foreground' : 'text-destructive'
             )}
           >
-            {pendenteDocumental ? 'Vínculo não exigido (uso/consumo)' : 'Sem vínculo'}
+            {pendenteDocumental ? 'Não precisa: a nota não entra no estoque' : 'Sem vínculo'}
           </p>
         )}
       </div>
@@ -310,44 +265,6 @@ export function ItemVinculoCadastroGrid({
         valorClassName={cn(
           codOrigBate && 'font-semibold text-emerald-700 dark:text-emerald-300'
         )}
-        acao={
-          podeGravarOriginal ? (
-            <span className="inline-flex flex-col items-start gap-0.5">
-              <Button
-                type="button"
-                variant="link"
-                className="h-auto p-0 text-xs font-normal"
-                disabled={acao || gravandoCodigo}
-                aria-label={gravandoCodigo ? 'Gravando código original' : 'Gravar código original'}
-                onClick={async () => {
-                  if (!onGravarCodigoOriginal) return
-                  setErroGravarCodigo(null)
-                  if (!fornecedorVinculado) {
-                    setErroGravarCodigo(MSG_GRAVAR_CODIGO_ORIGINAL_SEM_FORNECEDOR)
-                    return
-                  }
-                  setGravandoCodigo(true)
-                  try {
-                    await onGravarCodigoOriginal()
-                  } finally {
-                    setGravandoCodigo(false)
-                  }
-                }}
-              >
-                {gravandoCodigo ? (
-                  <Loader2 className="size-3.5 animate-spin" aria-hidden />
-                ) : (
-                  'Gravar'
-                )}
-              </Button>
-              {erroGravarCodigo ? (
-                <span className="max-w-xs font-sans text-xs font-normal text-destructive">
-                  {erroGravarCodigo}
-                </span>
-              ) : null}
-            </span>
-          ) : undefined
-        }
       />
     )
   }
@@ -365,17 +282,6 @@ export function ItemVinculoCadastroGrid({
       />
     )
   }
-  function campoFreteSistema() {
-    if (!mostrarFrete) return null
-    return (
-      <LinhaEspelho
-        rotulo="Frete por und"
-        valor={fretePorUndTexto}
-        valorClassName="font-sans text-foreground"
-      />
-    )
-  }
-
   function rodapeSistema() {
     return (
       <div className="space-y-2">
@@ -386,7 +292,7 @@ export function ItemVinculoCadastroGrid({
         )}
 
         {item.criticaCadastro && !vinculoNaoExigido && (
-          <p className="text-xs text-destructive">Crítica de cadastro — concilie o produto</p>
+          <p className="text-xs text-destructive">Falta dizer qual é o produto da loja</p>
         )}
 
         {vinculado && !finalizada && item.conversaoPendente && (
@@ -406,14 +312,14 @@ export function ItemVinculoCadastroGrid({
         {!finalizada && permitirAcoesVinculo && (
           <div className="flex flex-wrap gap-1.5 pt-0.5">
             {!vinculado && item.sugestaoProduto && onConfirmarSugestao && (
-              <Button type="button" size="sm" disabled={acao} onClick={onConfirmarSugestao}>
+              <Button type="button" size="lg" disabled={acao} onClick={onConfirmarSugestao}>
                 É este produto
               </Button>
             )}
             {vinculado && onInformarConversao && (
               <Button
                 type="button"
-                size="sm"
+                size="lg"
                 variant={item.conversaoPendente ? 'default' : 'outline'}
                 disabled={acao}
                 onClick={onInformarConversao}
@@ -423,16 +329,16 @@ export function ItemVinculoCadastroGrid({
             )}
             <Button
               type="button"
-              size="sm"
+              size="lg"
               variant={vinculado || item.sugestaoProduto ? 'outline' : 'default'}
               disabled={acao}
               onClick={onAbrirBusca}
             >
-              {vinculado ? 'Trocar produto' : 'Conciliar produto'}
+              {vinculado ? 'Trocar produto' : 'Ligar produto'}
             </Button>
             {vinculado && onDesvincular && (
-              <Button type="button" size="sm" variant="outline" disabled={acao} onClick={onDesvincular}>
-                Desvincular
+              <Button type="button" size="lg" variant="outline" disabled={acao} onClick={onDesvincular}>
+                Desligar
               </Button>
             )}
           </div>
@@ -443,7 +349,7 @@ export function ItemVinculoCadastroGrid({
 
   return (
     <article className="overflow-hidden rounded-md border text-sm">
-      {/* Mobile: NF completo, depois SISTEMA (frete no final). */}
+      {/* Mobile: NF completo, depois SISTEMA. */}
       <div className="sm:hidden">
         <section
           className="min-w-0 space-y-2 border-b bg-muted/40 p-3"
@@ -465,13 +371,12 @@ export function ItemVinculoCadastroGrid({
             {campoBarrasSistema()}
             {campoOriginalSistema()}
             {campoQtdSistema()}
-            {campoFreteSistema()}
           </dl>
           {rodapeSistema()}
         </section>
       </div>
 
-      {/* Desktop: linhas pareadas — barras/original/qtd cara a cara; frete só à direita no fim. */}
+      {/* Desktop: linhas pareadas — barras/original/qtd cara a cara. */}
       <div className="hidden sm:grid sm:grid-cols-2 sm:grid-rows-[auto_auto_auto_auto_auto]">
         <section
           className="min-w-0 bg-muted/40 p-3 sm:row-span-5 sm:grid sm:grid-rows-subgrid sm:gap-y-1 sm:border-r"
@@ -494,7 +399,7 @@ export function ItemVinculoCadastroGrid({
           <div className="text-xs text-muted-foreground">{campoBarrasSistema()}</div>
           <div className="text-xs text-muted-foreground">{campoOriginalSistema()}</div>
           <div className="text-xs text-muted-foreground">{campoQtdSistema()}</div>
-          <div className="text-xs text-muted-foreground">{campoFreteSistema()}</div>
+          <div aria-hidden className="min-h-0" />
         </section>
       </div>
       <div className="hidden sm:grid sm:grid-cols-2">

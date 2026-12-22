@@ -7,7 +7,8 @@
  * que as telas pedem e o motor.
  *
  * Caminho da nota:
- *   em_analise ─(Liberar para contagem)→ aguardando_chegada ─(a mercadoria chegou)→ entrada_contagem
+ *   em_analise ─(resolver o que falta: lib/servidor/preparo-nota.ts)→ registrar a chegada → entrada_contagem
+ *   uso e consumo, equipamento e mercadoria já recebida antes → entrada_consolidada, só com as contas a pagar
  *   entrada_contagem: o sistema convoca quem conta (convocação ativa, como na separação de pedidos)
  *   contagem igual à nota → entrada_consolidada na hora (estoque, contas, custo, guarda)
  *   entrada_contagem_divergente → voltar para contagem, resolver com o fornecedor por contato
@@ -25,22 +26,29 @@ import {
   aceitarContagem,
   anexarComprovante,
   cancelar,
+  confirmarPagamento,
   concluirConferencia,
   achadosDaNegociacao,
+  definirDestino,
   definirVencimentos,
   desistirDevolucao,
   divergencias,
   exigirVencimentos,
   faltaVencimento,
   desligarItem,
+  entradaSemEstoque,
   esperado,
+  exigirPagamentoConferido,
   gravarContagem,
   importarNota,
+  lerTransporte,
   liberar,
   ligarFornecedor,
   ligarItem,
   ligarPedido,
+  declaradaSemPagamento,
   notaSemPagamento,
+  pagamentoParaConferir,
   avisoDasParcelas,
   parcelasDaNota,
   pedidosAbertosDoFornecedor,
@@ -49,6 +57,9 @@ import {
   travasDaLiberacao,
   type ItemRecebimento,
 } from '@/lib/servidor/recebimento-compras'
+import { destinoDaNota, ehDestino } from '@/lib/servidor/destino-nota'
+import { cadastrarFornecedoresDasNotas, confirmarDestinos, criarProdutoDoItem, filaDaNota, guardasAbertas, painelDeNotas, pendenciasDaNota } from '@/lib/servidor/preparo-nota'
+import { compararCodigoPlano, planoEhDespesa, planoEhSubgrupo, type PlanoCatalogo } from '@/lib/plano-financeiro'
 import { numeroRecebido } from '@/lib/numero-brasileiro'
 
 export type RespostaEntrada = {
@@ -82,12 +93,12 @@ const INDISPONIVEL: Record<string, string> = {
   'definir-cfop-entrada-cte': 'A conferência fiscal (CFOP de entrada) não está disponível nesta versão.',
   'definir-cfop-entrada-nota': 'A conferência fiscal (CFOP de entrada) não está disponível nesta versão.',
   'importar-fiscal-produto': 'A conferência fiscal não está disponível nesta versão.',
-  'finalidade-entrada': 'Nesta versão toda nota importada é de mercadoria para revenda.',
+  'finalidade-entrada': 'Escolha em “Para que é esta nota?”: revenda, uso e consumo ou equipamento da empresa.',
   'financeiro-documental': 'As contas a pagar saem das duplicatas da nota (ou da condição do pedido de compra) na entrada. O vencimento que faltar é informado no quadro “Vencimento das parcelas”; para mudar depois da entrada, edite o título em Contas a Pagar.',
   'definir-prazo': 'As contas a pagar saem das duplicatas da nota (ou da condição do pedido de compra) na entrada. O vencimento que faltar é informado no quadro “Vencimento das parcelas”; para mudar depois da entrada, edite o título em Contas a Pagar.',
   'liberar-criticas': 'Não há crítica para liberar com senha: a nota só anda com fornecedor cadastrado e itens ligados a produtos.',
   'cancelar-liberacao': 'Não há liberação de críticas nesta versão.',
-  'contato-fornecedor': 'A observação de contato não está disponível nesta versão. A diferença de contagem é resolvida na aba Lançamento.',
+  'contato-fornecedor': 'A observação de contato não está disponível nesta versão. A diferença de contagem é resolvida na aba Agora.',
   'aceitar-auditoria-chegada': 'A conferência de preço e nome na chegada não está disponível nesta versão.',
   'desbloquear-estoque': 'Não há estoque bloqueado: a diferença de contagem é resolvida com o fornecedor por contato ou com nota de devolução.',
   precificacao: 'A precificação pela nota de entrada não está disponível nesta versão. Ajuste o preço no cadastro do produto.',
@@ -143,7 +154,7 @@ function paraLista(banco: Banco, r: Registro) {
     nfeCompleta: true,
     temDanfe: false,
     danfeStatus: 'indisponivel',
-    finalidadeEntrada: 'revenda',
+    finalidadeEntrada: destinoDaNota(r).destino === 'revenda' ? 'revenda' : 'uso_consumo',
     contagemBaixada: false,
     contagemEmAndamento: !!sessaoAbertaDaNota(banco, r.id),
     contagemResponsavelNome: (r.contagemResponsavelNome as string) ?? null,
@@ -182,6 +193,8 @@ const produtoPorId = (banco: Banco, id: string | null) => (id ? colecao(banco, '
 
 function resultadoContagem(banco: Banco, r: Registro) {
   if (!['divergente', 'devolucao', 'concluido'].includes(String(r.status)) && !r.contagemOk) return null
+  // Concluída sem passar pela contagem: não há resultado, e zero contado pareceria diferença.
+  if (r.semEstoque || r.recorrenciaFinanceiraId) return null
   const porProduto = new Map<string, { esperada: number; contada: number; item: ItemRecebimento }>()
   for (const item of itensDe(r)) {
     const chave = item.produtoId ?? item.id
@@ -266,6 +279,7 @@ function ajudaParaLigar(banco: Banco, r: Registro, i: ItemRecebimento) {
 
 function paraDetalhe(banco: Banco, r: Registro) {
   const status = statusEntrada(r)
+  const destino = destinoDaNota(r)
   const fornecedor = colecao(banco, 'fornecedores').find((f) => f.id === r.fornecedorId)
   const mostrarContagem = ['divergente', 'devolucao', 'concluido'].includes(String(r.status)) || !!r.contagemOk
   const duplicatas = (r.duplicatas as { vencimento: string }[] | undefined) ?? []
@@ -295,7 +309,32 @@ function paraDetalhe(banco: Banco, r: Registro) {
     // Despesa recorrente casada com a nota: entrada automática, sem contagem e sem estoque.
     recorrenciaFinanceiraId: (r.recorrenciaFinanceiraId as string) ?? null,
     recorrenciaFinanceira: recorrencia ? { valor: Number(recorrencia.valor) || 0, diaVencimento: Number(recorrencia.diaVencimento) || 1, descricao: String(recorrencia.descricao ?? '') } : null,
-    finalidadeEntrada: 'revenda',
+    finalidadeEntrada: destino.destino === 'revenda' ? 'revenda' : 'uso_consumo',
+    // Preparo da nota (tela Entrada de Notas).
+    numeroNota: String(r.numeroNota ?? ''),
+    serie: String(r.serie ?? ''),
+    fila: filaDaNota(banco, r),
+    pendencias: pendenciasDaNota(banco, r),
+    destino: destino.destino,
+    destinoConfirmado: destino.confirmado,
+    destinoMotivo: destino.motivo,
+    canceladaNaSefaz: !!r.canceladaNaSefazEm,
+    pagamentoParaConferir: r.status === 'vinculo' && pagamentoParaConferir(r),
+    semPagamento: notaSemPagamento(r),
+    declaradaSemPagamento: declaradaSemPagamento(r),
+    avisoParcelas: avisoDasParcelas(r),
+    semEstoque: (r.semEstoque as string) ?? null,
+    guardasAbertas: guardasAbertas(banco, r),
+    pedidoCompraNumero: r.pedidoCompraNumero != null ? String(r.pedidoCompraNumero) : null,
+    ...lerTransporte(r.xml),
+    motivoCancelamento: r.status === 'cancelado' ? String(r.motivoCancelamento ?? '') : '',
+    planosDespesa:
+      r.status === 'vinculo' && destino.destino !== 'revenda'
+        ? colecao(banco, 'planosFinanceiros')
+            .filter((p) => p.ativo !== false && planoEhDespesa(p as unknown as PlanoCatalogo) && planoEhSubgrupo(p as unknown as PlanoCatalogo))
+            .map((p) => ({ id: p.id, codigo: String(p.codigo ?? ''), nome: String(p.nome ?? '') }))
+            .sort((a, b) => compararCodigoPlano(a.codigo, b.codigo))
+        : [],
     prazoPagamentoXml: duplicatas.length ? `${duplicatas.length} parcela(s): ${duplicatas.map((d) => d.vencimento.split('-').reverse().join('/') || 'sem vencimento').join(', ')}` : null,
     prazoPagamentoTexto: null,
     divergenciaDesfecho: null,
@@ -743,6 +782,7 @@ function liberarParaContagem(banco: Banco, r: Registro, usuario: Registro) {
   if (r.status !== 'vinculo') throw falha('Esta nota já foi liberada para contagem.', 409)
   const travas = travasDaLiberacao(r, banco)
   if (travas.length) throw falha(travas[0])
+  exigirPagamentoConferido(r)
   // Quem dá a entrada preenche o vencimento antes: na contagem, quem conta não tem como saber.
   exigirVencimentos(banco, r)
   liberar(r, usuario)
@@ -788,14 +828,14 @@ function voltarParaContagem(banco: Banco, r: Registro, usuario: Registro) {
 
 function baixarContagem(banco: Banco, r: Registro, corpo: Record<string, unknown>, usuario: Registro) {
   if (r.status === 'divergente' || r.status === 'devolucao') {
-    throw falha('A contagem ficou diferente da nota. Abra a nota e, na aba Lançamento, escolha como fica a diferença: resolver com o fornecedor ou nota de devolução.', 409)
+    throw falha('A contagem ficou diferente da nota. Abra a nota e, na aba Agora, escolha como fica a diferença: resolver com o fornecedor ou nota de devolução.', 409)
   }
   if (r.status !== 'conferencia' || !r.contagemOk) throw falha('A logística ainda não finalizou a contagem desta nota. A entrada só acontece depois da contagem.', 409)
   exigirSenha(usuario, corpo)
   concluirConferencia(banco, r, usuario)
 }
 
-function tratarNota(banco: Banco, metodo: string, segmentos: string[], corpo: Record<string, unknown>, usuario: Registro): RespostaEntrada {
+function tratarNota(banco: Banco, metodo: string, segmentos: string[], params: URLSearchParams, corpo: Record<string, unknown>, usuario: Registro): RespostaEntrada {
   const [, id, acao, extra, extra2] = segmentos
   if (id === 'vincular-fornecedores-pendentes' && metodo === 'POST') {
     let vinculadas = 0
@@ -807,6 +847,14 @@ function tratarNota(banco: Banco, metodo: string, segmentos: string[], corpo: Re
   }
   if (id === 'vincular-ctes-pendentes' && metodo === 'POST') {
     return { corpo: { vinculados: 0, importadosFocus: 0, analisados: 0, pendentes: 0, vinculosReparados: 0, ctesCanceladosTomador: 0 } }
+  }
+
+  if (id === 'cadastrar-fornecedores' && metodo === 'POST') return { corpo: cadastrarFornecedoresDasNotas(banco, corpo, usuario) }
+  if (id === 'destinos' && metodo === 'POST') return { corpo: confirmarDestinos(banco, corpo, usuario) }
+  if (id === 'painel' && metodo === 'GET') {
+    // Fornecedor cadastrado depois de a nota chegar: a lista já mostra a nota ligada a ele.
+    for (const x of notas(banco)) ligarFornecedor(banco, x, usuario)
+    return { corpo: painelDeNotas(banco, params) }
   }
 
   const r = notas(banco).find((x) => x.id === id)
@@ -822,15 +870,33 @@ function tratarNota(banco: Banco, metodo: string, segmentos: string[], corpo: Re
   if (acao && INDISPONIVEL[acao]) throw falha(INDISPONIVEL[acao])
   if (metodo !== 'POST') throw falha('Rota de entrada de notas não encontrada.', 404)
 
+  /** Itens de outras notas do mesmo fornecedor resolvidos pela mesma resposta. */
+  let itensRepetidos = 0
   switch (acao) {
     case 'analisar':
       break
+    case 'definir-destino':
+      if (!ehDestino(corpo.destino)) throw falha('Escolha revenda, uso e consumo ou equipamento da empresa.')
+      definirDestino(r, corpo.destino, usuario)
+      break
+    case 'confirmar-pagamento':
+      confirmarPagamento(r, corpo, usuario)
+      break
+    case 'confirmar-recebimento':
+      entradaSemEstoque(banco, r, 'destino', corpo, usuario)
+      break
+    case 'ja-recebida':
+      entradaSemEstoque(banco, r, 'ja_recebida', corpo, usuario)
+      break
+    case 'criar-produto':
+      itensRepetidos = criarProdutoDoItem(banco, r, corpo, usuario).repetidos
+      break
     case 'vincular-item':
-      ligarItem(banco, r, String(corpo.itemId ?? ''), { produtoId: corpo.produtoId, fator: corpo.itensPorEmbalagem ?? corpo.fator }, usuario)
+      itensRepetidos = ligarItem(banco, r, String(corpo.itemId ?? ''), { produtoId: corpo.produtoId, fator: corpo.itensPorEmbalagem ?? corpo.fator }, usuario)
       break
     case 'desvincular-item': {
       if (r.status !== 'vinculo') throw falha('Só dá para desvincular o produto enquanto a nota está em análise.', 409)
-      desligarItem(banco, r, String(corpo.itemId ?? ''), usuario)
+      itensRepetidos = desligarItem(banco, r, String(corpo.itemId ?? ''), usuario)
       r.aguardandoChegada = false
       break
     }
@@ -848,6 +914,8 @@ function tratarNota(banco: Banco, metodo: string, segmentos: string[], corpo: Re
       if (r.status !== 'vinculo') throw falha('Esta nota já saiu da análise.', 409)
       const travas = travasDaLiberacao(r, banco)
       if (travas.length) throw falha(travas[0])
+      if (destinoDaNota(r).destino !== 'revenda') throw falha('Esta nota não é de mercadoria para revenda: não passa por contagem. Use Confirmar recebimento.', 409)
+      exigirPagamentoConferido(r)
       exigirVencimentos(banco, r)
       r.aguardandoChegada = true
       r.updatedAt = agora()
@@ -895,6 +963,7 @@ function tratarNota(banco: Banco, metodo: string, segmentos: string[], corpo: Re
       throw falha('Ação não encontrada na entrada de notas.', 404)
   }
   void extra
+  if (itensRepetidos) return respostaDaNota(banco, r, { itensRepetidos })
   const contas = r.status === 'concluido' ? paraDetalhe(banco, r).contasPagar : []
   return respostaDaNota(banco, r, acao === 'baixar-contagem' || acao === 'lancar' || acao === 'resolver-divergencia' || acao === 'comprovante-devolucao' ? { contasPagarResumo: { gerados: contas.length, contas } } : {})
 }
@@ -920,7 +989,7 @@ function tratarNotasRecebidas(banco: Banco, metodo: string, segmentos: string[],
           ? `NF ${r.numeroNota} de ${r.fornecedorNome} importada e casada com a recorrência: entrada automática, sem contagem.` +
             (contasDaRecorrencia.length ? ` Conta a pagar criada: ${contasDaRecorrencia.map((c) => `${c.codigo} (vencimento ${c.vencimento.split('-').reverse().join('/')})`).join(', ')}.` : '')
           : `NF ${r.numeroNota} de ${r.fornecedorNome} importada.` +
-            (r.fornecedorId ? '' : ' O fornecedor não está cadastrado: cadastre em Fornecedores para continuar a entrada.') +
+            (r.fornecedorId ? '' : ' O fornecedor não está cadastrado: use Cadastrar fornecedores na lista de notas.') +
             (soltos ? ` ${soltos} item(ns) para ligar a um produto.` : ''),
         entradaAutomatica: !!r.entradaAutomatica,
         chaveNfe: r.chaveAcesso,
@@ -965,6 +1034,6 @@ export function tratarEntradaNotas(
 ): RespostaEntrada | null {
   if (segmentos[0] === 'focus-nfe') return tratarNotasRecebidas(banco, metodo, segmentos, params, corpo, usuario)
   if (segmentos[0] === 'contagens') return tratarContagens(banco, metodo, segmentos, corpo, usuario)
-  if (segmentos[0] === 'entrada-notas') return tratarNota(banco, metodo, segmentos, corpo, usuario)
+  if (segmentos[0] === 'entrada-notas') return tratarNota(banco, metodo, segmentos, params, corpo, usuario)
   return null
 }

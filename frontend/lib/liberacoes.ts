@@ -188,8 +188,8 @@ const META: Record<string, Meta> = {
     rotulosAcao: { edit: 'Importar, analisar, liberar e decidir notas' },
     detalhes: [
       acao('importar', 'Importar o XML da nota', undefined, 'edit'),
-      acao('analisar', 'Analisar e liberar para contagem', 'Ligar produto, pedido e fornecedor e mandar a nota para a contagem.', 'edit'),
-      acao('dar-entrada', 'Dar entrada no estoque', 'Põe a mercadoria no estoque e gera as contas a pagar.', 'edit'),
+      acao('analisar', 'Analisar e liberar para contagem', 'Ligar produto, pedido e fornecedor, dizer para que é a nota e registrar a chegada da mercadoria.', 'edit'),
+      acao('dar-entrada', 'Dar entrada no estoque', 'Põe a mercadoria no estoque ou conclui a nota sem estoque, e gera as contas a pagar.', 'edit'),
       acao('divergencia', 'Resolver divergência e devolução', 'Aceitar a diferença da contagem, devolver ao fornecedor ou voltar para contagem.', 'edit'),
       acao('recusar', 'Recusar a nota', 'Registrar que a mercadoria não será recebida.', 'edit'),
     ],

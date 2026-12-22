@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
+import { CriarProdutoDoItem, type ProdutoNovo } from '@/components/entrada-notas/criar-produto-do-item'
+import type { ItemDaNota } from '@/components/entrada-notas/tipos-da-nota'
 import { CampoBuscaLista } from '@/components/compartilhado/campo-busca-lista'
 import { Button } from '@/components/ui/button'
 import { InputPadrao } from '@/components/ui/input-padrao'
@@ -23,21 +25,9 @@ export type ProdutoBuscaConciliar = {
   fornecedores?: unknown
 }
 
-export type ItemNfConciliar = {
-  nItem: number
-  descricao: string | null
-  gtin: string | null
-  codigoProduto: string | null
-  unidade?: string | null
-  quantidade: number | null
-  valorUnitario: number | null
-  /** Conversão usada da última vez com este fornecedor */
-  conversaoLembrada?: { produtoId: string; fator: number } | null
-}
-
 type Props = {
   aberto: boolean
-  item: ItemNfConciliar | null
+  item: ItemDaNota | null
   fornecedorId?: string | null
   /** Abre direto na conversão deste produto (confirmar sugestão, alterar conversão) */
   produtoInicial?: ProdutoBuscaConciliar | null
@@ -53,6 +43,8 @@ type Props = {
   onBuscaMarcaChange: (valor: string) => void
   /** Sem conversão = mesma unidade: o servidor usa 1 (ou a lembrada) */
   onVincular: (produtoId: string, itensPorEmbalagem?: number) => void | Promise<void>
+  /** Cria o produto com os dados da nota e liga o item a ele */
+  onCriar: (produto: ProdutoNovo) => void
   onFechar: () => void
 }
 
@@ -90,7 +82,7 @@ function ConversaoDaEmbalagem({
   onConfirmar,
   onVoltar,
 }: {
-  item: ItemNfConciliar
+  item: ItemDaNota
   produto: ProdutoBuscaConciliar
   sugerido: number | null
   acao: boolean
@@ -140,10 +132,10 @@ function ConversaoDaEmbalagem({
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" size="sm" disabled={acao || !valido}>
+        <Button type="submit" size="lg" disabled={acao || !valido}>
           Confirmar produto e conversão
         </Button>
-        <Button type="button" size="sm" variant="outline" disabled={acao} onClick={onVoltar}>
+        <Button type="button" size="lg" variant="outline" disabled={acao} onClick={onVoltar}>
           Escolher outro produto
         </Button>
       </div>
@@ -169,6 +161,7 @@ export function ModalConciliarProduto({
   onBuscaProdutoChange,
   onBuscaMarcaChange,
   onVincular,
+  onCriar,
   onFechar,
 }: Props) {
   const produtoTrim = buscaProduto.trim()
@@ -176,9 +169,11 @@ export function ModalConciliarProduto({
   const temBusca = produtoTrim.length >= 2 || marcaTrim.length >= 2
   const campoProdutoRef = useRef<HTMLInputElement>(null)
   const [escolhido, setEscolhido] = useState<ProdutoBuscaConciliar | null>(produtoInicial ?? null)
+  const [criando, setCriando] = useState(false)
 
   useEffect(() => {
     setEscolhido(aberto ? produtoInicial ?? null : null)
+    setCriando(false)
   }, [aberto, produtoInicial])
 
   function escolher(produto: ProdutoBuscaConciliar) {
@@ -205,8 +200,8 @@ export function ModalConciliarProduto({
     <Modal
       aberto={aberto}
       aoFechar={onFechar}
-      titulo="Conciliar produto"
-      descricao="Palavras-chave; pode preencher um ou os dois campos."
+      titulo="Ligar item a um produto da loja"
+      descricao="Procure primeiro: se o produto já existe, ligar evita cadastro repetido."
       largura="4xl"
       alturaMinimaConteudo="md"
       manterPosicao
@@ -254,7 +249,9 @@ export function ModalConciliarProduto({
           </section>
         ) : null}
 
-        {item && escolhido ? (
+        {item && criando ? <CriarProdutoDoItem key={item.id} item={item} ocupado={acao} aoCriar={onCriar} aoVoltar={() => setCriando(false)} /> : null}
+
+        {item && escolhido && !criando ? (
           <ConversaoDaEmbalagem
             key={escolhido.id}
             item={item}
@@ -266,14 +263,14 @@ export function ModalConciliarProduto({
           />
         ) : null}
 
-        <div className={cn('grid gap-3 sm:grid-cols-2', escolhido && 'hidden')}>
+        <div className={cn('grid gap-3 sm:grid-cols-2', (escolhido || criando) && 'hidden')}>
           <CampoBuscaLista
             ref={campoProdutoRef}
             nomeCampo="conciliar-produto-q"
-            rotulo="Produto / código"
+            rotulo="Nome, código ou código de barras"
             value={buscaProduto}
             onChange={(e) => onBuscaProdutoChange(e.target.value)}
-            placeholder="Nome, SKU ou barras…"
+            placeholder="Ex.: argamassa ac3"
             className="h-10"
           />
           <CampoBuscaLista
@@ -292,7 +289,7 @@ export function ModalConciliarProduto({
           </p>
         ) : null}
 
-        <div className={cn('space-y-1', escolhido && 'hidden')}>
+        <div className={cn('space-y-1', (escolhido || criando) && 'hidden')}>
           {produtos.length > 0 ? (
             <div
               className={cn(
@@ -379,12 +376,13 @@ export function ModalConciliarProduto({
                   <span className="text-xs text-muted-foreground">{unidade || '—'}</span>
                   <Button
                     type="button"
-                    size="sm"
+                    size="lg"
                     className="self-start sm:justify-self-end"
+                    aria-label={`Ligar ao produto ${produto.nomeVenda}`}
                     disabled={acao}
                     onClick={() => escolher(produto)}
                   >
-                    Conciliar
+                    Ligar
                   </Button>
                 </li>
               )
@@ -393,7 +391,7 @@ export function ModalConciliarProduto({
               <li className="px-2 py-3 text-sm text-muted-foreground">
                 {!temBusca
                   ? 'Digite pelo menos 2 caracteres no produto ou na marca.'
-                  : 'Nenhum produto ainda — refine produto ou marca.'}
+                  : 'Nenhum produto encontrado. Tente com menos palavras antes de criar um novo.'}
               </li>
             )}
             {carregando && produtos.length === 0 && (
@@ -408,6 +406,14 @@ export function ModalConciliarProduto({
               <Loader2 className="size-3.5 animate-spin" aria-hidden />
               Atualizando lista…
             </p>
+          ) : null}
+          {temBusca && !carregando ? (
+            <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3 text-sm">
+              <span>Procurou e o produto não existe na loja?</span>
+              <Button type="button" size="lg" variant="outline" name="abrir-criar-produto" disabled={acao} onClick={() => setCriando(true)}>
+                Criar produto com os dados da nota
+              </Button>
+            </div>
           ) : null}
         </div>
       </div>

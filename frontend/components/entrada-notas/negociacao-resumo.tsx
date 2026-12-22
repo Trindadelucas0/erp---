@@ -64,7 +64,7 @@ const META_CATEGORIA: Record<
 > = {
   fora_pedido: {
     rotulo: 'Fora do pedido',
-    dica: 'Itens da NF sem correspondente no pedido selecionado. Troque o pedido ou libere críticas com senha.',
+    dica: 'Itens da NF sem correspondente no pedido selecionado. Confira se é o pedido certo.',
     Icon: PackageX,
   },
   fora_nota: {
@@ -74,22 +74,22 @@ const META_CATEGORIA: Record<
   },
   quantidade: {
     rotulo: 'Quantidade',
-    dica: 'Quantidade da NF diferente do pedido. Acima bloqueia; abaixo só avisa.',
+    dica: 'Quantidade da NF diferente do pedido. É um aviso: a entrada segue pela contagem.',
     Icon: Scale,
   },
   preco: {
     rotulo: 'Preço',
-    dica: 'Preço unitário da NF (na unidade de estoque) diferente do combinado no pedido. É um aviso: confira com o comprador antes de lançar.',
+    dica: 'Preço unitário da NF (na unidade de estoque) diferente do combinado no pedido. É um aviso: confira com o comprador antes da entrada.',
     Icon: Tag,
   },
   prazo: {
     rotulo: 'Prazo',
-    dica: 'Informe o prazo no card Pedido e prazo ou libere críticas.',
+    dica: 'Confira o prazo combinado no pedido.',
     Icon: ClipboardList,
   },
   pedido: {
     rotulo: 'Pedido',
-    dica: 'Selecione um pedido de compra aberto no card abaixo.',
+    dica: 'Escolha um pedido de compra aberto nesta aba.',
     Icon: ClipboardList,
   },
 }
@@ -422,14 +422,13 @@ export function NegociacaoResumo({ etapa }: Props) {
 
       {etapa.status === 'bloqueante' && (
         <p className="rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-          Resolva as divergências abaixo, troque o pedido no card <strong>Pedido e prazo</strong> ou
-          use <strong>Liberar críticas</strong> com senha de gerente.
+          Resolva as diferenças abaixo ou troque o pedido.
         </p>
       )}
 
       {etapa.status === 'ok' && (
         <p className="rounded-md border border-emerald-500/20 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-800">
-          NF alinhada ao pedido — pode avançar para Lançamento.
+          A nota está de acordo com o pedido.
         </p>
       )}
 

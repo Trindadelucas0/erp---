@@ -174,6 +174,18 @@ describe('recebimento de compras', () => {
     expect(r.semGuarda).toEqual(['Parafuso'])
   })
 
+  it('produto repetido em duas linhas da nota ganha guarda nas duas, mesmo sem área de recebimento', () => {
+    const b = banco({ enderecosWms: [{ id: 'e1', codigoCompleto: '01-01-01-1-001', status: 'ativo' }] })
+    const r = importarNota(b, XML, usuario)
+    ligarItem(b, r, itens(r)[1].id, { produtoId: 'p1', fator: '5' }, usuario)
+    definirVencimentos(b, r, { parcelas: [{ indice: 0, vencimento: '2026-12-31' }] }, usuario)
+    liberar(r, usuario)
+    contar(r, [40, 10])
+    concluirConferencia(b, r, usuario)
+    expect(r.semGuarda).toEqual([])
+    expect((b.requisicoes as Registro[]).reduce((t, q) => t + Number(q.quantidade), 0)).toBe(50)
+  })
+
   it('contagem diferente não entra no estoque: reconta ou aceita com motivo', () => {
     const b = banco()
     const r = ateConferencia(b)

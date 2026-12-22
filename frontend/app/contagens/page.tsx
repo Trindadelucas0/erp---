@@ -317,7 +317,7 @@ function ConteudoListaContagens() {
         <CardPadrao titulo="Liberadas, mas ainda não contáveis">
           <p className="mb-3 text-sm text-muted-foreground">
             Estas NFes estão em Liberadas p/ contagem, porém falta vincular o produto na Entrada
-            de Notas (aba Cadastro → Conciliar produto). Depois disso, volte aqui e atualize.
+            de Notas (aba Itens → Ligar produto). Depois disso, volte aqui e atualize.
           </p>
           <ul className="space-y-2 text-sm">
             {nfeSemVinculo.map((n) => (
@@ -330,7 +330,7 @@ function ConteudoListaContagens() {
                     {n.nomeEmitente || '—'} · NF {n.numero ?? '—'}
                   </span>
                   <Link
-                    href={`/entrada-notas/${n.id}?aba=cadastro`}
+                    href={`/entrada-notas/${n.id}?aba=itens`}
                     className="text-primary underline"
                   >
                     Abrir na Entrada
