@@ -45,7 +45,9 @@ export function atualizarPrecosDoOrcamento<T extends ItemParaReabrir>(
     const para = arred(atual)
     if (de === para) return item
     alteracoes.push({ descricao: item.descricao || item.codigo || 'Produto', de, para })
-    return { ...item, precoUnitario: para }
+    // O preço voltou a ser o do cadastro: não há mais diferença para a tabela (lib/descontos).
+    const { precoTabela: _tabela, ...resto } = item as T & { precoTabela?: unknown }
+    return { ...(resto as unknown as T), precoUnitario: para }
   })
   return { itens: novos, alteracoes }
 }

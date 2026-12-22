@@ -210,8 +210,9 @@ export function protegerCargoFixo(metodo: string, corpo: Record<string, unknown>
   if (!fixo) return ''
   if (metodo === 'DELETE') return `O cargo ${NOME_FIXO[fixo]} é fixo do sistema e não pode ser excluído.`
   if ('nome' in corpo) corpo.nome = existente!.nome
-  if (fixo === 'administrador' && corpo.acesso) {
-    corpo.acesso = { ...(corpo.acesso as object), administrador: true }
+  // Acesso vazio (null) também não tira o acesso total do Administrador.
+  if (fixo === 'administrador' && 'acesso' in corpo) {
+    corpo.acesso = { ...((corpo.acesso ?? existente!.acesso ?? {}) as object), administrador: true }
   }
   return ''
 }
@@ -430,11 +431,73 @@ export function trocarPropriaSenha(banco: Banco, pessoaId: string, senhaAtual: s
   pessoa.acesso = { ...((pessoa.acesso as Record<string, unknown> | undefined) ?? {}), senhaHash: hashSenha(senhaNova) }
   pessoa.updatedAt = new Date().toISOString()
   // Quem estava logado com a senha antiga em outro aparelho sai.
+  encerrarSessoesDaPessoa(banco, pessoaId, tokenAtual)
+  return { ok: true }
+}
+
+/** Encerra as sessões abertas da pessoa, menos a informada (a de quem está fazendo a troca). */
+export function encerrarSessoesDaPessoa(banco: Banco, pessoaId: string, manterToken: string | null = null): void {
   for (const [token, sessao] of Object.entries(banco.sessoes ?? {})) {
     const dono = typeof sessao === 'object' && sessao ? sessao.pessoaId : sessao
-    if (dono === pessoaId && token !== tokenAtual) delete banco.sessoes![token]
+    if (dono === pessoaId && token !== manterToken) delete banco.sessoes![token]
   }
-  return { ok: true }
+}
+
+/** Administrador que entra no sistema hoje e não tem data para sair. */
+function administradorEmVigor(cargos: Registro[], f: Registro): boolean {
+  if (!(f.acesso as AcessoPessoa | undefined)?.habilitado || f.ativo === false || f.dataDesligamento) return false
+  const cargo = cargos.find((c) => c.id === f.cargoId)
+  return acessoEfetivo(cargo as { acesso?: Partial<AcessoCargo> } | undefined, f as { acesso?: Partial<AcessoPessoa> }).administrador
+}
+
+/**
+ * Trava dos administradores ao gravar ou excluir funcionário e cargo. Devolve o motivo da recusa ou '':
+ *  - ninguém exclui nem inativa o próprio cadastro;
+ *  - quem não é Administrador não exclui, inativa, desliga nem troca o CPF (o login) de um Administrador;
+ *  - o sistema nunca fica sem nenhum Administrador com acesso.
+ */
+export function recusaPorAdministrador(
+  banco: Banco,
+  metodo: string,
+  segmentos: string[],
+  corpo: Record<string, unknown>,
+  autor: { id: string; ehAdmin: boolean }
+): string {
+  const [recurso, id, acao] = segmentos
+  if (metodo === 'GET' || !id || (recurso !== 'funcionarios' && recurso !== 'cargos')) return ''
+  if (acao && acao !== 'ativo') return ''
+  const existente = colecao(banco, recurso).find((r) => r.id === id)
+  if (!existente) return ''
+  const cargos = colecao(banco, 'cargos')
+  const funcionarios = colecao(banco, 'funcionarios')
+
+  let depois: Registro | null = null
+  if (metodo !== 'DELETE') {
+    if (acao === 'ativo') depois = { ...existente, ativo: corpo.ativo ?? corpo.active ?? existente.ativo === false }
+    else {
+      const acessoNovo = 'acesso' in corpo ? { ...((existente.acesso as object | undefined) ?? {}), ...((corpo.acesso as object | null) ?? { habilitado: false }) } : existente.acesso
+      depois = { ...existente, ...corpo, id: existente.id, acesso: acessoNovo }
+    }
+  }
+
+  if (recurso === 'funcionarios') {
+    const inativou = !depois || (depois.ativo === false && existente.ativo !== false)
+    if (id === autor.id && inativou) return `Você não pode ${depois ? 'inativar' : 'excluir'} o seu próprio cadastro.`
+    if (!autor.ehAdmin && administradorEmVigor(cargos, existente)) {
+      const mudouCpf = !!depois && digitos(depois.cpf) !== digitos(existente.cpf)
+      const desligou = !!depois && (depois.dataDesligamento || null) !== (existente.dataDesligamento || null)
+      if (inativou || mudouCpf || desligou) return 'Este cadastro é de um Administrador: só outro Administrador pode excluir, inativar, desligar ou trocar o CPF dele.'
+    }
+  }
+
+  const trocar = (lista: Registro[]) => lista.flatMap((r) => (r.id === id ? (depois ? [depois] : []) : [r]))
+  const cargosDepois = recurso === 'cargos' ? trocar(cargos) : cargos
+  const pessoasDepois = recurso === 'funcionarios' ? trocar(funcionarios) : funcionarios
+  const haviaAdmin = funcionarios.some((f) => administradorEmVigor(cargos, f))
+  if (haviaAdmin && !pessoasDepois.some((f) => administradorEmVigor(cargosDepois, f))) {
+    return 'Este é o último Administrador com acesso ao sistema. Dê acesso de Administrador a outra pessoa antes.'
+  }
+  return ''
 }
 
 export function montarPerfilPessoa(banco: Banco, f: Registro) {
@@ -495,6 +558,8 @@ export function listarComoUsuarios(banco: Banco) {
  */
 export function prepararAcessoDoCorpo(corpo: Record<string, unknown>, existente: Registro | undefined): string {
   const acessoAtual = (existente?.acesso as (AcessoPessoa & { senhaHash?: string | null }) | undefined) ?? null
+  // Acesso vazio (null) desliga o acesso, sem apagar a senha nem as exceções já gravadas.
+  if (corpo.acesso === null && acessoAtual) corpo.acesso = { habilitado: false }
   const recebido = (corpo.acesso as Partial<AcessoPessoa> | undefined) ?? null
   const senhaNova = typeof corpo.senhaNova === 'string' ? corpo.senhaNova : ''
   delete corpo.senhaNova

@@ -8,7 +8,13 @@
  *  - Acima do limite, alguém com limite maior libera com o próprio login e senha.
  */
 
-export type ItemComDesconto = { quantidade?: unknown; precoUnitario?: unknown; percentualDesconto?: unknown }
+export type ItemComDesconto = {
+  quantidade?: unknown
+  precoUnitario?: unknown
+  percentualDesconto?: unknown
+  /** Preço do cadastro (ou da promoção), gravado pelo servidor quando o item entra por menos do que ele. */
+  precoTabela?: unknown
+}
 export type OrcamentoComDesconto = { itens?: unknown; descontoTotal?: unknown }
 
 const numero = (v: unknown) => Number(v) || 0
@@ -21,8 +27,11 @@ export function descontoDoOrcamento(orcamento: OrcamentoComDesconto): number {
   let liquido = 0
   let maiorDoItem = 0
   for (const item of itens) {
-    const valor = numero(item.quantidade) * numero(item.precoUnitario)
-    const percentual = numero(item.percentualDesconto)
+    const preco = numero(item.precoUnitario)
+    // Item vendido abaixo da tabela: a diferença também é desconto.
+    const cheio = Math.max(preco, numero(item.precoTabela))
+    const valor = numero(item.quantidade) * cheio
+    const percentual = cheio > preco ? (1 - (preco * (1 - numero(item.percentualDesconto) / 100)) / cheio) * 100 : numero(item.percentualDesconto)
     bruto += valor
     liquido += valor * (1 - percentual / 100)
     if (valor > 0) maiorDoItem = Math.max(maiorDoItem, percentual)

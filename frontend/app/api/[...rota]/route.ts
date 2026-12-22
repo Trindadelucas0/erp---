@@ -165,12 +165,16 @@ import {
   listarComoUsuarios,
   montarPerfilPessoa,
   motivoBloqueio,
+  encerrarSessoesDaPessoa,
   prepararAcessoDoCorpo,
   protegerCargoFixo,
+  recusaPorAdministrador,
   senhaConfere,
   trocarPropriaSenha,
 } from '@/lib/servidor/acessos'
-import { alteraAcesso, autorizarRota, exigeConfirmacaoSenha, operaCaixa, type PerfilAutorizacao } from '@/lib/autorizacao'
+import { alteraAcesso, autorizarRota, exigeConfirmacaoSenha, operaCaixa, veCustoDoProduto, veFichaDeFuncionario, type PerfilAutorizacao } from '@/lib/autorizacao'
+import { impedimentoDaExclusao } from '@/lib/servidor/vinculos'
+import { marcarPrecoDeTabela, valorInvalidoDoOrcamento } from '@/lib/servidor/preco-orcamento'
 import { faltasFiscaisDaEmpresa, resumoDasFaltasFiscais } from '@/lib/empresa-dados-fiscais'
 import { pontoParaEntrarDaJornada } from '@/lib/rh/jornadas'
 import { MENSAGEM_AVISO_SEM_PONTO, MENSAGEM_BLOQUEIO_SEM_PONTO } from '@/lib/rh/ponto-para-entrar'
@@ -279,7 +283,7 @@ const COM_NUMERO = new Set(['orcamentos', 'pedidosVenda', 'pedidosCompra'])
 
 /** Campos controlados pelo fluxo (pagamento, nota, saída): o CRUD genérico não grava. */
 const CAMPOS_DE_FLUXO: Record<string, string[]> = {
-  orcamentos: ['status', 'pedidoVenda', 'descontoLiberado'],
+  orcamentos: ['status', 'pedidoVenda', 'descontoLiberado', 'tokenCliente', 'numero', 'total'],
   pedidosVenda: ['status', 'pagamento', 'notaFiscal', 'saidaEstoque', 'orcamentoId'],
   notasFiscais: ['status', 'numero', 'totais', 'itens'],
   devolucoesVenda: ['itens', 'total', 'notaFiscal'],
@@ -287,6 +291,23 @@ const CAMPOS_DE_FLUXO: Record<string, string[]> = {
 
 /** Coleções com fluxo próprio: o "cancelar"/"aprovar" genérico (que só troca a situação) não vale. */
 const SEM_ACAO_GENERICA = new Set(['pedidosVenda', 'orcamentos', 'devolucoesVenda', 'contasAPagar', 'contasAReceber', 'requisicoes', 'turnosCaixa'])
+
+/** Palavra depois do id que o CRUD genérico conhece, e em quais coleções. Qualquer outra é recusada. */
+function acaoConhecida(metodo: string, colecaoDoRecurso: string, acao: string): boolean {
+  if (metodo === 'DELETE') return false
+  if (acao === 'ativo') return !SEM_ACAO_GENERICA.has(colecaoDoRecurso)
+  if (acao === 'aprovacao') return colecaoDoRecurso === 'clientes'
+  // As de fluxo próprio seguem até travaDeFluxo, que explica por onde fazer.
+  if (acao === 'cancelar' || acao === 'aprovar') return colecaoDoRecurso === 'pedidosCompra' || SEM_ACAO_GENERICA.has(colecaoDoRecurso)
+  if (acao === 'enderecos-estoque') return colecaoDoRecurso === 'produtos' && metodo !== 'POST'
+  return false
+}
+
+/** Registro que só nasce pelo fluxo próprio: não se cria pelo CRUD genérico. */
+const CRIACAO_PELO_FLUXO: Record<string, string> = {
+  pedidosVenda: 'Pedido de venda nasce do orçamento finalizado ou recebido no caixa. Nada foi gravado.',
+  turnosCaixa: 'O turno do caixa se abre em Receber pagamento. Nada foi gravado.',
+}
 
 const NAO_IMPLEMENTADO ='Esta função ainda não está ligada no sistema (API local). Nada foi gravado.'
 
@@ -763,30 +784,43 @@ function documentoDoRegistro(r: Registro): string {
   return somenteDocumento(r.cpf) || somenteDocumento(r.cnpj)
 }
 
-/** GET /<entidade>/por-documento/:doc — mesma resposta que o backend original. */
-function consultarPorDocumento(banco: Banco, rotaAtual: string, documento: string) {
+/**
+ * GET /<entidade>/por-documento/:doc — mesma resposta que o backend original. A ficha só vai para
+ * quem abre a tela daquele cadastro; quem não abre recebe o nome e em quais cadastros a pessoa está.
+ */
+function consultarPorDocumento(banco: Banco, rotaAtual: string, documento: string, perfil: PerfilAutorizacao) {
+  const podeVer = (rota: string) =>
+    rota === 'funcionarios' ? veFichaDeFuncionario(perfil) : perfil.ehAdmin || perfil.paginas.includes(rota)
   const doc = somenteDocumento(documento)
   const resposta: Record<string, unknown> = { encontrado: false, pessoa: null, papeis: [] }
   if (!doc) return resposta
   const papeis: string[] = []
   let pessoa: Registro | undefined
   let pessoaDaPropriaEntidade: Registro | undefined
+  let fichaVisivel: Registro | undefined
+  let veTudo = true
   for (const entidade of ENTIDADES_PESSOA) {
     const achado = colecao(banco, entidade.colecao).find((r) => documentoDoRegistro(r) === doc)
     resposta[entidade.flag] = Boolean(achado)
     if (!achado) continue
     papeis.push(entidade.papel)
     pessoa ??= achado
+    if (podeVer(entidade.rota)) fichaVisivel ??= achado
+    else veTudo = false
     if (entidade.rota === rotaAtual) pessoaDaPropriaEntidade = achado
   }
   if (!pessoa) return resposta
+  const ficha = pessoaDaPropriaEntidade && podeVer(rotaAtual) ? pessoaDaPropriaEntidade : fichaVisivel
+  const resumo = pessoaDaPropriaEntidade ?? pessoa
   return {
     ...resposta,
     encontrado: true,
     papeis,
     // Já cadastrado nesta entidade → devolve o próprio registro (aviso de duplicidade).
-    // As contas bancárias vêm do cadastro único da pessoa.
-    pessoa: limpar(comContas(banco, pessoaDaPropriaEntidade ?? pessoa)),
+    // As contas bancárias vêm do cadastro único da pessoa: só para quem vê todos os cadastros dela.
+    pessoa: ficha
+      ? limpar(veTudo ? comContas(banco, ficha) : ficha)
+      : { id: resumo.id, nome: resumo.nome ?? resumo.razaoSocial ?? resumo.nomeFantasia ?? '' },
   }
 }
 
@@ -945,9 +979,16 @@ async function rotaEspecial(
     return json({ ok: true })
   }
   if (caminho === 'auth/verificar-senha') {
+    // Mesma trava do login: uma sessão aberta não serve para testar senhas sem limite.
+    const identificador = `confirmacao-de-senha:${usuario.id}`
+    const endereco = enderecoDaRequisicao(req.headers)
+    const espera = minutosDeEspera(identificador, endereco)
+    if (espera) return erro(`Muitas tentativas com a senha errada. Aguarde ${espera} ${espera === 1 ? 'minuto' : 'minutos'} e tente de novo.`, 429)
     if (!senhaConfere(usuario, String(corpo.senha ?? ''))) {
+      registrarFalhaDeLogin(identificador, endereco)
       return erro('Senha incorreta', 401)
     }
+    registrarLoginCerto(identificador, endereco)
     // Token de uso único para a próxima ação irreversível (cabeçalho X-Confirmacao-Senha).
     const confirmacao = emitirConfirmacao(String(usuario.id))
     return json({ ok: true, token: confirmacao.token, tokenConfirmacao: confirmacao.token, expiraEm: confirmacao.expiraEm, tokenReauth: novoId() })
@@ -1082,7 +1123,7 @@ async function rotaEspecial(
     ENTIDADES_PESSOA.some((e) => e.rota === segmentos[0])
   ) {
     const banco = await lerBanco()
-    return json(consultarPorDocumento(banco, segmentos[0], segmentos[2]))
+    return json(consultarPorDocumento(banco, segmentos[0], segmentos[2], perfilParaAutorizar(montarPerfilPessoa(banco, usuario))))
   }
 
   // Cadastro de pessoas: CPF/CNPJ com dígito verificador válido (a tela confere, o servidor garante).
@@ -1181,6 +1222,11 @@ async function rotaEspecial(
         if (!passaAComprometer) return { seguir: true }
         // Já comprometido e o valor não muda: nada novo a conferir.
         if (comprometia && !aprovar && !mudaValor) return { seguir: true }
+        // Gravar o pedido já como aprovado é aprovar: pede a mesma permissão do botão Aprovar.
+        if (!comprometia && !aprovar) {
+          const recusa = autorizarRota(perfilParaAutorizar(montarPerfilPessoa(banco, usuario)), 'POST', ['pedidos-compra', String(pedido.id), 'aprovar'])
+          if (recusa) return { erro: recusa, status: 403 }
+        }
         // Confere com o valor que vai ficar, calculado aqui pelos itens (no PUT, o corpo pode trazer itens novos).
         const comoFica = aprovar ? pedido : { ...pedido, ...corpo }
         const valorAntes = comprometia && !aprovar ? Number(pedido.totalLiquido) || Number(pedido.totalPedido) || 0 : 0
@@ -1650,6 +1696,10 @@ async function rotaEspecial(
         if (!link) return erro('Link de cartão não encontrado.', 404)
         if (oQue === 'cancelar') {
           if (!liberadoNoLink) return erro('Seu cargo não tem liberação para receber Pix e cartão no orçamento.', 403)
+          // Igual ao Pix: o vendedor cancela só o link que ele gerou.
+          if (!quemMexeNoPix(banco, usuario).noCaixa && link.criadoPorId && link.criadoPorId !== usuario.id) {
+            return erro('Só o caixa, o Administrador ou o vendedor que gerou este link pode cancelá-lo.', 403)
+          }
           const r = await cancelarLinkCartao(linkId, String(usuario.nome ?? ''), 'Cancelado na tela.')
           return json(r.corpo, r.status)
         }
@@ -1814,6 +1864,14 @@ async function rotaEspecial(
         const banco = await lerBanco()
         const o = colecao(banco, 'orcamentos').find((x) => x.id === id)
         if (!o) return erro('Orçamento não encontrado.', 404)
+        // Fora do caixa, o vendedor vê só os próprios orçamentos (a mesma regra da lista).
+        if (
+          !operaCaixa(perfilParaAutorizar(montarPerfilPessoa(banco, usuario))) &&
+          ehVendedorRestrito(banco, usuario, 'orcamentos') &&
+          String(o.vendedorId || o.criadoPor || '') !== usuario.id
+        ) {
+          return erro('Este orçamento é de outro vendedor.', 404)
+        }
         return json({ orcamento: orcamentoParaReceber(banco, o) })
       }
       if (metodo === 'POST') {
@@ -2336,17 +2394,33 @@ async function crud(
   req: NextRequest,
   recurso: Recurso,
   resto: string[],
-  corpo: Record<string, unknown>
+  corpo: Record<string, unknown>,
+  usuario: Registro
 ): Promise<NextResponse> {
   const metodo = req.method
   const [id, acao] = resto
+
+  // Caminho com palavra que o sistema não conhece: recusa, em vez de gravar o corpo (ou excluir) sem as travas.
+  if (metodo !== 'GET' && id && acao && (resto.length > 2 || !acaoConhecida(metodo, recurso.colecao, acao))) {
+    return erro(NAO_IMPLEMENTADO, metodo === 'POST' ? 501 : 404)
+  }
 
   // Contas bancárias e PIX da pessoa: guardadas uma vez por CPF/CNPJ (lib/servidor/contas-pessoa.ts).
   const temContas = COLECOES_COM_CONTAS.has(recurso.colecao)
   const contasEnviadas = temContas && 'dadosBancarios' in corpo ? corpo.dadosBancarios : undefined
   if (temContas) delete corpo.dadosBancarios
   // Pedido de venda sai sem o custo dos itens.
-  const paraTela = (banco: Banco, r: Registro) => (temContas ? comContas(banco, r) : recurso.colecao === 'pedidosVenda' ? pedidoSemCusto(r) : r)
+  // Produto sai com o custo só para quem abre uma tela que trabalha com ele.
+  let mostraCusto: boolean | null = null
+  const paraTela = (banco: Banco, r: Registro): Registro => {
+    if (temContas) return comContas(banco, r)
+    if (recurso.colecao === 'pedidosVenda') return pedidoSemCusto(r)
+    if (recurso.colecao !== 'produtos') return r
+    mostraCusto ??= veCustoDoProduto(perfilParaAutorizar(montarPerfilPessoa(banco, usuario)))
+    if (mostraCusto) return r
+    const { precoCusto: _custo, ultimoCustoCompra: _ultimo, ...semCusto } = r
+    return semCusto as Registro
+  }
 
   if (metodo === 'GET') {
     const banco = await lerBanco()
@@ -2416,7 +2490,16 @@ async function crud(
   const ehTitulo = COLECOES_DE_TITULO.has(recurso.colecao)
   if (ehTitulo && !acao) tirarCamposDoSistema(corpo)
 
+  // Orçamento: valor negativo ou desconto acima de 100% não existe na tela; aqui também não entra.
+  if (recurso.colecao === 'orcamentos' && !acao && metodo !== 'DELETE') {
+    const invalido = valorInvalidoDoOrcamento(corpo)
+    if (invalido) return erro(invalido, 400)
+  }
+
   if (metodo === 'POST' && !id) {
+    if (CRIACAO_PELO_FLUXO[recurso.colecao]) return erro(CRIACAO_PELO_FLUXO[recurso.colecao], 409)
+    // Situação, número e liberação de desconto são do sistema: o que vier no corpo não vale.
+    if (recurso.colecao === 'orcamentos') for (const campo of CAMPOS_DE_FLUXO.orcamentos) delete corpo[campo]
     const item = await alterarBanco((banco) => {
       const itens = colecao(banco, recurso.colecao)
       const agora = new Date().toISOString()
@@ -2435,6 +2518,7 @@ async function crud(
           novo.status = novo.status || 'em_aberto'
           novo.data = novo.data ?? hojeIso()
           garantirIdsDosItens(novo)
+          marcarPrecoDeTabela(banco, novo, null, hojeIso())
           aplicarCondicaoNoOrcamento(banco, novo)
           novo.total = totalOrcamento(novo)
         }
@@ -2527,6 +2611,8 @@ async function crud(
       if (indice < 0) return false
       const travado = travaDeFluxo(itens[indice], banco)
       if (travado) return { travado }
+      const emUso = impedimentoDaExclusao(banco, recurso.colecao, itens[indice])
+      if (emUso) return { travado: emUso }
       const [removido] = itens.splice(indice, 1)
       if (ehColecaoDePessoa(recurso.colecao)) removerPessoaSemPapel(banco, documentoDaPessoa(removido))
       return true
@@ -2567,8 +2653,12 @@ async function crud(
       if (corpo.motivo) item.motivoCancelamento = corpo.motivo
     } else if (acao === 'aprovar') {
       item.status = 'aprovado'
+    } else if (acao === 'enderecos-estoque') {
+      if (Array.isArray(corpo.enderecosEstoque)) item.enderecosEstoque = corpo.enderecosEstoque
     } else {
+      const itensAntes = recurso.colecao === 'orcamentos' ? item.itens : null
       Object.assign(item, corpo, { id: item.id })
+      if (recurso.colecao === 'orcamentos' && 'itens' in corpo) marcarPrecoDeTabela(banco, item, itensAntes, hojeIso())
     }
     // Cliente aprovado sozinho por ser pessoa física que virou pessoa jurídica: volta para a aprovação.
     if (recurso.colecao === 'clientes' && !acao && item.aprovacaoAutomatica && !ehPessoaFisica(item)) {
@@ -2827,6 +2917,9 @@ async function tratarRequisicao(req: NextRequest, contexto: { params: Promise<{ 
     if ('limites' in corpo) corpo.limites = normalizarLimites(corpo.limites)
     if ('escopo' in corpo) corpo.escopo = normalizarEscopo(corpo.escopo)
   }
+  // Administradores: ninguém se exclui, e o sistema nunca fica sem nenhum (lib/servidor/acessos).
+  const travaDoAdministrador = recusaPorAdministrador(banco, req.method, segmentos, corpo, { id: String(usuario.id), ehAdmin: perfil.ehAdmin && !viaAgente })
+  if (travaDoAdministrador) return erro(travaDoAdministrador, 409)
   // Pela chave do agente, mudança de acesso nunca passa — nem quando o cargo dele é Administrador.
   if ((!perfil.ehAdmin || viaAgente) && req.method !== 'GET') {
     const recurso = segmentos[0]
@@ -2885,7 +2978,12 @@ async function tratarRequisicao(req: NextRequest, contexto: { params: Promise<{ 
   if (caminho === 'auditoria' && req.method === 'GET') return json(await consultarAuditoria(req.nextUrl.searchParams))
   const alvo = req.method === 'GET' ? null : encontrarRecurso(segmentos)
   const antes = alvo ? estadoAnterior(banco, alvo.recurso.colecao, alvo.resto[0]) : null
+  // Senha trocada por outra pessoa, acesso desligado ou cadastro excluído: quem estava logado sai.
+  const encerraSessoes =
+    segmentos[0] === 'funcionarios' && !!segmentos[1] && segmentos.length === 2 &&
+    (req.method === 'DELETE' || (typeof corpo.senhaNova === 'string' && !!corpo.senhaNova) || corpo.acesso === null || (corpo.acesso as { habilitado?: boolean } | undefined)?.habilitado === false)
   const resposta = await rotear(req, caminho, segmentos, corpo, usuario)
+  if (encerraSessoes && req.method !== 'GET' && resposta.status < 400) await alterarBanco((b) => encerrarSessoesDaPessoa(b, segmentos[1], tokenDaRequisicao(req)))
   if (acaoIrreversivel && resposta.status < 400) gastarConfirmacao(tokenConfirmacao)
   if (req.method !== 'GET' && resposta.status < 400) {
     try {
@@ -3259,7 +3357,7 @@ async function rotear(
   if (especial) return especial
 
   const encontrado = encontrarRecurso(segmentos)
-  if (encontrado) return crud(req, encontrado.recurso, encontrado.resto, corpo)
+  if (encontrado) return crud(req, encontrado.recurso, encontrado.resto, corpo, usuario)
 
   // Rota sem implementação: leitura responde vazio (a tela abre); gravação avisa que nada foi salvo.
   if (req.method === 'GET') return json(vazio(segmentos))

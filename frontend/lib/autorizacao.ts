@@ -37,6 +37,8 @@ const PESSOAS_LEITURA = ['funcionarios', 'cargos', 'jornadas', 'controle-ponto',
 const TELAS_NOTAS = ['emissao-nf', 'nota-manual', 'apuracao-impostos']
 const TELAS_REQUISICOES = ['separacao', 'requisicoes', 'guardar-mercadorias']
 const TELAS_LOGISTICA = ['entregas', 'totem-retirada']
+const TELAS_CONTAS_BANCARIAS = ['contas', 'contas-a-pagar', 'contas-a-receber', 'fluxo-de-caixa', 'conciliacao-bancaria', 'movimentacoes-financeiras', 'extratos-bancarios']
+const TELAS_MOVIMENTO_FINANCEIRO = ['fluxo-de-caixa', 'movimentacoes-financeiras', 'extratos-bancarios']
 
 const REGRAS: Record<string, RegraRecurso> = {
   companies: { modulo: 'cadastros' },
@@ -47,14 +49,18 @@ const REGRAS: Record<string, RegraRecurso> = {
   'funcoes-logistica': { modulo: 'configuracoes' },
   'regras-convocacao': { modulo: 'configuracoes' },
   produtos: { modulo: 'produtos' },
-  orcamentos: { modulo: 'vendas' },
-  'pedidos-venda': { modulo: 'vendas' },
-  'devolucoes-venda': { modulo: 'vendas' },
+  // Leitura só para quem abre uma tela que usa o dado: orçamentos, pedidos, compras e contas não são de qualquer login.
+  orcamentos: { modulo: 'vendas', telasLer: ['orcamentos'] },
+  'pedidos-venda': { modulo: 'vendas', telasLer: ['pedidos-venda', 'orcamentos', 'devolucoes-venda', 'emissao-nf'] },
+  'devolucoes-venda': { modulo: 'vendas', telasLer: ['devolucoes-venda', 'confirmar-devolucao'] },
+  // Gravar é decidido antes, em ações com permissão própria (autorizarRota).
+  'receber-pagamento': { telasLer: ['receber-pagamento', 'orcamentos'] },
+  'turnos-caixa': { telasLer: ['receber-pagamento'] },
   // Consultas: tudo de um cliente / de um fornecedor (vendas, compras e financeiro juntos) — só quem tem a tela.
   'vida-cliente': { telasGravar: ['vida-cliente'], telasLer: ['vida-cliente'] },
   'vida-fornecedor': { telasGravar: ['vida-fornecedor'], telasLer: ['vida-fornecedor'] },
   'notas-fiscais': { telasGravar: TELAS_NOTAS, telasLer: TELAS_NOTAS },
-  'pedidos-compra': { modulo: 'compras' },
+  'pedidos-compra': { modulo: 'compras', telasLer: ['pedidos-compra'] },
   'sugestao-compras': { telasGravar: ['sugestao-compras'], telasLer: ['sugestao-compras'] },
   // Precificação: formar e gravar o preço de venda dos produtos — só quem tem a tela.
   precificacao: { telasGravar: ['precificacao'], telasLer: ['precificacao'] },
@@ -85,14 +91,16 @@ const REGRAS: Record<string, RegraRecurso> = {
   auditoria: { telasGravar: ['auditoria'], telasLer: ['auditoria'] },
   // Crédito do cliente: consulta de quem monta o orçamento ou recebe no caixa.
   'credito-cliente': { telasGravar: ['orcamentos', 'receber-pagamento'], telasLer: ['orcamentos', 'receber-pagamento'] },
-  contas: { modulo: 'financeiro' },
-  'contas-a-pagar': { modulo: 'financeiro' },
-  'contas-a-receber': { modulo: 'financeiro' },
+  contas: { modulo: 'financeiro', telasLer: TELAS_CONTAS_BANCARIAS },
+  'contas-a-pagar': { modulo: 'financeiro', telasLer: ['contas-a-pagar'] },
+  'contas-a-receber': { modulo: 'financeiro', telasLer: ['contas-a-receber'] },
+  'fluxo-de-caixa': { telasGravar: TELAS_MOVIMENTO_FINANCEIRO, telasLer: TELAS_MOVIMENTO_FINANCEIRO },
+  'movimentacoes-financeiras': { telasGravar: TELAS_MOVIMENTO_FINANCEIRO, telasLer: TELAS_MOVIMENTO_FINANCEIRO },
   // Conciliação: extrato do banco e movimentos da empresa — só quem tem a tela (gravar pede financeiro).
   'conciliacao-bancaria': { modulo: 'financeiro', telasLer: ['conciliacao-bancaria', 'extratos-bancarios'] },
   'planos-financeiros': { modulo: 'financeiro' },
   cfops: { modulo: 'financeiro' },
-  'recorrencias-financeiras': { modulo: 'financeiro' },
+  'recorrencias-financeiras': { modulo: 'financeiro', telasLer: ['configuracoes', 'contas', 'contas-a-pagar'] },
   // Configuração do recebimento: ler é livre (o caixa escolhe o cartão); gravar é do financeiro.
   adquirentes: { modulo: 'financeiro' },
   'cartoes-pagamento': { modulo: 'financeiro' },
@@ -169,12 +177,37 @@ export function operaCaixa(perfil: PerfilAutorizacao): boolean {
   )
 }
 
+/** Telas que trabalham com o preço de custo do produto. As outras leem o produto sem o custo. */
+const TELAS_COM_CUSTO = [
+  'produtos',
+  'pedidos-compra',
+  'sugestao-compras',
+  'entrada-notas',
+  'auditoria-entradas',
+  'precificacao',
+  'estoque',
+  'relatorio-estoque',
+  'nota-manual',
+  'configuracoes',
+]
+
+export function veCustoDoProduto(perfil: PerfilAutorizacao): boolean {
+  return perfil.ehAdmin || temTela(perfil, TELAS_COM_CUSTO)
+}
+
+/** Vê a ficha dos funcionários (a mesma regra do GET /funcionarios). */
+export function veFichaDeFuncionario(perfil: PerfilAutorizacao): boolean {
+  return perfil.ehAdmin || temTela(perfil, PESSOAS_LEITURA)
+}
+
 function acaoDoMetodo(metodo: string, segmentos: string[]): string {
   const acao = segmentos[2] ?? (segmentos[1] && !/^[0-9a-f-]{8,}$|^[a-z]+-\d+$/i.test(segmentos[1]) ? segmentos[1] : '')
   // Liberar a retirada vencida é decisão de supervisor (mesma permissão de aprovar).
   if (acao === 'aprovacao' || acao === 'aprovar' || acao === 'liberar-retirada') return 'approve'
   if (metodo === 'DELETE') return 'delete'
   if (metodo === 'POST' && !segmentos[1]) return 'create'
+  // Parcelar cria vários títulos de uma vez: é criar, não editar.
+  if (metodo === 'POST' && (segmentos[0] === 'contas-a-pagar' || segmentos[0] === 'contas-a-receber') && segmentos[1] === 'lote') return 'create'
   if (segmentos[0] === 'orcamentos' && (acao === 'finalizar' || acao === 'copiar')) return 'create'
   return 'edit'
 }
@@ -230,6 +263,22 @@ export function autorizarRota(perfil: PerfilAutorizacao, metodo: string, segment
   const detalheBloqueado = detalheDaRota(metodo, segmentos, corpo)
   if (detalheBloqueado && bloqueios.includes(detalheBloqueado)) {
     return `Seu acesso não permite esta ação (${rotuloLiberacao(detalheBloqueado)}).`
+  }
+  // Totem: o login do balcão alcança só a retirada; entregas, painel e confirmação são da tela Entregas.
+  if (recurso === 'logistica' && segmentos[1] !== 'retirada' && !temTela(perfil, ['entregas'])) {
+    return 'Sem acesso à tela Entregas e retiradas.'
+  }
+  // Créditos do fornecedor aparecem também no cadastro dele.
+  if (recurso === 'pedidos-compra' && segmentos[1] === 'creditos-fornecedor' && metodo === 'GET') {
+    return temTela(perfil, ['pedidos-compra', 'fornecedores']) ? '' : 'Você não tem acesso a estes dados.'
+  }
+  // Extrato do produto (kardex) mostra o custo de cada entrada: só na tela Estoque.
+  if (recurso === 'estoque' && segmentos[1] === 'kardex' && metodo === 'GET') {
+    return temTela(perfil, ['estoque']) ? '' : 'Você não tem acesso a estes dados.'
+  }
+  // A lista do caixa junta os orçamentos de todos os vendedores: é da tela Receber pagamento.
+  if (recurso === 'receber-pagamento' && metodo === 'GET' && (!segmentos[1] || segmentos[1] === 'a-receber') && !temTela(perfil, ['receber-pagamento'])) {
+    return 'Sem acesso à tela Receber pagamento.'
   }
   // Conciliação bancária: gravar é só de quem tem a tela (além da permissão de Financeiro).
   if (recurso === 'conciliacao-bancaria' && metodo !== 'GET' && segmentos[1] !== 'banco' && !temTela(perfil, ['conciliacao-bancaria'])) {
@@ -547,6 +596,8 @@ export function alteraAcesso(
     if (typeof corpo.senhaNova === 'string' && corpo.senhaNova) return true
     const novo = corpo.acesso as AcessoPessoaComparavel
     const atual = existente?.acesso as AcessoPessoaComparavel
+    // Mandar o acesso vazio também é tirar o acesso.
+    if ('acesso' in corpo && !novo && atual?.habilitado) return true
     if (!existente) return !!novo?.habilitado
     if ('cargoId' in corpo && (corpo.cargoId ?? null) !== (existente.cargoId ?? null)) return true
     if (novo) {
@@ -577,8 +628,8 @@ export function alteraAcesso(
       if (JSON.stringify(novo) !== JSON.stringify(escopoCompletoDoCargo(referencia as Parameters<typeof escopoCompletoDoCargo>[0]))) return true
     }
     const novo = corpo.acesso as AcessoCargoComparavel
-    if (!novo) return false
     const atual = existente?.acesso as AcessoCargoComparavel
+    if (!novo) return 'acesso' in corpo && !!atual && (!!atual.administrador || permitidasDoCargo(atual).length > 0)
     // Compara a lista do que é permitido (formato novo ou antigo, convertido).
     if (!existente) return !!novo.administrador || permitidasDoCargo(novo).length > 0
     return !!novo.administrador !== !!atual?.administrador || !mesmaLista(permitidasDoCargo(novo), permitidasDoCargo(atual))
