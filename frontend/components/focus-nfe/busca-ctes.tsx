@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { classesCampoLista } from '@/components/ui/classes-campo'
 
-type SituacaoCte = 'conferir' | 'aguardando' | 'lendo' | 'vinculado' | 'ignorado'
+type SituacaoCte = 'vencimento' | 'conferir' | 'aguardando' | 'lendo' | 'vinculado' | 'ignorado'
 
 type Cte = {
   id: string
@@ -21,6 +21,9 @@ type Cte = {
   situacao: SituacaoCte
   explicacao: string
   notas: { id: string; numero: string; fornecedorNome: string; frete: string }[]
+  /** Códigos das contas a pagar criadas. */
+  contas: string[]
+  custos: { nota: string; valor: number; noCusto: number; foraDoCusto: number; motivoFora: string }[]
 }
 
 type BuscaDeCtes = {
@@ -35,9 +38,12 @@ type BuscaDeCtes = {
   intervaloMinutos: number
   totais: Record<SituacaoCte, number>
   ctes: Cte[]
+  totalFobSemCte: number
+  fobSemCte: { id: string; numero: string; fornecedorNome: string; entradaEm: string }[]
 }
 
 const GRUPOS: { situacao: SituacaoCte; titulo: string }[] = [
+  { situacao: 'vencimento', titulo: 'Falta o vencimento para criar a conta a pagar' },
   { situacao: 'conferir', titulo: 'Para conferir' },
   { situacao: 'aguardando', titulo: 'Esperando a NF-e chegar' },
   { situacao: 'lendo', titulo: 'Esperando o arquivo do CT-e' },
@@ -56,6 +62,8 @@ export function BuscaDeCtes() {
   const [salvando, setSalvando] = useState(false)
   const [mensagem, setMensagem] = useState('')
   const [erro, setErro] = useState('')
+  const [vencimentos, setVencimentos] = useState<Record<string, string>>({})
+  const [lancando, setLancando] = useState('')
   const preenchido = useRef(false)
 
   const carregar = useCallback(async () => {
@@ -95,6 +103,21 @@ export function BuscaDeCtes() {
     }
   }
 
+  async function informarVencimento(cte: Cte) {
+    setErro('')
+    setMensagem('')
+    setLancando(cte.id)
+    try {
+      const { data } = await clienteHttp.post<BuscaDeCtes & { mensagem: string }>(`/focus-nfe/recebidas/ctes/${cte.id}/vencimento`, { vencimento: vencimentos[cte.id] ?? '' })
+      setDados(data)
+      setMensagem(data.mensagem)
+    } catch (e) {
+      setErro(extrairMensagemApi(e, 'Não foi possível criar a conta a pagar do frete.'))
+    } finally {
+      setLancando('')
+    }
+  }
+
   async function buscarAgora() {
     setErro('')
     setMensagem('')
@@ -110,11 +133,13 @@ export function BuscaDeCtes() {
   return (
     <CardPadrao
       titulo="Busca automática de CT-e (frete de compra)"
-      descricao="O sistema consulta sozinho os CT-e na Focus, separa os de frete pago pela empresa (FOB) e vincula cada um à NF-e pela chave."
+      descricao="O sistema consulta sozinho os CT-e na Focus, separa os de frete pago pela empresa (FOB), vincula cada um à NF-e pela chave e lança o frete no custo e no contas a pagar."
     >
       <div className="space-y-4">
         <p className="rounded-md bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-400">
-          Por enquanto só busca e vincula: <strong>não muda custo nem contas a pagar</strong>. No painel da Focus, o recebimento de
+          Com a busca ligada, depois da entrada da mercadoria o frete é <strong>lançado sozinho no custo dos produtos e no contas a
+          pagar</strong>, inclusive o de notas que já entraram, a partir da data abaixo. Se algum frete já foi lançado à mão, escolha
+          uma data depois dele para não duplicar. No painel da Focus, o recebimento de
           CT-e precisa estar ligado para o CNPJ; confira antes o preço, porque a Focus pode cobrar também pelos CT-e que ficam
           fora. A data inicial definida lá não pode ser mudada depois.
         </p>
@@ -189,6 +214,31 @@ export function BuscaDeCtes() {
                           (frete na nota: {n.frete})
                         </p>
                       ))}
+                      {c.contas.length > 0 && <p>Conta a pagar criada: {c.contas.join(', ')}</p>}
+                      {c.custos.map((x) => (
+                        <p key={x.nota}>
+                          Custo na NF {x.nota}: frete de {reais(x.valor)}, {reais(x.noCusto)} no custo médio
+                          {x.foraDoCusto > 0 ? ` e ${reais(x.foraDoCusto)} fora (${x.motivoFora})` : ''}.
+                        </p>
+                      ))}
+                      {c.situacao === 'vencimento' && (
+                        <div className="mt-2 flex flex-wrap items-end gap-2">
+                          <div className="space-y-1">
+                            <Label htmlFor={`vencimento-cte-${c.id}`}>Vencimento do CT-e {c.numero}</Label>
+                            <input
+                              id={`vencimento-cte-${c.id}`}
+                              name={`vencimento-cte-${c.numero}`}
+                              type="date"
+                              value={vencimentos[c.id] ?? ''}
+                              onChange={(e) => setVencimentos((v) => ({ ...v, [c.id]: e.target.value }))}
+                              className={classesCampoLista}
+                            />
+                          </div>
+                          <Button type="button" variant="outline" name={`criar-conta-cte-${c.numero}`} className="min-h-10" disabled={!vencimentos[c.id] || !!lancando} onClick={() => void informarVencimento(c)}>
+                            {lancando === c.id ? 'Criando…' : 'Criar conta a pagar'}
+                          </Button>
+                        </div>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -196,6 +246,23 @@ export function BuscaDeCtes() {
               </details>
             )
           })}
+        {dados && dados.totalFobSemCte > 0 && (
+          <details className="rounded-md border border-border px-3 py-2 text-sm">
+            <summary className="cursor-pointer py-1 font-medium">Notas FOB que entraram sem CT-e: {dados.totalFobSemCte}</summary>
+            <p className="text-muted-foreground">O frete destas notas ainda não está no custo. Se o CT-e chegar depois, ele é lançado sozinho.</p>
+            <ul className="divide-y divide-border">
+              {dados.fobSemCte.map((n) => (
+                <li key={n.id}>
+                  <a href={`/entrada-notas/${n.id}`} className="inline-flex min-h-8 items-center underline">
+                    NF {n.numero} · {n.fornecedorNome}
+                  </a>{' '}
+                  (entrou em {dia(n.entradaEm)})
+                </li>
+              ))}
+            </ul>
+            {dados.fobSemCte.length < dados.totalFobSemCte && <p className="py-1 text-muted-foreground">Mostrando as {dados.fobSemCte.length} mais recentes.</p>}
+          </details>
+        )}
       </div>
     </CardPadrao>
   )

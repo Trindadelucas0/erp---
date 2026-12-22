@@ -115,6 +115,10 @@ export function aplicarEncerramento(atual: Banco, inicio: Banco, quem: string, a
   // Custo mudado por entrada de nota do teste volta ao da cópia; custo editado à mão no cadastro fica.
   const movimentosDeAntes = new Set(lista(inicio, 'movimentosEstoque').map((m) => m?.id))
   const compradosNoTeste = new Set(lista(atual, 'movimentosEstoque').filter((m) => m?.tipoMovimento === 'compra' && !movimentosDeAntes.has(m.id)).map((m) => m.produtoId))
+  // Frete de CT-e lançado no teste sobre compra de antes dele também mudou o custo.
+  const fretes = (banco: Banco) => lista(banco, 'recebimentosCompra').flatMap((r) => ((r?.fretes as { cteId: string; produtoIds?: string[] }[] | undefined) ?? []).map((f) => ({ marca: `${r.id}|${f.cteId}`, produtoIds: f.produtoIds ?? [] })))
+  const fretesDeAntes = new Set(fretes(inicio).map((f) => f.marca))
+  for (const f of fretes(atual)) if (!fretesDeAntes.has(f.marca)) for (const id of f.produtoIds) compradosNoTeste.add(id)
   for (const chave of Object.keys(LISTAS_QUE_VOLTAM)) {
     if (chave in inicio) atual[chave] = inicio[chave]
     else delete atual[chave]

@@ -17,12 +17,12 @@ const chaveNfe = (n: number, emitente = FORNECEDOR) => `352612${emitente}55001${
 const chaveCte = (n: number) => `352612${TRANSPORTADORA}57001${String(n).padStart(9, '0')}1000012345`.slice(0, 44)
 
 const DEST = '<toma3><toma>3</toma></toma3>'
-const xmlCte = (n: number, e: { toma?: string; notas?: string[]; tipo?: string } = {}) => `<?xml version="1.0"?><cteProc><CTe><infCte Id="CTe${chaveCte(n)}" versao="4.00">
+const xmlCte = (n: number, e: { toma?: string; notas?: string[]; tipo?: string; dup?: [string, string][] } = {}) => `<?xml version="1.0"?><cteProc><CTe><infCte Id="CTe${chaveCte(n)}" versao="4.00">
 <ide><mod>57</mod><nCT>${n}</nCT><dhEmi>2026-12-11T10:00:00-03:00</dhEmi><tpCTe>${e.tipo ?? '0'}</tpCTe>${e.toma ?? DEST}</ide>
 <emit><CNPJ>${TRANSPORTADORA}</CNPJ><xNome>Rápido &amp; Cia</xNome></emit>
 <rem><CNPJ>${FORNECEDOR}</CNPJ><xNome>Cimentos</xNome></rem><dest><CNPJ>${CNPJ}</CNPJ><xNome>Empresa</xNome></dest>
 <vPrest><vTPrest>150.00</vTPrest><vRec>140.00</vRec></vPrest>
-<infCTeNorm><infDoc>${(e.notas ?? [chaveNfe(1)]).map((c) => `<infNFe><chave>${c}</chave></infNFe>`).join('')}</infDoc></infCTeNorm></infCte></CTe></cteProc>`
+<infCTeNorm><infDoc>${(e.notas ?? [chaveNfe(1)]).map((c) => `<infNFe><chave>${c}</chave></infNFe>`).join('')}</infDoc>${e.dup ? `<cobr>${e.dup.map(([d, v]) => `<dup><dVenc>${d}</dVenc><vDup>${v}</vDup></dup>`).join('')}</cobr>` : ''}</infCTeNorm></infCte></CTe></cteProc>`
 
 const nota = (n: number, modFrete: string, extra: Linha = {}) => ({
   id: `nf${n}`, numero: n, numeroNota: String(n), chaveAcesso: chaveNfe(n), status: 'vinculo', fornecedorNome: 'Cimentos',
@@ -33,6 +33,7 @@ const pastaOriginal = process.cwd()
 let pasta = ''
 let api: { GET: Rota; POST: Rota }
 let motor: typeof import('./focus-ctes-recebidos')
+let frete: typeof import('./frete-cte')
 const db = () => path.join(pasta, 'dados', 'db.json')
 const banco = () => JSON.parse(readFileSync(db(), 'utf8')) as Linha
 const salvarBanco = (b: Linha) => writeFileSync(db(), JSON.stringify(b))
@@ -102,6 +103,7 @@ beforeAll(async () => {
   process.chdir(pasta)
   api = (await import('@/app/api/[...rota]/route')) as unknown as typeof api
   motor = await import('./focus-ctes-recebidos')
+  frete = await import('./frete-cte')
 }, 120_000)
 afterAll(() => {
   process.chdir(pastaOriginal)
@@ -119,25 +121,25 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('leitura do XML do CT-e', () => {
   it('lê transportadora, valores, notas e quem paga em cada forma de tomador', () => {
-    const lido = motor.lerXmlCte(xmlCte(7, { notas: [chaveNfe(1), chaveNfe(2), chaveNfe(1)] }))
+    const lido = frete.lerXmlCte(xmlCte(7, { notas: [chaveNfe(1), chaveNfe(2), chaveNfe(1)] }))
     expect(lido).toMatchObject({ chave: chaveCte(7), numero: '7', transportadoraNome: 'Rápido & Cia', transportadoraCnpj: TRANSPORTADORA, valorPrestacao: 150, valorReceber: 140, tomadorDocumento: CNPJ })
     expect(lido!.chavesNfe).toEqual([chaveNfe(1), chaveNfe(2)])
-    const pagador = (toma: string) => motor.lerXmlCte(xmlCte(1, { toma }))!.tomadorDocumento
+    const pagador = (toma: string) => frete.lerXmlCte(xmlCte(1, { toma }))!.tomadorDocumento
     expect(pagador('<toma3><toma>0</toma></toma3>')).toBe(FORNECEDOR)
     expect(pagador('<toma03><toma>3</toma></toma03>')).toBe(CNPJ)
     expect(pagador('<toma4><toma>4</toma><CNPJ>55666777000188</CNPJ></toma4>')).toBe('55666777000188')
     expect(pagador('<toma3><toma>1</toma></toma3>')).toBe('')
-    expect(motor.lerXmlCte('<nfeProc/>')).toBeNull()
+    expect(frete.lerXmlCte('<nfeProc/>')).toBeNull()
   })
 
   it('CT-e simplificado: tomador e chaves em outro lugar do arquivo', () => {
     const xml = `<CTeSimp><infCte Id="CTe${chaveCte(9)}"><ide><nCT>9</nCT><tpCTe>5</tpCTe></ide><emit><CNPJ>${TRANSPORTADORA}</CNPJ><xNome>T</xNome></emit><toma><toma>4</toma><indIEToma>1</indIEToma><CNPJ>${CNPJ}</CNPJ></toma><det nItem="1"><infNFe><chNFe>${chaveNfe(1)}</chNFe></infNFe></det><total><vTPrest>90.00</vTPrest><vTRec>80.00</vTRec></total></infCte></CTeSimp>`
-    expect(motor.lerXmlCte(xml)).toMatchObject({ tomadorDocumento: CNPJ, chavesNfe: [chaveNfe(1)], valorPrestacao: 90, valorReceber: 80 })
+    expect(frete.lerXmlCte(xml)).toMatchObject({ tomadorDocumento: CNPJ, chavesNfe: [chaveNfe(1)], valorPrestacao: 90, valorReceber: 80 })
   })
 })
 
 describe('busca de CT-e e vínculo com a NF-e', () => {
-  it('frete FOB: vincula sozinho pela chave, só consultando, sem mexer em custo nem contas a pagar', async () => {
+  it('frete FOB: vincula sozinho pela chave, só consultando; antes da entrada nada é lançado', async () => {
     gravar(LIGADA, [nota(1, '1')])
     naLista(1)
     await motor.buscarCtesSeChegouAHora()
@@ -282,5 +284,200 @@ describe('configuração e acesso', () => {
     expect((await chamar('POST', `${CAMINHO}/buscar`, {}, 'tk-comp')).status).toBe(403)
     expect(JSON.stringify(await tela())).not.toContain(TOKEN)
     expect(chamadas).toHaveLength(0)
+  })
+})
+
+describe('frete no custo e no contas a pagar', () => {
+  const DUP: [string, string][] = [['2027-01-15', '140.00']]
+  const item = (id: string, produtoId: string, qtd: number, valor: number, extra: Linha = {}) => ({ id, numeroItem: 1, descricao: id, produtoId, quantidade: qtd, fator: 1, qtdContada: qtd, valorTotal: valor, custoTotal: valor, ...extra })
+  const entrada = (n: number, itens: Linha[], extra: Linha = {}) => nota(n, '1', { status: 'concluido', entradaEm: '2026-12-12T12:00:00.000Z', destino: 'revenda', itens, ...extra })
+  const compra = (nf: string, produtoId: string, quantidade: number) => ({ id: `m-${nf}-${produtoId}-${quantidade}`, produtoId, tipoMovimento: 'compra', origemId: nf, quantidade })
+  const produto = (id: string, estoque: number, custo: number, extra: Linha = {}) => ({ id, nomeVenda: id, estoque, precoCusto: custo, ultimoCustoCompra: custo, ...extra })
+  const montar = (partes: Linha) => salvarBanco({ ...banco(), ...partes })
+  const prod = (id: string) => banco().produtos.find((p: Linha) => p.id === id)
+
+  it('divide sem perder centavos', () => {
+    expect(frete.ratear(100, [1, 1, 1]).reduce((s, v) => s + v, 0)).toBeCloseTo(100, 10)
+    expect(frete.ratear(140, [100, 300])).toEqual([35, 105])
+    expect(frete.ratear(10, [0, 0])).toEqual([5, 5])
+  })
+
+  it('rateia por valor nos itens, cria a conta da transportadora e não repete', async () => {
+    montar({
+      recebimentosCompra: [entrada(1, [item('a', 'pa', 10, 100), item('b', 'pb', 5, 300)])],
+      produtos: [produto('pa', 10, 10), produto('pb', 5, 60)],
+      movimentosEstoque: [compra('nf1', 'pa', 10), compra('nf1', 'pb', 5)],
+      transportadoras: [{ id: 't1', razaoSocial: 'Rápido Ltda', cnpj: '98.765.432/0001-10' }],
+      planosFinanceiros: [{ id: 'fv', codigo: '2.2.1', nome: 'Frete sobre vendas' }, { id: 'fc', codigo: '2.1.2', nome: 'Frete sobre compras' }],
+    })
+    naLista(1, xmlCte(1, { dup: DUP }))
+    await motor.buscarCtes()
+    expect(prod('pa')).toMatchObject({ precoCusto: 13.5, ultimoCustoCompra: 13.5 })
+    expect(prod('pb')).toMatchObject({ precoCusto: 81, ultimoCustoCompra: 81 })
+    const [conta] = banco().contasAPagar
+    expect(banco().contasAPagar).toHaveLength(1)
+    expect(conta).toMatchObject({ origem: 'cte', pessoaId: 't1', valorTotal: 140, saldoDevedor: 140, vencimento: '2027-01-15', status: 'aberto', numeroDocumento: 'CT-e 1', planoFinanceiroId: 'fc', dataEmissao: '2026-12-11' })
+    expect(await unico()).toMatchObject({ situacao: 'vinculado', contas: [conta.codigo], custos: [{ nota: '1', valor: 140, noCusto: 140, foraDoCusto: 0 }] })
+    // Nem com nova rodada, nem se alguém excluir a conta.
+    const antes = banco()
+    salvarBanco({ ...antes, contasAPagar: [] })
+    await motor.buscarCtes()
+    await motor.buscarCtesSeChegouAHora()
+    expect(banco().contasAPagar).toEqual([])
+    expect(banco().produtos).toEqual(antes.produtos)
+  })
+
+  it('CT-e depois de vender parte: só o que resta recebe o frete; compra posterior não conta como resto', async () => {
+    // Entraram 10, saíram 6, e depois entraram mais 20 de outra nota: 24 em estoque, 4 desta compra.
+    montar({
+      recebimentosCompra: [entrada(1, [item('a', 'pa', 10, 100)])],
+      produtos: [produto('pa', 24, 10)],
+      movimentosEstoque: [compra('nf1', 'pa', 10), { id: 'v', produtoId: 'pa', tipoMovimento: 'venda', quantidade: -6 }, compra('nf9', 'pa', 20)],
+    })
+    naLista(1, xmlCte(1, { dup: DUP }))
+    await motor.buscarCtes()
+    expect(prod('pa').precoCusto).toBeCloseTo(10 + 56 / 24, 4)
+    // O último custo é o da compra mais nova, que não teve este frete.
+    expect(prod('pa').ultimoCustoCompra).toBe(10)
+    expect((await unico()).custos).toEqual([expect.objectContaining({ noCusto: 56, foraDoCusto: 84, motivoFora: expect.stringContaining('já saiu') })])
+    expect(banco().contasAPagar[0].valorTotal).toBe(140)
+  })
+
+  it('tudo vendido: custo não muda, a conta nasce mesmo assim', async () => {
+    montar({ recebimentosCompra: [entrada(1, [item('a', 'pa', 10, 100)])], produtos: [produto('pa', 0, 10)], movimentosEstoque: [compra('nf1', 'pa', 10)] })
+    naLista(1, xmlCte(1, { dup: DUP }))
+    await motor.buscarCtes()
+    expect(prod('pa').precoCusto).toBe(10)
+    expect(banco().contasAPagar).toHaveLength(1)
+  })
+
+  it('duas notas no CT-e: cada uma recebe a sua parte quando entra, com uma conta só', async () => {
+    const segunda = entrada(2, [item('b', 'pb', 10, 300)])
+    montar({
+      recebimentosCompra: [entrada(1, [item('a', 'pa', 10, 100)]), { ...segunda, status: 'vinculo', entradaEm: undefined }],
+      produtos: [produto('pa', 10, 10), produto('pb', 0, 30)],
+      movimentosEstoque: [compra('nf1', 'pa', 10)],
+    })
+    naLista(1, xmlCte(1, { notas: [chaveNfe(1), chaveNfe(2)], dup: DUP }))
+    await motor.buscarCtes()
+    expect(prod('pa').precoCusto).toBe(13.5)
+    expect(prod('pb').precoCusto).toBe(30)
+    const b = banco()
+    montar({ recebimentosCompra: [b.recebimentosCompra[0], segunda], produtos: [prod('pa'), produto('pb', 10, 30)], movimentosEstoque: [...b.movimentosEstoque, compra('nf2', 'pb', 10)] })
+    await motor.buscarCtesSeChegouAHora()
+    expect(prod('pa').precoCusto).toBe(13.5)
+    expect(prod('pb').precoCusto).toBe(40.5)
+    expect(banco().contasAPagar).toHaveLength(1)
+  })
+
+  it('item que não veio não leva frete; uso e consumo e mercadoria já recebida não mudam o custo médio', async () => {
+    montar({
+      recebimentosCompra: [
+        entrada(1, [item('a', 'pa', 10, 100), item('b', 'pb', 5, 300, { qtdContada: 0 })]),
+        entrada(2, [item('c', 'pc', 10, 100, { qtdContada: null })], { semEstoque: 'ja_recebida' }),
+        entrada(3, [item('d', 'pc', 10, 100, { qtdContada: null })], { semEstoque: 'destino', destino: 'consumo' }),
+      ],
+      produtos: [produto('pa', 10, 10), produto('pb', 5, 60), produto('pc', 10, 10)],
+      movimentosEstoque: [compra('nf1', 'pa', 10)],
+    })
+    for (const n of [1, 2, 3]) naLista(n, xmlCte(n, { notas: [chaveNfe(n)], dup: DUP }))
+    await motor.buscarCtes()
+    expect(prod('pa').precoCusto).toBe(24)
+    expect(prod('pb').precoCusto).toBe(60)
+    expect(prod('pc')).toMatchObject({ precoCusto: 10, ultimoCustoCompra: 10 })
+    expect(banco().contasAPagar).toHaveLength(3)
+    // A Precificação parte da nota: a já recebida leva o frete por unidade; a de uso e consumo, não.
+    expect(banco().recebimentosCompra.map((r: Linha) => r.itens[0].freteCtePorUnidade)).toEqual([14, 14, undefined])
+  })
+
+  it('duas parcelas no CT-e viram duas contas; parcelas que não fecham pedem o vencimento', async () => {
+    montar({ recebimentosCompra: [entrada(1, []), entrada(2, [])] })
+    naLista(1, xmlCte(1, { dup: [['2027-01-15', '70.00'], ['2027-02-15', '70.00']] }))
+    naLista(2, xmlCte(2, { notas: [chaveNfe(2)], dup: [['2027-01-15', '50.00']] }))
+    await motor.buscarCtes()
+    expect(banco().contasAPagar.map((c: Linha) => [c.numeroDocumento, c.vencimento, c.valorTotal])).toEqual([['CT-e 1 1/2', '2027-01-15', 70], ['CT-e 1 2/2', '2027-02-15', 70]])
+    expect((await tela()).totais).toMatchObject({ vinculado: 1, vencimento: 1 })
+  })
+
+  it('sem vencimento: o custo entra, a conta espera a data do Administrador e vira pendência', async () => {
+    montar({ recebimentosCompra: [entrada(1, [item('a', 'pa', 10, 100)])], produtos: [produto('pa', 10, 10)], movimentosEstoque: [compra('nf1', 'pa', 10)] })
+    naLista(1)
+    await motor.buscarCtes()
+    const cte = await unico()
+    expect(cte).toMatchObject({ situacao: 'vencimento', contas: [] })
+    expect(prod('pa').precoCusto).toBe(24)
+    const { calcularPendencias } = await import('./pendencias')
+    const pendentes = () => calcularPendencias(banco() as never).filter((p) => p.tipo === 'frete_vencimento')
+    expect(pendentes()).toHaveLength(1)
+    const caminho = `${CAMINHO}/${cte.id}/vencimento`
+    expect((await chamar('POST', caminho, { vencimento: '2027-02-31' })).status).toBe(400)
+    expect((await chamar('POST', caminho, { vencimento: '2027-01-20' }, 'tk-comp')).status).toBe(403)
+    expect((await chamar('POST', caminho, { vencimento: '2027-01-20' })).mensagem).toContain('20/01/2027')
+    expect(banco().contasAPagar).toEqual([expect.objectContaining({ vencimento: '2027-01-20', valorTotal: 140, pessoaId: null })])
+    expect(prod('pa').precoCusto).toBe(24)
+    expect((await chamar('POST', caminho, { vencimento: '2027-01-21' })).status).toBe(409)
+    expect(pendentes()).toHaveLength(0)
+  })
+
+  it('caso em dúvida ou busca desligada: nada é lançado', async () => {
+    const itens = [item('a', 'pa', 10, 100, { detalheCusto: { frete: 20 } })]
+    montar({ recebimentosCompra: [entrada(1, itens)], produtos: [produto('pa', 10, 10)], movimentosEstoque: [compra('nf1', 'pa', 10)] })
+    naLista(1, xmlCte(1, { dup: DUP }))
+    await motor.buscarCtes()
+    expect(await unico()).toMatchObject({ situacao: 'conferir', explicacao: expect.stringContaining('já cobra frete') })
+    const b = banco()
+    b.recebimentosCompra[0].itens[0].detalheCusto.frete = 0
+    b.focusNfe.ctes.ligada = false
+    salvarBanco(b)
+    await motor.buscarCtesSeChegouAHora()
+    expect(banco().contasAPagar).toEqual([])
+    expect(prod('pa').precoCusto).toBe(10)
+  })
+
+  it('CT-e cancelado depois de lançado: avisa, sem desfazer', async () => {
+    montar({ recebimentosCompra: [entrada(1, [])] })
+    naLista(1, xmlCte(1, { dup: DUP }))
+    await motor.buscarCtes()
+    naFocus.push(resumo(1, { versao: 9, situacao: 'cancelado' }))
+    await motor.buscarCtes()
+    expect(await unico()).toMatchObject({ situacao: 'conferir', explicacao: expect.stringMatching(/Cancelado.*já tinha sido lançado/) })
+    expect(banco().contasAPagar).toHaveLength(1)
+  })
+
+  it('nota FOB que entrou sem CT-e aparece na tela até o CT-e chegar', async () => {
+    montar({ recebimentosCompra: [entrada(1, []), nota(2, '1')] })
+    expect(await tela()).toMatchObject({ totalFobSemCte: 1, fobSemCte: [{ id: 'nf1', numero: '1' }] })
+    naLista(1, xmlCte(1, { dup: DUP }))
+    await motor.buscarCtes()
+    expect((await tela()).totalFobSemCte).toBe(0)
+  })
+
+  it('fim da homologação: custo de compra antiga volta, e o frete é lançado de novo uma vez', async () => {
+    montar({ recebimentosCompra: [entrada(1, [item('a', 'pa', 10, 100)])], produtos: [produto('pa', 10, 10)], movimentosEstoque: [compra('nf1', 'pa', 10)] })
+    const inicio = banco()
+    naLista(1, xmlCte(1, { dup: DUP }))
+    await motor.buscarCtes()
+    const atual = banco()
+    const { aplicarEncerramento } = await import('./homologacao')
+    aplicarEncerramento(atual as never, inicio as never, 'Ana')
+    expect(atual.produtos[0]).toMatchObject({ precoCusto: 10, ultimoCustoCompra: 10 })
+    expect(atual.contasAPagar).toEqual([])
+    salvarBanco(atual)
+    await motor.lancarFretesPendentes()
+    expect(prod('pa').precoCusto).toBe(24)
+    expect(banco().contasAPagar).toHaveLength(1)
+  })
+})
+
+describe('precificação', () => {
+  it('frete de CT-e entra cheio no custo, sem gerar crédito', async () => {
+    const { custoDeAquisicao } = await import('@/lib/precificacao')
+    const { normalizarParametrizacao } = await import('@/lib/parametrizacao-custos')
+    const p = normalizarParametrizacao({ regimeTributario: 'lucro_real', pis: 1.65, cofins: 7.6 } as never)
+    const base = { precoTabela: 100, desconto: 0, ipi: 0, frete: 0, outras: 0, st: 0, icms: 18, cbsIbs: 0 }
+    const sem = custoDeAquisicao(base, p, null, '2026-12-22')
+    const com = custoDeAquisicao({ ...base, freteForaDaNota: 14 }, p, null, '2026-12-22')
+    expect(com.custo - sem.custo).toBeCloseTo(14, 6)
+    expect(com).toMatchObject({ frete: 14, creditoPisCofins: sem.creditoPisCofins })
   })
 })

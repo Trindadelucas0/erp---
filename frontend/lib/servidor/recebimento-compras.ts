@@ -83,6 +83,8 @@ export type ItemRecebimento = {
   sugestaoProdutoId?: string | null
   /** Contado na unidade de estoque; null = ainda não contado. */
   qtdContada: number | null
+  /** Frete do CT-e (FOB) por unidade de estoque, posto depois da entrada (lib/servidor/frete-cte.ts). */
+  freteCtePorUnidade?: number
 }
 
 export type DetalheCustoDaNota = {
@@ -261,7 +263,7 @@ const itensDe = (r: Registro) => (r.itens as ItemRecebimento[] | undefined) ?? [
 /** Quantidade esperada na unidade de estoque. */
 export const esperado = (i: ItemRecebimento) => arred(i.quantidade * (i.fator || 1))
 
-function evento(r: Registro, acao: string, texto: string, usuario: Registro) {
+export function evento(r: Registro, acao: string, texto: string, usuario: Registro) {
   const lista = (r.eventos as Record<string, unknown>[] | undefined) ?? []
   lista.push({ id: novoId(), acao, texto, usuarioId: String(usuario.id ?? ''), usuarioNome: String(usuario.nome ?? 'Sistema'), em: agora() })
   r.eventos = lista

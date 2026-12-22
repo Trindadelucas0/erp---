@@ -13,6 +13,7 @@ import { destinoDaNota } from '@/lib/servidor/destino-nota'
 import { idDoPedidoDeVenda, pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
 import { ajustesInventarioPendentes, configEnderecos, faltaDestino } from '@/lib/servidor/estoque-enderecos'
 import { planoCiclico } from '@/lib/servidor/wms-operacoes'
+import { ctesSemVencimento } from '@/lib/servidor/focus-ctes-recebidos'
 import { agendaDoMes, competenciaDe } from '@/lib/servidor/recorrencias-financeiras'
 import type { ItemPendencia, SetorPendencia } from '@/lib/pendencias'
 
@@ -54,6 +55,22 @@ function financeiro(banco: Banco, hoje: string, em7Dias: string, itens: Pendenci
         telas: [tela],
       })
     }
+  }
+}
+
+/** Frete de mercadoria que já entrou, sem a data para criar a conta a pagar. Sem tela na lista: só o Administrador vê e resolve. */
+function fretes(banco: Banco, itens: PendenciaDoServidor[]) {
+  for (const cte of ctesSemVencimento(banco)) {
+    itens.push({
+      id: `frete-vencimento-${cte.id}`,
+      tipo: 'frete_vencimento',
+      urgencia: 'hoje',
+      titulo: `CT-e ${cte.numero} · ${cte.transportadoraNome}`,
+      descricao: `Frete de ${moeda(cte.valor)}: informe o vencimento para criar a conta a pagar.`,
+      href: '/configuracoes?aba=integracoes&secao=buscador',
+      setor: 'financeiro',
+      telas: [],
+    })
   }
 }
 
@@ -429,6 +446,7 @@ export function calcularPendencias(banco: Banco, agora = new Date()): PendenciaD
   const itens: PendenciaDoServidor[] = []
   financeiro(banco, hoje, em7Dias, itens)
   recorrencias(banco, agora, itens)
+  fretes(banco, itens)
   vendas(banco, hoje, agora, itens)
   compras(banco, hoje, itens)
   rh(banco, itens)

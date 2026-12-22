@@ -54,6 +54,8 @@ export type ItemDaNotaPorUnidade = {
   st: number
   icms: number
   cbsIbs: number
+  /** Frete de CT-e pago à parte: entra cheio no custo, fora das bases de crédito e de ST. */
+  freteForaDaNota?: number
 }
 
 export type CustoDetalhado = {
@@ -93,12 +95,12 @@ export function custoDeAquisicao(item: ItemDaNotaPorUnidade, p: ParametrizacaoCu
   const temMva = typeof mva === 'number' && Number.isFinite(mva)
   const interna = n(ncm?.aliquotaIcmsInterna ?? aliquotaIcmsInterna)
   const stGuia = faltaSt && temMva ? Math.max(0, ((mercadoria + item.ipi + item.frete + item.outras) * (1 + (mva as number) / 100) * interna) / 100 - n(item.icms)) : 0
-  const custo = mercadoria + item.ipi + item.frete + item.outras + item.st + stGuia - creditoIcms - creditoPisCofins - creditoCbsIbs
+  const custo = mercadoria + item.ipi + item.frete + item.outras + item.st + stGuia + n(item.freteForaDaNota) - creditoIcms - creditoPisCofins - creditoCbsIbs
   return {
     precoTabela: r4(item.precoTabela),
     desconto: r4(item.desconto),
     ipi: r4(item.ipi),
-    frete: r4(item.frete),
+    frete: r4(item.frete + n(item.freteForaDaNota)),
     outras: r4(item.outras),
     st: r4(item.st),
     stGuia: r4(stGuia),

@@ -133,6 +133,7 @@ function linhaDoProduto(
           outras: d.outras / unidades,
           st: d.st / unidades,
           icms: d.icms / unidades,
+          freteForaDaNota: Number(item.freteCtePorUnidade) || 0,
           // Só a CBS, e só de nota já na regra nova: a de 2026 é alíquota de teste e é calculada.
           cbsIbs: diaBrasilia(rec.entradaEm ?? rec.createdAt) >= INICIO_REFORMA ? (Number(d.cbs) || 0) / unidades : 0,
         },
@@ -145,7 +146,7 @@ function linhaDoProduto(
       origemCusto = 'nota'
       origemTexto = nota
     } else {
-      custo = r4((Number(item.custoTotal) || Number(item.valorTotal) || 0) / unidades)
+      custo = r4((Number(item.custoTotal) || Number(item.valorTotal) || 0) / unidades + (Number(item.freteCtePorUnidade) || 0))
       origemCusto = 'nota-sem-detalhe'
       origemTexto = `${nota} (nota importada antes desta tela: só o custo total, sem abrir tributos e créditos)`
     }

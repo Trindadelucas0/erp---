@@ -3263,7 +3263,7 @@ async function rotear(
   if (integracao) return json(integracao.corpo, integracao.status)
   // Busca automática de notas na Focus: fala com a internet, então fica fora do alterarBanco abaixo.
   if (segmentos[0] === 'focus-nfe' && segmentos[1] === 'recebidas' && segmentos[2] === 'ctes') {
-    const ctes = await tratarBuscaDeCtes(req.method, segmentos, corpo, montarPerfilPessoa(await lerBanco(), usuario).ehAdmin)
+    const ctes = await tratarBuscaDeCtes(req.method, segmentos, corpo, montarPerfilPessoa(await lerBanco(), usuario).ehAdmin, String(usuario?.nome ?? ''))
     if (ctes) return json(ctes.corpo, ctes.status)
   }
   const busca = await tratarBuscaDeNotas(req.method, segmentos, corpo, usuario)

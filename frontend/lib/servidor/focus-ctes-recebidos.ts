@@ -4,6 +4,7 @@
  *   GET  /focus-nfe/recebidas/ctes          → configuração, situação e CT-e encontrados
  *   POST /focus-nfe/recebidas/ctes          → { ligada, desde }
  *   POST /focus-nfe/recebidas/ctes/buscar   → antecipa a busca (o servidor já consulta sozinho)
+ *   POST /focus-nfe/recebidas/ctes/{id}/vencimento → { vencimento } do frete, quando o CT-e não traz a cobrança
  *   Tudo aqui é só do Administrador.
  *
  * Só interessa o frete de compra pago pela empresa (FOB). A lista da Focus não diz quem paga nem qual é
@@ -12,11 +13,13 @@
  * O vínculo não fica gravado: é calculado pela chave da NF-e a cada leitura. Assim vale em qualquer ordem
  * de chegada e continua certo quando a entrada é refeita (ex.: fim do modo homologação).
  *
- * Nesta etapa nada muda no custo, no estoque nem no contas a pagar. Usa o token de produção da busca de
+ * Com a busca ligada, o frete de nota que já entrou vai sozinho para o custo e para o contas a pagar
+ * (regras em lib/servidor/frete-cte.ts). Usa o token de produção da busca de
  * notas, só para consultar: nenhum evento é registrado na SEFAZ.
  */
 import { alterarBanco, colecao, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { chamar, cnpjDaEmpresa, configuracaoBusca, dataValida, ErroDaFocus } from '@/lib/servidor/focus-notas-recebidas'
+import { classificar, lancarFrete, lerXmlCte, notasFobSemCte, notasPorChave, numeroDaChave, situacaoDoLancamento, temFreteALancar, valorDoCte, type CteDaFocus, type SituacaoCte } from '@/lib/servidor/frete-cte'
 
 type Resposta = { corpo: unknown; status?: number }
 const falha = (mensagem: string, status = 400): Resposta => ({ corpo: { mensagem }, status })
@@ -25,82 +28,7 @@ const MINUTO = 60_000
 const agora = () => new Date().toISOString()
 const soDigitos = (v: unknown) => String(v ?? '').replace(/\D/g, '')
 
-// ─── XML do CT-e ─────────────────────────────────────────────────────────────
-
-const ENTIDADES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
-const blocos = (xml: string, nome: string) =>
-  [...xml.matchAll(new RegExp(`<(?:\\w+:)?${nome}(?:\\s[^>]*)?>([\\s\\S]*?)</(?:\\w+:)?${nome}>`, 'g'))].map((m) => m[1])
-const tag = (xml: string, nome: string) => (blocos(xml, nome)[0] ?? '').trim().replace(/&(amp|lt|gt|quot|apos);/g, (_, e: string) => ENTIDADES[e])
-const documento = (bloco: string) => soDigitos(tag(bloco, 'CNPJ') || tag(bloco, 'CPF'))
-
-export type CteLido = {
-  chave: string
-  numero: string
-  emitidoEm: string | null
-  transportadoraNome: string
-  transportadoraCnpj: string
-  /** tpCTe: 0 normal, 1 complementar, 2 anulação, 3 substituto, 5 simplificado, 6 substituto do simplificado. */
-  tipo: string
-  /** CNPJ ou CPF de quem paga o frete ('' = o XML não traz). */
-  tomadorDocumento: string
-  valorPrestacao: number
-  /** O que a transportadora tem a receber (vRec). */
-  valorReceber: number
-  chavesNfe: string[]
-}
-
-/** Lê o XML do CT-e. null = não é um CT-e. */
-export function lerXmlCte(xml: string): CteLido | null {
-  const texto = String(xml ?? '')
-  const chave = /<(?:\w+:)?infCte[^>]*\bId="CTe(\d{44})"/.exec(texto)?.[1]
-  if (!chave) return null
-  const ide = blocos(texto, 'ide')[0] ?? ''
-  const emitente = blocos(texto, 'emit')[0] ?? ''
-  const valores = blocos(texto, 'vPrest')[0] ?? blocos(texto, 'total')[0] ?? ''
-  const notas = [...blocos(texto, 'infNFe').map((b) => tag(b, 'chave') || tag(b, 'chNFe')), ...blocos(texto, 'chNFe')].map(soDigitos).filter((c) => c.length === 44)
-  return {
-    chave,
-    numero: tag(ide, 'nCT'),
-    emitidoEm: tag(ide, 'dhEmi') || null,
-    transportadoraNome: tag(emitente, 'xNome') || 'Transportadora sem nome no XML',
-    transportadoraCnpj: documento(emitente),
-    tipo: tag(ide, 'tpCTe') || '0',
-    tomadorDocumento: tomadorDoXml(texto, ide),
-    valorPrestacao: Number(tag(valores, 'vTPrest')) || 0,
-    valorReceber: Number(tag(valores, 'vRec')) || Number(tag(valores, 'vTRec')) || 0,
-    chavesNfe: [...new Set(notas)],
-  }
-}
-
-function tomadorDoXml(texto: string, ide: string): string {
-  // Pagador que não é nenhuma das partes: vem com o próprio documento.
-  const outro = blocos(ide, 'toma0?4')[0]
-  if (outro) return documento(outro)
-  const parte = blocos(ide, 'toma0?3')[0]
-  if (parte) {
-    const quem = { '0': 'rem', '1': 'exped', '2': 'receb', '3': 'dest' }[tag(parte, 'toma')]
-    return quem ? documento(blocos(texto, quem)[0] ?? '') : ''
-  }
-  // CT-e simplificado: <toma><toma>4</toma><CNPJ>…
-  return /<(?:\w+:)?toma>\s*<(?:\w+:)?toma>\d<\/(?:\w+:)?toma>[\s\S]*?<(?:\w+:)?(?:CNPJ|CPF)>(\d+)</.exec(texto)?.[1] ?? ''
-}
-
 // ─── Dados guardados ─────────────────────────────────────────────────────────
-
-type CteDaFocus = Registro & {
-  chave: string
-  transportadoraNome: string
-  valorTotal: number
-  dataEmissao: string | null
-  /** Como a Focus manda: autorizado, cancelado ou denegado. */
-  situacao: string
-  /** null = o XML ainda não foi baixado. */
-  lido: CteLido | null
-  /** Guardado só quando a empresa paga o frete. */
-  xml?: string
-  tentativas?: number
-  proximaTentativaEm?: string
-}
 
 type ConfigCtes = {
   ligada?: boolean
@@ -120,6 +48,8 @@ const configDe = (banco: Banco): ConfigCtes => daFocus(banco).ctes ?? {}
 const tokenDe = (banco: Banco) => daFocus(banco).recebidas?.tokenProducao ?? ''
 const noPeriodo = (dia: string | null, desde?: string) => !desde || !dia || dia.slice(0, 10) >= desde
 
+const doPeriodo = (banco: Banco) => guardados(banco).filter((x) => noPeriodo(x.dataEmissao, configDe(banco).desde))
+
 function gravarConfig(banco: Banco, mudanca: Partial<ConfigCtes>) {
   banco.focusNfe = { ...((banco.focusNfe as object | undefined) ?? { apiToken: '', homologacao: true }), ctes: { ...configDe(banco), ...mudanca } }
 }
@@ -132,117 +62,94 @@ function impedimento(banco: Banco): string {
   return ''
 }
 
-// ─── FOB e vínculo ───────────────────────────────────────────────────────────
-
-/** lendo = falta o XML · aguardando = falta chegar NF-e · conferir = alguém precisa olhar · ignorado = não é frete de compra da empresa */
-export type SituacaoCte = 'vinculado' | 'aguardando' | 'conferir' | 'lendo' | 'ignorado'
-
-const ROTULO_FRETE: Record<string, string> = {
-  '0': 'por conta do fornecedor (CIF)',
-  '1': 'por conta do destinatário (FOB)',
-  '2': 'por conta de terceiros',
-  '3': 'transporte próprio do fornecedor',
-  '4': 'transporte próprio do destinatário',
-  '9': 'sem frete',
-}
-
-type NotaDoCte = { id: string; numero: string; fornecedorNome: string; frete: string }
-export type Classificacao = { situacao: SituacaoCte; explicacao: string; notas: NotaDoCte[] }
-
-const numeroDaChave = (chave: string) => String(Number(chave.slice(25, 34)) || '')
-const listaDeNumeros = (chaves: string[]) => chaves.slice(0, 5).map((c) => `NF ${numeroDaChave(c)}`).join(', ') + (chaves.length > 5 ? ` e mais ${chaves.length - 5}` : '')
-
-/** Notas de compra por chave. A que está valendo vence a recusada com a mesma chave. */
-export function notasPorChave(banco: Banco): Map<string, Registro> {
-  const mapa = new Map<string, Registro>()
-  for (const r of colecao(banco, 'recebimentosCompra')) {
-    const chave = String(r.chaveAcesso ?? '')
-    if (chave && (!mapa.has(chave) || r.status !== 'cancelado')) mapa.set(chave, r)
-  }
-  return mapa
-}
-
-/** Quem paga o frete segundo a NF-e (modFrete), ou '' se o XML não foi guardado. */
-const freteDaNota = (r: Registro) => /<(?:\w+:)?modFrete>\s*(\d)/.exec(String(r.xml ?? ''))?.[1] ?? ''
-
-/** Decide se o CT-e é frete de compra pago pela empresa e a quais notas ele pertence. */
-export function classificar(cte: Pick<CteDaFocus, 'situacao' | 'lido'>, notas: Map<string, Registro>, cnpjEmpresa: string): Classificacao {
-  const responder = (situacao: SituacaoCte, explicacao: string, achadas: NotaDoCte[] = []): Classificacao => ({ situacao, explicacao, notas: achadas })
-  if (cte.situacao.startsWith('cancel')) return responder('ignorado', 'Cancelado pela transportadora na SEFAZ.')
-  if (cte.situacao.startsWith('deneg')) return responder('ignorado', 'Uso denegado pela SEFAZ: o CT-e não vale.')
-  const lido = cte.lido
-  if (!lido) return responder('lendo', 'Esperando o arquivo completo da Focus. O sistema tenta de novo sozinho.')
-
-  // Nota emitida pela própria empresa (posições 7 a 20 da chave): é frete de venda ou devolução.
-  const deCompra = lido.chavesNfe.filter((c) => c.slice(6, 20) !== cnpjEmpresa)
-  if (lido.chavesNfe.length && !deCompra.length) return responder('ignorado', 'Frete de nota emitida pela própria empresa: não é de compra.')
-
-  const empresaPaga = lido.tomadorDocumento === cnpjEmpresa
-  const registros = deCompra.flatMap((c) => notas.get(c) ?? [])
-  const achadas = registros.map((r) => ({
-    id: r.id,
-    numero: String(r.numeroNota ?? ''),
-    fornecedorNome: String(r.fornecedorNome ?? ''),
-    frete: ROTULO_FRETE[freteDaNota(r)] ?? 'não informado no arquivo da nota',
-  }))
-
-  if (!empresaPaga) {
-    const fob = registros.filter((r) => freteDaNota(r) === '1')
-    if (fob.length) {
-      return responder('conferir', `A NF ${fob.map((r) => r.numeroNota).join(', ')} diz que o frete é por conta da empresa, mas ${lido.tomadorDocumento ? 'o CT-e cobra de outra pessoa' : 'o CT-e não diz quem paga'}.`, achadas)
-    }
-    if (!lido.tomadorDocumento) return responder('conferir', 'O CT-e não diz quem paga o frete.', achadas)
-    return responder('ignorado', 'O frete não é pago pela empresa.', achadas)
-  }
-
-  if (lido.tipo === '1') return responder('conferir', 'CT-e complementar: acrescenta valor a outro CT-e. Confira a qual frete ele pertence.', achadas)
-  if (lido.tipo === '2') return responder('conferir', 'CT-e de anulação: desfaz outro CT-e. Confira qual.', achadas)
-  if (lido.tipo === '3' || lido.tipo === '6') return responder('conferir', 'CT-e que substitui outro. Confira para o frete não contar duas vezes.', achadas)
-  if (!deCompra.length) return responder('conferir', 'A empresa paga este frete, mas o CT-e não traz a chave de nenhuma NF-e.')
-  if (deCompra.length !== lido.chavesNfe.length) return responder('conferir', 'O CT-e junta notas de compra e notas emitidas pela própria empresa.', achadas)
-
-  const recusadas = registros.filter((r) => r.status === 'cancelado' || r.canceladaNaSefazEm)
-  if (recusadas.length) return responder('conferir', `A NF ${recusadas.map((r) => r.numeroNota).join(', ')} deste frete foi recusada ou cancelada.`, achadas)
-  const outras = registros.filter((r) => freteDaNota(r) !== '1')
-  if (outras.length) {
-    return responder('conferir', `A empresa paga este CT-e, mas ${outras.map((r) => `na NF ${r.numeroNota} o frete está como ${ROTULO_FRETE[freteDaNota(r)] ?? 'não informado'}`).join('; ')}.`, achadas)
-  }
-  const faltam = deCompra.filter((c) => !notas.has(c))
-  if (faltam.length) return responder('aguardando', `Falta chegar em Entrada de Notas: ${listaDeNumeros(faltam)}. O vínculo é feito sozinho quando a nota entrar.`, achadas)
-  return responder('vinculado', `Frete FOB vinculado a ${achadas.length === 1 ? '1 nota' : `${achadas.length} notas`}.`, achadas)
-}
-
 // ─── Tela ────────────────────────────────────────────────────────────────────
 
 const LIMITE_NA_TELA = 200
-const ORDEM: SituacaoCte[] = ['conferir', 'aguardando', 'lendo', 'vinculado', 'ignorado']
+/** vencimento = a mercadoria entrou, mas falta a data para criar a conta a pagar. */
+type SituacaoNaTela = SituacaoCte | 'vencimento'
+const ORDEM: SituacaoNaTela[] = ['vencimento', 'conferir', 'aguardando', 'lendo', 'vinculado', 'ignorado']
+
+/** Situação do CT-e com o que já foi lançado por ele. */
+function analisar(banco: Banco, cte: CteDaFocus, notas: Map<string, Registro>, cnpj: string) {
+  const base = classificar(cte, notas, cnpj)
+  const registros = cte.lido?.chavesNfe.flatMap((c) => notas.get(c) ?? []) ?? []
+  const { contas, partes, faltaVencimento } = situacaoDoLancamento(banco, cte, registros)
+  const lancado = contas.length > 0 || partes.length > 0
+  const codigos = [...new Set([...contas.map((c) => String(c.codigo)), ...partes.flatMap((p) => p.frete.contas)])]
+  let situacao: SituacaoNaTela = base.situacao
+  let explicacao = base.explicacao
+  if (lancado && base.situacao !== 'vinculado') {
+    situacao = 'conferir'
+    explicacao += ` Atenção: o frete já tinha sido lançado${codigos.length ? ` (${codigos.join(', ')})` : ''}. Confira a conta a pagar e o custo dos produtos: o sistema não desfaz sozinho.`
+  } else if (base.situacao === 'vinculado') {
+    if (faltaVencimento) {
+      situacao = 'vencimento'
+      explicacao += ' O CT-e não traz o vencimento: informe a data para criar a conta a pagar.'
+    } else if (!lancado) explicacao += ' O custo e a conta a pagar são lançados sozinhos depois da entrada da mercadoria.'
+  }
+  return {
+    situacao,
+    explicacao,
+    notas: base.notas,
+    contas: codigos,
+    custos: partes.map(({ nota, frete }) => ({ nota, valor: frete.valor, noCusto: frete.noCusto, foraDoCusto: frete.foraDoCusto, motivoFora: frete.motivoFora })),
+  }
+}
+
+/** CT-e esperando a data de vencimento (para as Pendências do Administrador). */
+export function ctesSemVencimento(banco: Banco) {
+  if (!configDe(banco).ligada || !guardados(banco).length) return []
+  const notas = notasPorChave(banco)
+  const cnpj = cnpjDaEmpresa(banco)
+  // As Pendências perguntam a toda hora: descarta antes, sem reler nota, o que já tem conta ou não é da empresa.
+  const comConta = new Set(colecao(banco, 'contasAPagar').filter((c) => c.origem === 'cte').map((c) => c.origemId))
+  return doPeriodo(banco)
+    .filter((x) => x.lido?.tomadorDocumento === cnpj && !comConta.has(x.id) && analisar(banco, x, notas, cnpj).situacao === 'vencimento')
+    .map((x) => ({ id: x.id, numero: x.lido?.numero ?? '', transportadoraNome: x.transportadoraNome, valor: valorDoCte(x) }))
+}
+
+/** Lança no custo e no contas a pagar os fretes de notas que já entraram. */
+function lancarFretes(banco: Banco) {
+  if (!configDe(banco).ligada) return
+  const notas = notasPorChave(banco)
+  const cnpj = cnpjDaEmpresa(banco)
+  for (const x of doPeriodo(banco)) lancarFrete(banco, x, notas, cnpj)
+}
+
+export async function lancarFretesPendentes(): Promise<void> {
+  // Quase sempre não há nada a lançar: aí o arquivo de dados não é regravado.
+  const banco = await lerBanco()
+  if (!configDe(banco).ligada || !guardados(banco).some((x) => x.lido)) return
+  const notas = notasPorChave(banco)
+  const cnpj = cnpjDaEmpresa(banco)
+  if (doPeriodo(banco).some((x) => temFreteALancar(banco, x, notas, cnpj))) await alterarBanco((b) => lancarFretes(b))
+}
 
 function paraTela(banco: Banco) {
   const c = configDe(banco)
   const notas = notasPorChave(banco)
   const cnpj = cnpjDaEmpresa(banco)
-  const totais: Record<SituacaoCte, number> = { conferir: 0, aguardando: 0, lendo: 0, vinculado: 0, ignorado: 0 }
-  const lista = guardados(banco)
-    .filter((x) => noPeriodo(x.dataEmissao, c.desde))
+  const totais: Record<SituacaoNaTela, number> = { vencimento: 0, conferir: 0, aguardando: 0, lendo: 0, vinculado: 0, ignorado: 0 }
+  const lista = doPeriodo(banco)
     .map((x) => {
-      const { situacao, explicacao, notas: achadas } = classificar(x, notas, cnpj)
-      totais[situacao]++
+      const analise = analisar(banco, x, notas, cnpj)
+      totais[analise.situacao]++
       return {
         id: x.id,
         chave: x.chave,
         numero: x.lido?.numero || numeroDaChave(x.chave),
         transportadoraNome: x.transportadoraNome,
-        valor: x.lido?.valorReceber || x.lido?.valorPrestacao || x.valorTotal,
+        valor: valorDoCte(x) || x.valorTotal,
         dataEmissao: x.dataEmissao,
-        situacao,
-        explicacao,
-        notas: achadas,
+        ...analise,
       }
     })
     .sort((a, b) => ORDEM.indexOf(a.situacao) - ORDEM.indexOf(b.situacao) || String(b.dataEmissao ?? '').localeCompare(String(a.dataEmissao ?? '')))
+  const desde = c.desde ?? daFocus(banco).recebidas?.desde ?? agora().slice(0, 10)
+  const semCte = c.ligada ? notasFobSemCte(banco, guardados(banco), desde) : []
   return {
     ligada: c.ligada === true,
-    desde: c.desde ?? daFocus(banco).recebidas?.desde ?? agora().slice(0, 10),
+    desde,
     impedimento: impedimento(banco),
     temToken: !!tokenDe(banco),
     buscando: !!mundo.__erpCteRodando,
@@ -253,6 +160,8 @@ function paraTela(banco: Banco) {
     intervaloMinutos: configuracaoBusca.intervaloMs / MINUTO,
     totais,
     ctes: lista.slice(0, LIMITE_NA_TELA),
+    totalFobSemCte: semCte.length,
+    fobSemCte: semCte.slice(-50).reverse().map((r) => ({ id: r.id, numero: String(r.numeroNota ?? ''), fornecedorNome: String(r.fornecedorNome ?? ''), entradaEm: String(r.entradaEm) })),
   }
 }
 
@@ -410,15 +319,20 @@ export function buscarCtes(antecipada = false): Promise<void> {
       if (identidade(b) !== usada) return
       gravarConfig(b, { ultimaEm: agora(), proximaEm: new Date(Date.now() + espera).toISOString(), erro, ...(texto ? { ultimoResumo: texto } : {}) })
     }).catch(() => console.error('[focus-ctes] não foi possível gravar o resultado da busca'))
+    await lancarFretesPendentes().catch(avisarFalhaDoLancamento)
   })().finally(() => {
     mundo.__erpCteRodando = null
   })
   return mundo.__erpCteRodando
 }
 
+const avisarFalhaDoLancamento = (e: unknown) => console.error('[focus-ctes] lançamento do frete falhou:', e instanceof Error ? e.message : 'erro desconhecido')
+
 /** O relógio chama: roda só se a busca está ligada e chegou a hora. */
 export async function buscarCtesSeChegouAHora(): Promise<void> {
   if (mundo.__erpCteRodando) return
+  // A mercadoria pode ter entrado desde a última volta: o frete não espera a próxima busca.
+  await lancarFretesPendentes().catch(avisarFalhaDoLancamento)
   const banco = await lerBanco()
   const proxima = configDe(banco).proximaEm
   if (impedimento(banco) || (proxima && proxima > agora())) return
@@ -461,8 +375,23 @@ async function salvar(corpo: Record<string, unknown>): Promise<Resposta> {
   return { corpo: { ...config, mensagem: ligada ? 'Busca de CT-e ligada. A primeira consulta começa em até um minuto.' : 'Configuração salva. A busca de CT-e está desligada.' } }
 }
 
+async function informarVencimento(id: string, corpo: Record<string, unknown>, quem: string): Promise<Resposta> {
+  const vencimento = String(corpo.vencimento ?? '').trim()
+  if (!dataValida(vencimento)) return falha('Informe o vencimento do frete.')
+  return alterarBanco((b): Resposta => {
+    const cte = guardados(b).find((x) => x.id === id)
+    if (!cte) return falha('CT-e não encontrado.', 404)
+    if (!configDe(b).ligada) return falha('A busca de CT-e está desligada: ligue para lançar o frete.', 409)
+    if (analisar(b, cte, notasPorChave(b), cnpjDaEmpresa(b)).situacao !== 'vencimento') return falha('Este CT-e não está esperando vencimento. Atualize a página.', 409)
+    cte.vencimentoInformado = vencimento
+    cte.vencimentoInformadoPor = quem
+    lancarFretes(b)
+    return { corpo: { ...paraTela(b), mensagem: `Conta a pagar do CT-e ${cte.lido?.numero ?? ''} criada com vencimento em ${vencimento.split('-').reverse().join('/')}.` } }
+  })
+}
+
 /** Rotas da busca de CT-e. null = não é daqui. */
-export async function tratarBuscaDeCtes(metodo: string, segmentos: string[], corpo: Record<string, unknown>, ehAdmin: boolean): Promise<Resposta | null> {
+export async function tratarBuscaDeCtes(metodo: string, segmentos: string[], corpo: Record<string, unknown>, ehAdmin: boolean, quem = ''): Promise<Resposta | null> {
   if (segmentos[0] !== 'focus-nfe' || segmentos[1] !== 'recebidas' || segmentos[2] !== 'ctes') return null
   if (!ehAdmin) return falha('Só o Administrador vê e altera a busca de CT-e.', 403)
   if (!segmentos[3]) {
@@ -475,5 +404,6 @@ export async function tratarBuscaDeCtes(metodo: string, segmentos: string[], cor
     void buscarCtes(true)
     return { corpo: { mensagem: 'Buscando CT-e na Focus…' } }
   }
+  if (segmentos[3] && segmentos[4] === 'vencimento' && metodo === 'POST') return informarVencimento(segmentos[3], corpo, quem)
   return falha('Rota da busca de CT-e não encontrada.', 404)
 }
