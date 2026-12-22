@@ -88,6 +88,14 @@ describe('pedido só fica separado quando tudo o que sai foi separado (item 15)'
     expect(separacaoPendente(b, pedido(b))).toBe('')
   })
 
+  it('cancelar a ordem que sobrou de um pedido cancelado não reabre o pedido', () => {
+    const b = banco()
+    criarSeparacaoDoPedido(b, pedido(b), chefe)
+    pedido(b).status = 'cancelado'
+    for (const r of ordens(b)) acao(b, String(r.id), 'cancelar', { motivo: 'pedido cancelado' })
+    expect(pedido(b).status).toBe('cancelado')
+  })
+
   it('ordem bloqueada segura o pedido', () => {
     const b = banco()
     criarSeparacaoDoPedido(b, pedido(b), chefe)

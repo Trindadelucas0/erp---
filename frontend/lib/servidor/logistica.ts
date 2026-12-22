@@ -554,6 +554,8 @@ export function aoConcluirSeparacao(banco: Banco, r: Registro, usuario: Registro
   if (!r.pedidoVendaId) return
   const pedido = acharPedidoDaLogistica(banco, r.pedidoVendaId)
   if (!pedido) return
+  // Ordem esquecida de pedido que já saiu, foi cancelado ou devolvido: encerrá-la não reabre o pedido.
+  if (['saiu_para_entrega', 'entregue', 'cancelado', 'devolvido'].includes(etapaDoPedido(pedido))) return
   const lista = separacoesDoPedido(banco, String(pedido.id))
   if (lista.some((x) => ATIVAS.includes(String(x.status)) || PARADAS.includes(String(x.status)))) return
   // Conferência pendente ou divergente: o pedido só fica separado depois de conferido.
