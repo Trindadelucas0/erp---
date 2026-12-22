@@ -168,6 +168,7 @@ import { tratarZapsign } from '@/lib/servidor/zapsign'
 import { ehChaveDoAgente, marcarUsoDoAgente, recusaDoAgente, tratarAgenteClaude, usuarioDoAgente } from '@/lib/servidor/agente-claude'
 import { tratarFocusNfe } from '@/lib/servidor/focus-nfe'
 import { ligarBuscaDeNotas, tratarBuscaDeNotas } from '@/lib/servidor/focus-notas-recebidas'
+import { ligarBuscaDeCtes, tratarBuscaDeCtes } from '@/lib/servidor/focus-ctes-recebidos'
 import { haClienteSemCodigo, numerarClientesSemCodigo, proximoCodigoCliente } from '@/lib/servidor/codigo-cliente'
 import { transmitirPendentes } from '@/lib/servidor/emissao-focus'
 import { validarCnpj, validarCpf } from '@/lib/documentos'
@@ -2932,6 +2933,7 @@ ligarVarreduraDoLink()
 
 // Notas de compra: o servidor busca sozinho na Focus (o botão BUSCAR só antecipa).
 ligarBuscaDeNotas()
+ligarBuscaDeCtes()
 
 /** Gravações que mudam o saldo de um título a receber com boleto já emitido. */
 const TROCA_BOLETO = /^\/api\/(devolucoes-venda|contas-a-receber)(\/|$)/
@@ -3260,6 +3262,10 @@ async function rotear(
   const integracao = await tratarIntegracoes(req.method, segmentos)
   if (integracao) return json(integracao.corpo, integracao.status)
   // Busca automática de notas na Focus: fala com a internet, então fica fora do alterarBanco abaixo.
+  if (segmentos[0] === 'focus-nfe' && segmentos[1] === 'recebidas' && segmentos[2] === 'ctes') {
+    const ctes = await tratarBuscaDeCtes(req.method, segmentos, corpo, montarPerfilPessoa(await lerBanco(), usuario).ehAdmin)
+    if (ctes) return json(ctes.corpo, ctes.status)
+  }
   const busca = await tratarBuscaDeNotas(req.method, segmentos, corpo, usuario)
   if (busca) return json(busca.corpo, busca.status)
   // Entrada de Notas, Contagens de entrada e Auditoria de entradas (notas de compra).

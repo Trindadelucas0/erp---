@@ -1,0 +1,286 @@
+// @vitest-environment node
+/** Busca de CT-e na Focus, filtro de frete FOB e vínculo com a NF-e, pela API, com a Focus simulada: nada sai para a internet. */
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { NextRequest } from 'next/server'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+type Rota = (req: NextRequest, contexto: { params: Promise<{ rota: string[] }> }) => Promise<Response>
+type Linha = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const TOKEN = 'token-de-producao-de-teste-123'
+const CNPJ = '11222333000181'
+const FORNECEDOR = '12345678000195'
+const TRANSPORTADORA = '98765432000110'
+const chaveNfe = (n: number, emitente = FORNECEDOR) => `352612${emitente}55001${String(n).padStart(9, '0')}1000012345`.slice(0, 44)
+const chaveCte = (n: number) => `352612${TRANSPORTADORA}57001${String(n).padStart(9, '0')}1000012345`.slice(0, 44)
+
+const DEST = '<toma3><toma>3</toma></toma3>'
+const xmlCte = (n: number, e: { toma?: string; notas?: string[]; tipo?: string } = {}) => `<?xml version="1.0"?><cteProc><CTe><infCte Id="CTe${chaveCte(n)}" versao="4.00">
+<ide><mod>57</mod><nCT>${n}</nCT><dhEmi>2026-12-11T10:00:00-03:00</dhEmi><tpCTe>${e.tipo ?? '0'}</tpCTe>${e.toma ?? DEST}</ide>
+<emit><CNPJ>${TRANSPORTADORA}</CNPJ><xNome>Rápido &amp; Cia</xNome></emit>
+<rem><CNPJ>${FORNECEDOR}</CNPJ><xNome>Cimentos</xNome></rem><dest><CNPJ>${CNPJ}</CNPJ><xNome>Empresa</xNome></dest>
+<vPrest><vTPrest>150.00</vTPrest><vRec>140.00</vRec></vPrest>
+<infCTeNorm><infDoc>${(e.notas ?? [chaveNfe(1)]).map((c) => `<infNFe><chave>${c}</chave></infNFe>`).join('')}</infDoc></infCTeNorm></infCte></CTe></cteProc>`
+
+const nota = (n: number, modFrete: string, extra: Linha = {}) => ({
+  id: `nf${n}`, numero: n, numeroNota: String(n), chaveAcesso: chaveNfe(n), status: 'vinculo', fornecedorNome: 'Cimentos',
+  xml: `<nfeProc><transp><modFrete>${modFrete}</modFrete></transp></nfeProc>`, ...extra,
+})
+
+const pastaOriginal = process.cwd()
+let pasta = ''
+let api: { GET: Rota; POST: Rota }
+let motor: typeof import('./focus-ctes-recebidos')
+const db = () => path.join(pasta, 'dados', 'db.json')
+const banco = () => JSON.parse(readFileSync(db(), 'utf8')) as Linha
+const salvarBanco = (b: Linha) => writeFileSync(db(), JSON.stringify(b))
+
+function gravar(ctes: Linha | null, notas: Linha[] = []) {
+  const criadaEm = new Date().toISOString()
+  salvarBanco({
+    usuarios: [], papeis: [], fornecedores: [], produtos: [], contasAPagar: [],
+    empresas: [{ id: 'e1', name: 'Empresa teste', cnpj: '11.222.333/0001-81', active: true }],
+    cargos: [
+      { id: 'cg-admin', nome: 'Administrador', acesso: { administrador: true, paginas: [], permissoes: [] } },
+      { id: 'cg-comp', nome: 'Compras', acesso: { administrador: false, paginas: ['entrada-notas', 'configuracoes'], permissoes: ['compras:view', 'compras:edit', 'configuracoes:view', 'configuracoes:edit'], bloqueios: [] } },
+    ],
+    funcionarios: [['adm', 'cg-admin'], ['comp', 'cg-comp']].map(([id, cargoId]) => ({ id, nome: `Pessoa ${id}`, cargoId, ativo: true, acesso: { habilitado: true } })),
+    sessoes: { 'tk-adm': { pessoaId: 'adm', criadaEm }, 'tk-comp': { pessoaId: 'comp', criadaEm } },
+    recebimentosCompra: notas,
+    focusNfe: { apiToken: 'token-de-homologacao', homologacao: true, recebidas: { tokenProducao: TOKEN, ligada: false, desde: '2026-12-01' }, ...(ctes ? { ctes } : {}) },
+  })
+}
+const LIGADA = { ligada: true, desde: '2026-12-01', versao: 0 }
+
+let naFocus: Linha[] = []
+let xmls: Record<string, string> = {}
+let chamadas: { metodo: string; url: string }[] = []
+let especial: ((url: string) => Response | null) | null = null
+const resp = (corpo: unknown, status = 200) => new Response(typeof corpo === 'string' ? corpo : JSON.stringify(corpo), { status })
+const resumo = (n: number, extra: Linha = {}): Linha => ({
+  chave_cte: chaveCte(n), nome_emitente: 'Rápido & Cia', documento_emitente: TRANSPORTADORA, valor_total: '150.00', data_emissao: '2026-12-11T10:00:00-03:00', situacao: 'autorizado', versao: n, ...extra,
+})
+function focusSimulada(entrada: unknown, opcoes?: { method?: string }) {
+  const url = String(entrada)
+  chamadas.push({ metodo: opcoes?.method ?? 'GET', url })
+  const forcada = especial?.(url)
+  if (forcada) return Promise.resolve(forcada)
+  const u = new URL(url)
+  if (u.pathname === '/v2/ctes_recebidas') {
+    const versao = Number(u.searchParams.get('versao') ?? 0)
+    return Promise.resolve(resp(naFocus.filter((n) => n.versao > versao).sort((a, b) => a.versao - b.versao).slice(0, 100)))
+  }
+  const chave = /ctes_recebidas\/(\d{44})\.xml$/.exec(u.pathname)?.[1] ?? ''
+  return Promise.resolve(xmls[chave] ? resp(xmls[chave]) : resp({}, 404))
+}
+/** Põe o CT-e n na Focus. */
+const naLista = (n: number, xml = xmlCte(n), extra: Linha = {}) => {
+  naFocus.push(resumo(n, extra))
+  xmls[chaveCte(n)] = xml
+}
+
+async function chamar(metodo: 'GET' | 'POST', caminho: string, corpo: Linha = {}, token = 'tk-adm') {
+  const req = new NextRequest(`http://localhost/api${caminho}`, {
+    method: metodo,
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    ...(metodo === 'POST' ? { body: JSON.stringify(corpo) } : {}),
+  })
+  const r = await api[metodo](req, { params: Promise.resolve({ rota: caminho.split('/').filter(Boolean) }) })
+  const json = ((await r.json().catch(() => null)) ?? {}) as Linha
+  return { status: r.status, json, mensagem: String(json.mensagem ?? '') }
+}
+const CAMINHO = '/focus-nfe/recebidas/ctes'
+const tela = async () => (await chamar('GET', CAMINHO)).json
+const unico = async () => (await tela()).ctes[0] as Linha
+
+beforeAll(async () => {
+  pasta = mkdtempSync(path.join(tmpdir(), 'erp-focus-ctes-teste-'))
+  mkdirSync(path.join(pasta, 'dados'))
+  gravar(null)
+  process.chdir(pasta)
+  api = (await import('@/app/api/[...rota]/route')) as unknown as typeof api
+  motor = await import('./focus-ctes-recebidos')
+}, 120_000)
+afterAll(() => {
+  process.chdir(pastaOriginal)
+  rmSync(pasta, { recursive: true, force: true })
+})
+beforeEach(() => {
+  naFocus = []
+  xmls = {}
+  chamadas = []
+  especial = null
+  gravar(LIGADA)
+  vi.stubGlobal('fetch', vi.fn(focusSimulada))
+})
+afterEach(() => vi.unstubAllGlobals())
+
+describe('leitura do XML do CT-e', () => {
+  it('lê transportadora, valores, notas e quem paga em cada forma de tomador', () => {
+    const lido = motor.lerXmlCte(xmlCte(7, { notas: [chaveNfe(1), chaveNfe(2), chaveNfe(1)] }))
+    expect(lido).toMatchObject({ chave: chaveCte(7), numero: '7', transportadoraNome: 'Rápido & Cia', transportadoraCnpj: TRANSPORTADORA, valorPrestacao: 150, valorReceber: 140, tomadorDocumento: CNPJ })
+    expect(lido!.chavesNfe).toEqual([chaveNfe(1), chaveNfe(2)])
+    const pagador = (toma: string) => motor.lerXmlCte(xmlCte(1, { toma }))!.tomadorDocumento
+    expect(pagador('<toma3><toma>0</toma></toma3>')).toBe(FORNECEDOR)
+    expect(pagador('<toma03><toma>3</toma></toma03>')).toBe(CNPJ)
+    expect(pagador('<toma4><toma>4</toma><CNPJ>55666777000188</CNPJ></toma4>')).toBe('55666777000188')
+    expect(pagador('<toma3><toma>1</toma></toma3>')).toBe('')
+    expect(motor.lerXmlCte('<nfeProc/>')).toBeNull()
+  })
+
+  it('CT-e simplificado: tomador e chaves em outro lugar do arquivo', () => {
+    const xml = `<CTeSimp><infCte Id="CTe${chaveCte(9)}"><ide><nCT>9</nCT><tpCTe>5</tpCTe></ide><emit><CNPJ>${TRANSPORTADORA}</CNPJ><xNome>T</xNome></emit><toma><toma>4</toma><indIEToma>1</indIEToma><CNPJ>${CNPJ}</CNPJ></toma><det nItem="1"><infNFe><chNFe>${chaveNfe(1)}</chNFe></infNFe></det><total><vTPrest>90.00</vTPrest><vTRec>80.00</vTRec></total></infCte></CTeSimp>`
+    expect(motor.lerXmlCte(xml)).toMatchObject({ tomadorDocumento: CNPJ, chavesNfe: [chaveNfe(1)], valorPrestacao: 90, valorReceber: 80 })
+  })
+})
+
+describe('busca de CT-e e vínculo com a NF-e', () => {
+  it('frete FOB: vincula sozinho pela chave, só consultando, sem mexer em custo nem contas a pagar', async () => {
+    gravar(LIGADA, [nota(1, '1')])
+    naLista(1)
+    await motor.buscarCtesSeChegouAHora()
+    expect(await unico()).toMatchObject({ situacao: 'vinculado', numero: '1', valor: 140, notas: [{ id: 'nf1', numero: '1' }] })
+    expect(chamadas.every((c) => c.metodo === 'GET' && c.url.startsWith('https://api.focusnfe.com.br/v2/ctes_recebidas'))).toBe(true)
+    const b = banco()
+    expect(b.contasAPagar).toEqual([])
+    expect(b.recebimentosCompra).toEqual([nota(1, '1')])
+    expect(b.focusNfe).toMatchObject({ apiToken: 'token-de-homologacao', recebidas: { tokenProducao: TOKEN }, ctes: { versao: 1, erro: '' } })
+    // Só na hora marcada, e só o que é novo.
+    chamadas = []
+    await motor.buscarCtesSeChegouAHora()
+    expect(chamadas).toHaveLength(0)
+    await motor.buscarCtes()
+    expect(chamadas.map((c) => c.url)).toEqual([expect.stringContaining('versao=1')])
+    expect(banco().ctesFocusRecebidos).toHaveLength(1)
+  })
+
+  it('CT-e chega antes da nota: espera e vincula quando ela entra; se a entrada some, volta a esperar', async () => {
+    naLista(1, xmlCte(1, { notas: [chaveNfe(1), chaveNfe(2)] }))
+    await motor.buscarCtes()
+    expect(await unico()).toMatchObject({ situacao: 'aguardando', explicacao: expect.stringContaining('NF 1, NF 2') })
+    const b = banco()
+    salvarBanco({ ...b, recebimentosCompra: [nota(1, '1')] })
+    expect(await unico()).toMatchObject({ situacao: 'aguardando', explicacao: expect.stringContaining('NF 2'), notas: [{ id: 'nf1' }] })
+    salvarBanco({ ...b, recebimentosCompra: [nota(1, '1'), nota(2, '1')] })
+    expect((await unico()).situacao).toBe('vinculado')
+    salvarBanco({ ...b, recebimentosCompra: [] })
+    expect((await unico()).situacao).toBe('aguardando')
+  })
+
+  it('frete pago pelo fornecedor (CIF): fica fora e o arquivo não é guardado', async () => {
+    gravar(LIGADA, [nota(1, '0')])
+    naLista(1, xmlCte(1, { toma: '<toma3><toma>0</toma></toma3>' }))
+    await motor.buscarCtes()
+    expect((await unico()).situacao).toBe('ignorado')
+    expect(banco().ctesFocusRecebidos[0].xml).toBeUndefined()
+  })
+
+  it.each([
+    ['nota CIF, mas o CT-e cobra da empresa', [nota(1, '0')], {}, 'por conta do fornecedor'],
+    ['nota FOB, mas o CT-e cobra do fornecedor', [nota(1, '1')], { toma: '<toma3><toma>0</toma></toma3>' }, 'cobra de outra pessoa'],
+    ['nota sem o arquivo guardado', [nota(1, '1', { xml: undefined })], {}, 'não informado'],
+    ['nota recusada', [nota(1, '1', { status: 'cancelado' })], {}, 'recusada ou cancelada'],
+    ['CT-e sem chave de NF-e', [], { notas: [] }, 'não traz a chave'],
+    ['CT-e sem pagador', [], { toma: '' }, 'não diz quem paga'],
+    ['CT-e complementar', [nota(1, '1')], { tipo: '1' }, 'complementar'],
+    ['CT-e substituto', [nota(1, '1')], { tipo: '3' }, 'substitui outro'],
+  ])('%s: vai para conferir', async (_, notas, xml, texto) => {
+    gravar(LIGADA, notas)
+    naLista(1, xmlCte(1, xml))
+    await motor.buscarCtes()
+    expect(await unico()).toMatchObject({ situacao: 'conferir', explicacao: expect.stringContaining(texto) })
+  })
+
+  it('frete de venda (nota da própria empresa) e CT-e cancelado não contam', async () => {
+    gravar(LIGADA, [nota(1, '1')])
+    naLista(1, xmlCte(1, { notas: [chaveNfe(5, CNPJ)] }))
+    naLista(2)
+    await motor.buscarCtes()
+    expect((await tela()).totais).toMatchObject({ vinculado: 1, ignorado: 1 })
+    naFocus.push(resumo(2, { versao: 9, situacao: 'cancelado' }))
+    await motor.buscarCtes()
+    expect((await tela()).totais).toMatchObject({ vinculado: 0, ignorado: 2 })
+  })
+
+  it('nota recusada e importada de novo: vale a que está em uso', async () => {
+    gravar(LIGADA, [nota(1, '1', { id: 'nova' }), nota(1, '1', { status: 'cancelado' })])
+    naLista(1)
+    await motor.buscarCtes()
+    expect(await unico()).toMatchObject({ situacao: 'vinculado', notas: [{ id: 'nova' }] })
+  })
+
+  it('arquivo ainda não liberado ou de outro CT-e: não segura os outros e tenta mais tarde', async () => {
+    gravar(LIGADA, [nota(1, '1')])
+    naFocus = [resumo(1)]
+    naLista(2, xmlCte(3))
+    naLista(4)
+    await motor.buscarCtes()
+    expect((await tela()).totais).toMatchObject({ lendo: 2, vinculado: 1 })
+    chamadas = []
+    await motor.buscarCtes()
+    expect(chamadas).toHaveLength(1)
+    xmls[chaveCte(1)] = xmlCte(1)
+    await motor.buscarCtes(true)
+    expect((await tela()).totais).toMatchObject({ lendo: 1, vinculado: 2 })
+  })
+
+  it('anterior à data não entra; data mais antiga relê a lista', async () => {
+    naLista(1, xmlCte(1), { data_emissao: '2026-11-20T10:00:00-03:00' })
+    await motor.buscarCtes()
+    expect(banco().ctesFocusRecebidos ?? []).toHaveLength(0)
+    expect((await chamar('POST', CAMINHO, { ligada: true, desde: '2026-11-01' })).status).toBe(200)
+    await motor.buscarCtes()
+    expect((await tela()).ctes).toHaveLength(1)
+  })
+
+  it('mais de 100 CT-e: lê todas as páginas, baixa por partes e volta logo', async () => {
+    for (let n = 1; n <= 130; n++) naLista(n)
+    await motor.buscarCtes()
+    const b = banco()
+    expect(b.ctesFocusRecebidos).toHaveLength(130)
+    expect(b.ctesFocusRecebidos.filter((c: Linha) => c.lido)).toHaveLength(30)
+    expect(new Date(b.focusNfe.ctes.proximaEm).getTime() - Date.now()).toBeLessThan(3 * 60_000)
+  })
+
+  it('Focus fora do ar, token recusado ou recebimento desligado: escreve o erro e não perde a versão', async () => {
+    naLista(1)
+    for (const [status, texto] of [[503, 'com problema'], [401, 'recusou o token'], [403, 'recebimento de CT-e']] as const) {
+      especial = () => resp({}, status)
+      await motor.buscarCtes()
+      expect((await tela()).erro).toContain(texto)
+      expect(banco().focusNfe.ctes.versao).toBe(0)
+    }
+    especial = null
+    await motor.buscarCtes()
+    expect(await tela()).toMatchObject({ erro: '', totais: { aguardando: 1 } })
+  })
+})
+
+describe('configuração e acesso', () => {
+  it('nasce desligada e não consulta nada até ser ligada', async () => {
+    gravar(null)
+    await motor.buscarCtesSeChegouAHora()
+    expect(chamadas).toHaveLength(0)
+    expect(await tela()).toMatchObject({ ligada: false, desde: '2026-12-01', impedimento: expect.stringContaining('desligada') })
+    expect((await chamar('POST', `${CAMINHO}/buscar`)).status).toBe(409)
+  })
+
+  it('confere na Focus antes de ligar; recusada, não salva', async () => {
+    gravar(null)
+    especial = () => resp({ mensagem: 'CNPJ não autorizado' }, 403)
+    const r = await chamar('POST', CAMINHO, { ligada: true, desde: '2026-12-01' })
+    expect(r).toMatchObject({ status: 400, mensagem: expect.stringMatching(/CNPJ não autorizado.*Nada foi salvo/) })
+    expect(banco().focusNfe.ctes).toBeUndefined()
+    expect((await chamar('POST', CAMINHO, { ligada: true, desde: '2026-02-31' })).status).toBe(400)
+  })
+
+  it('só o Administrador vê, altera e busca; o token nunca volta', async () => {
+    expect((await chamar('GET', CAMINHO, {}, 'tk-comp')).status).toBe(403)
+    expect((await chamar('POST', CAMINHO, { ligada: false, desde: '2026-12-01' }, 'tk-comp')).status).toBe(403)
+    expect((await chamar('POST', `${CAMINHO}/buscar`, {}, 'tk-comp')).status).toBe(403)
+    expect(JSON.stringify(await tela())).not.toContain(TOKEN)
+    expect(chamadas).toHaveLength(0)
+  })
+})

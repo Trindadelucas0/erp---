@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label'
 import { classesCampoBase, classesCampoLista } from '@/components/ui/classes-campo'
 import { cn } from '@/lib/utils'
 import { mascaraCnpj } from '@/lib/documentos'
+import { BuscaDeCtes } from '@/components/focus-nfe/busca-ctes'
 import { ConfiguracaoBuscaNotas } from '@/components/focus-nfe/configuracao-busca-notas'
 
 type CheckFiscal = 'ncm' | 'origem' | 'cst_cfop'
@@ -539,6 +540,8 @@ export function PainelConfiguracaoFocusNfe() {
       </CardPadrao>
 
       <ConfiguracaoBuscaNotas />
+
+      <BuscaDeCtes />
 
       <CardPadrao
         titulo="Formato do DANFE"

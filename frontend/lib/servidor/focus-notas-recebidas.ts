@@ -84,7 +84,7 @@ const SISTEMA = { id: 'sistema', nome: 'Busca automática' } as Registro
 const agora = () => new Date().toISOString()
 const soDigitos = (v: unknown) => String(v ?? '').replace(/\D/g, '')
 const mascarar = (t: string) => (t.length <= 8 ? '••••' : `${t.slice(0, 4)}••••${t.slice(-4)}`)
-const cnpjDaEmpresa = (banco: Banco) => soDigitos(colecao(banco, 'empresas').find((e) => e.active !== false)?.cnpj)
+export const cnpjDaEmpresa = (banco: Banco) => soDigitos(colecao(banco, 'empresas').find((e) => e.active !== false)?.cnpj)
 const pendentes = (banco: Banco) => colecao(banco, 'notasFocusRecebidas') as NotaDaFocus[]
 const notaPorChave = (banco: Banco, chave: string) => colecao(banco, 'recebimentosCompra').filter((r) => r.chaveAcesso === chave)
 
@@ -97,7 +97,7 @@ function gravarConfig(banco: Banco, mudanca: Partial<ConfigBusca>) {
   banco.focusNfe = { ...atual, recebidas: { ...configDe(banco), ...mudanca } }
 }
 
-function dataValida(v: string) {
+export function dataValida(v: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false
   const d = new Date(`${v}T12:00:00Z`)
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v
@@ -189,7 +189,7 @@ function pendentesParaTela(banco: Banco) {
 // ─── Chamadas à Focus ────────────────────────────────────────────────────────
 
 /** Erro que interrompe a rodada inteira (token, limite, Focus fora do ar), já em texto para a tela. */
-class ErroDaFocus extends Error {
+export class ErroDaFocus extends Error {
   /** `geral`: vale para todas as notas (token, limite). Sem ele, pode ser problema só daquela nota. */
   constructor(mensagem: string, public geral = false) {
     super(mensagem)
@@ -204,7 +204,7 @@ const recado = (texto: string) => {
   }
 }
 
-async function chamar(token: string, caminho: string, corpo?: unknown): Promise<{ status: number; texto: string; cabecalho: Headers }> {
+export async function chamar(token: string, caminho: string, corpo?: unknown): Promise<{ status: number; texto: string; cabecalho: Headers }> {
   let r: Response
   let texto: string
   try {
