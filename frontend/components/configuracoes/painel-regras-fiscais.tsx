@@ -9,6 +9,7 @@ import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { Button } from '@/components/ui/button'
 import { SelectPadrao } from '@/components/ui/select-padrao'
 import { CampoLookupCatalogo, type ItemCatalogo } from '@/components/compartilhado/campo-lookup-catalogo'
+import { numeroOpcional, textoDoNumero } from '@/lib/numero-brasileiro'
 
 type Grupo = 'mercadoria' | 'transporte'
 type Modo = 'nota' | 'pre_definida'
@@ -43,8 +44,8 @@ export function PainelRegrasFiscais() {
     clienteHttp.get<{ regras: Record<Grupo, Regra> & { baseIcms?: string; operacoes?: RegraOperacao[] } }>('/configuracoes/regras-fiscais').then(({ data }) => {
       if (!ativo) return
       setForm({
-        mercadoria: { modo: data.regras.mercadoria.modo, aliquota: data.regras.mercadoria.aliquota?.toString() ?? '' },
-        transporte: { modo: data.regras.transporte.modo, aliquota: data.regras.transporte.aliquota?.toString() ?? '' },
+        mercadoria: { modo: data.regras.mercadoria.modo, aliquota: textoDoNumero(data.regras.mercadoria.aliquota) },
+        transporte: { modo: data.regras.transporte.modo, aliquota: textoDoNumero(data.regras.transporte.aliquota) },
       })
       setCarregado(true)
       setBaseIcms(data.regras.baseIcms ?? 'bruto')
@@ -63,8 +64,7 @@ export function PainelRegrasFiscais() {
     setMensagem('')
     const regras = {} as Record<Grupo, Regra>
     for (const { id, rotulo } of GRUPOS) {
-      const texto = form[id].aliquota.trim().replace(',', '.')
-      const aliquota = texto === '' ? null : Number(texto)
+      const aliquota = numeroOpcional(form[id].aliquota)
       if (form[id].modo === 'pre_definida' && (aliquota == null || !Number.isFinite(aliquota) || aliquota < 0 || aliquota > 100)) {
         setErro(`${rotulo}: informe uma alíquota entre 0 e 100.`)
         return

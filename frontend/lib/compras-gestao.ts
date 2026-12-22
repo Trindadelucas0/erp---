@@ -20,6 +20,7 @@
  */
 
 import { validarParametrosAutomacao } from '@/lib/compras-automacao'
+import { numeroOpcional } from '@/lib/numero-brasileiro'
 
 export type PoliticaLimite = 'avisar' | 'exigir_aprovacao' | 'bloquear'
 
@@ -101,9 +102,7 @@ export const DEFINICAO_METAS: { chave: ChaveMeta; rotulo: string; unidade: strin
 // ─── Validação ───────────────────────────────────────────────────────────────
 
 const numeroOuNull = (v: unknown): number | null => {
-  if (v === '' || v == null) return null
-  const n = Number(String(v).replace(',', '.'))
-  return Number.isFinite(n) ? n : NaN
+  return typeof v === 'number' ? v : numeroOpcional(v)
 }
 
 /** Confere e normaliza a configuração. Devolve a config pronta ou o primeiro erro. */

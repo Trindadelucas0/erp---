@@ -55,16 +55,12 @@ import { bancoBoleto, type SituacaoBoleto } from '@/lib/parametros-boleto'
 import { conectorDoBanco, conectorExtratoDoBanco, conectorPixDoBanco, ehCertificadoPem, ehChavePem, faltasDaConexao, faltasDoExtrato, faltasDoParametro, faltasDoPix, pemDoArquivo } from '@/lib/servidor/boleto-bancos'
 import { conferirParametroParaEmitir, marcarBoletoPendente, pedidoDeBoletoDaConta } from '@/lib/servidor/boletos'
 import { modoHomologacao } from '@/lib/servidor/homologacao'
+import { numeroRecebido } from '@/lib/numero-brasileiro'
 
 type Resposta = { corpo: unknown; status?: number }
 const falha = (mensagem: string, status = 400): Resposta => ({ corpo: { mensagem }, status })
 const arred = (v: number) => Math.round(v * 100) / 100
-const num = (v: unknown) => {
-  if (typeof v === 'number') return v
-  const texto = String(v ?? '').trim()
-  if (!texto) return NaN
-  return Number(texto.includes(',') ? texto.replace(/\./g, '').replace(',', '.') : texto)
-}
+const num = numeroRecebido
 const moeda = (v: number) => `R$ ${v.toFixed(2).replace('.', ',')}`
 
 // ─── Turno do caixa ──────────────────────────────────────────────────────────

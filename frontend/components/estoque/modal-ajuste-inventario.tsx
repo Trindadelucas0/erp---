@@ -14,8 +14,8 @@ import { Button } from '@/components/ui/button'
 import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { Label } from '@/components/ui/label'
 import { classesCampo, classesCampoBase } from '@/components/ui/classes-campo'
-import { lerNumero } from '@/lib/precificacao'
 import { cn } from '@/lib/utils'
+import { lerNumeroBr } from '@/lib/numero-brasileiro'
 
 type ModoAjuste = 'quantidade_final' | 'entrada' | 'saida'
 
@@ -70,7 +70,7 @@ export function ModalAjusteInventario({
   }, [aberto, precoCustoAtual])
 
   const preview = useMemo(() => {
-    const qtd = lerNumero(quantidade)
+    const qtd = lerNumeroBr(quantidade)
     if (qtd == null) return null
 
     let delta: number
@@ -101,7 +101,7 @@ export function ModalAjusteInventario({
 
   async function salvar() {
     setErro('')
-    const qtd = lerNumero(quantidade)
+    const qtd = lerNumeroBr(quantidade)
     if (qtd == null || qtd < 0) {
       setErro('Informe uma quantidade válida (zero ou mais)')
       return
@@ -120,7 +120,7 @@ export function ModalAjusteInventario({
       return
     }
 
-    const precoParseado = lerNumero(precoCusto)
+    const precoParseado = lerNumeroBr(precoCusto)
     if (precoCusto.trim() && precoParseado == null) {
       setErro('Preço de custo inválido')
       return

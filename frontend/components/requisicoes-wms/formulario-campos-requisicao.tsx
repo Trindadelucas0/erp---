@@ -12,6 +12,7 @@ import {
   ROTULO_TIPO_OPERACAO,
   type RequisicaoWms,
 } from '@/lib/requisicoes-wms'
+import { numeroOpcional, textoDoNumero } from '@/lib/numero-brasileiro'
 
 export type FormRequisicao = {
   tipoOperacao: string
@@ -44,7 +45,7 @@ export function requisicaoParaForm(item: RequisicaoWms): FormRequisicao {
     origemEnderecoId: item.origemEnderecoId ?? '',
     destinoEnderecoId: item.destinoEnderecoId ?? '',
     produtoId: item.produtoId ?? '',
-    quantidade: item.quantidade != null ? String(item.quantidade) : '',
+    quantidade: textoDoNumero(item.quantidade),
     responsavelId: item.responsavelId ?? '',
     observacao: item.observacao ?? '',
   }
@@ -58,7 +59,7 @@ export function formParaPayload(form: FormRequisicao) {
     origemEnderecoId: form.origemEnderecoId || null,
     destinoEnderecoId: form.destinoEnderecoId || null,
     produtoId: form.produtoId || null,
-    quantidade: qtd ? Number(qtd.replace(',', '.')) : null,
+    quantidade: numeroOpcional(qtd),
     responsavelId: form.responsavelId || null,
     observacao: form.observacao.trim() || null,
   }

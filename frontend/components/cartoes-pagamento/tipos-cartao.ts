@@ -1,4 +1,5 @@
 import type { CodigoBandeiraCartao, TipoCartaoPagamento } from '@/lib/bandeiras-cartao'
+import { numeroRecebido } from '@/lib/numero-brasileiro'
 
 export type AdquirenteLista = {
   id: string
@@ -46,10 +47,5 @@ export function formatarMoedaInput(valor: number): string {
 }
 
 export function parseNumeroBr(texto: string): number {
-  const limpo = texto.trim().replace(/\s/g, '')
-  if (!limpo) return NaN
-  if (limpo.includes(',')) {
-    return Number(limpo.replace(/\./g, '').replace(',', '.'))
-  }
-  return Number(limpo)
+  return numeroRecebido(texto)
 }

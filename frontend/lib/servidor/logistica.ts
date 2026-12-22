@@ -57,6 +57,7 @@ import { formatarNumeroRequisicao, rotuloNfDaRequisicao } from '@/lib/requisicoe
 import { sugerirEnderecoGuarda } from '@/lib/servidor/wms-operacoes'
 import { hojeDataCivil, retiradaVencida } from '@/lib/entrega-agendada'
 import { chamarNoPainel, gerarTokenDoPainel, tokenDoPainel } from '@/lib/servidor/painel-cliente'
+import { numeroRecebido } from '@/lib/numero-brasileiro'
 
 const MENSAGEM_TOTEM_RETIRADA_VENCIDA = 'O prazo para retirar este pedido venceu. Procure o balcão.'
 
@@ -605,7 +606,7 @@ export function biparRequisicao(banco: Banco, r: Registro, valor: string, usuari
   if (feita >= quantidade - 1e-9) throw new ErroLogistica('QUANTIDADE A MAIS: esta ordem já está completa. Conclua a separação.', 409)
   let vezes = 1
   if (quantidadeInformada != null && String(quantidadeInformada).trim() !== '') {
-    vezes = Number(String(quantidadeInformada).replace(',', '.'))
+    vezes = numeroRecebido(quantidadeInformada)
     if (!Number.isFinite(vezes) || vezes <= 0) throw new ErroLogistica('Quantidade da leitura inválida: informe um número maior que zero.')
   }
   const soma = arredQtd(leitura.fator * vezes)

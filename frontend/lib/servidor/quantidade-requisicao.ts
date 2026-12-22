@@ -3,6 +3,7 @@
  * contagem: o que se aceita ao criar, ao conferir e o que acontece com o que ficou para trás.
  */
 import { arredQtd } from '@/lib/missoes-separacao'
+import { lerNumeroBr } from '@/lib/numero-brasileiro'
 import type { Banco, Registro } from '@/lib/servidor/banco-json'
 import { enderecoControlado, novaRequisicao, saldoNoEndereco } from '@/lib/servidor/estoque-enderecos'
 
@@ -26,8 +27,8 @@ export function problemaDaQuantidadePedida(tipo: string, quantidade: unknown): s
  */
 export function lerQuantidadeExecutada(banco: Banco, r: Registro, valor: string): { quantidade: number } | { problema: string } {
   if (/^\d{8,14}$/.test(valor)) return { problema: 'Isto parece um código de barras. Neste passo, digite a quantidade.' }
-  const qtd = Number(valor.replace(',', '.'))
-  if (!Number.isFinite(qtd) || qtd < 0) return { problema: 'Quantidade inválida.' }
+  const qtd = lerNumeroBr(valor)
+  if (qtd === null || qtd < 0) return { problema: 'Quantidade inválida.' }
   if (!MOVEM_SALDO.includes(String(r.tipoOperacao))) return { quantidade: qtd }
   if (qtd === 0) return { problema: 'Informe quanto foi levado (maior que zero). Se não há o que levar, cancele a requisição.' }
   const pedida = Number(r.quantidade) || 0

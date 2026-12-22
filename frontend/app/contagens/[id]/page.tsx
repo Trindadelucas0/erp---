@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { TituloPagina } from '@/components/ui/titulo-pagina'
 import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
+import { textoDoNumero } from '@/lib/numero-brasileiro'
 
 type EntradaSessao = {
   id: string
@@ -604,15 +605,14 @@ function ConteudoSessaoContagem() {
                       {editavel ? (
                         <span className="inline-flex items-center gap-1.5">
                           <Input
-                            type="number"
-                            min={0}
-                            step="any"
+                            name={`contagem-${item.id}`}
+                            inputMode="decimal"
                             className="h-8 w-24"
                             value={
                               rascunhosQtd[item.id] !== undefined
                                 ? rascunhosQtd[item.id]
                                 : Number.isFinite(item.qtdContada)
-                                  ? String(item.qtdContada)
+                                  ? textoDoNumero(item.qtdContada)
                                   : '0'
                             }
                             disabled={acao}
@@ -621,7 +621,7 @@ function ConteudoSessaoContagem() {
                                 rascunhosQtd[item.id] !== undefined
                                   ? rascunhosQtd[item.id]
                                   : Number.isFinite(item.qtdContada)
-                                    ? String(item.qtdContada)
+                                    ? textoDoNumero(item.qtdContada)
                                     : '0'
                               setRascunhosQtd((prev) => ({ ...prev, [item.id]: atual }))
                               e.target.select()

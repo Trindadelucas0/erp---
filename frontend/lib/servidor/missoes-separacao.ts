@@ -52,6 +52,7 @@ import { atenderInterrupcao, convocarEquipe, interrupcaoPendenteDe, proximaTaref
 import { contagemConvocadaPara } from '@/lib/servidor/entrada-notas'
 import { bloquearAteContagem, criarInventarioEndereco, enderecoControlado, moverSaldo } from '@/lib/servidor/estoque-enderecos'
 import { itensQueSaem } from '@/lib/servidor/estoque'
+import { numeroRecebido } from '@/lib/numero-brasileiro'
 
 type Resposta = { corpo: unknown; status?: number }
 
@@ -1023,7 +1024,7 @@ function acaoDaConferencia(banco: Banco, m: MissaoRegistro, acao: string, corpo:
       if (!achado) throw new ErroLogistica(`PRODUTO FORA DA SEPARAÇÃO: o código "${valor}" não é de nenhum item desta missão. Separe à parte e avise o supervisor.`, 409)
       let vezes = 1
       if (corpo.quantidade != null && texto(corpo.quantidade) !== '') {
-        vezes = Number(texto(corpo.quantidade).replace(',', '.'))
+        vezes = numeroRecebido(corpo.quantidade)
         if (!Number.isFinite(vezes) || vezes <= 0) throw new ErroLogistica('Quantidade da leitura inválida.')
       }
       c.contado = { ...c.contado, [achado.produtoId]: arredQtd((c.contado[achado.produtoId] ?? 0) + achado.fator * vezes) }

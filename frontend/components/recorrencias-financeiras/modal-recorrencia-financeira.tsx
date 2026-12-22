@@ -20,6 +20,7 @@ import {
 } from '@/lib/fornecedor-deep-link'
 import { usePermissao } from '@/hooks/use-permissao'
 import type { RecorrenciaFinanceiraLista } from './tipos-recorrencia'
+import { numeroRecebido } from '@/lib/numero-brasileiro'
 
 type Props = {
   aberto: boolean
@@ -77,11 +78,7 @@ const formVazio = (): FormRecorrencia => ({
   ativo: true,
 })
 
-function parseDinheiro(texto: string): number {
-  const t = texto.trim().replace(/\./g, '').replace(',', '.')
-  const n = Number(t)
-  return Number.isFinite(n) ? n : Number.NaN
-}
+const parseDinheiro = numeroRecebido
 
 const moeda = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 

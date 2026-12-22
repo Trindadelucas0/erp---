@@ -41,6 +41,7 @@ import type { SalarioMinimoOficial } from '@/lib/rh/salario-minimo-bc'
 import { PainelComissaoVendas } from '@/components/pessoas/painel-comissao-vendas'
 import { PainelPremiacoes } from '@/components/pessoas/painel-premiacoes'
 import type { RegraPremiacao } from '@/lib/rh/premiacoes'
+import { numeroRecebido } from '@/lib/numero-brasileiro'
 
 /** AAAA-MM-DD → DD/MM/AAAA */
 const dataBr = (iso: string) => iso.split('-').reverse().join('/')
@@ -121,8 +122,7 @@ function formParaRegra(f: FormRegra): Omit<RegraSalario, 'id'> {
 }
 
 function pct(t: string) {
-  const v = Number(String(t).replace(',', '.'))
-  return Number.isFinite(v) ? v : NaN
+  return String(t).trim() === '' ? 0 : numeroRecebido(t)
 }
 
 /** Regra de comissão da aba "Comissão de vendas" (lista vinda de /regras-comissao). */

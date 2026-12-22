@@ -25,15 +25,21 @@ import {
   type CreditosInformados,
   type NotaFiscal,
 } from '@/lib/notas-fiscais'
+import { lerNumeroBr, numeroIlegivel, textoDoNumero } from '@/lib/numero-brasileiro'
 
 type CamposCredito = Record<keyof CreditosInformados, string>
 const paraCampos = (c: CreditosInformados): CamposCredito => ({
-  icmsCompras: c.icmsCompras ? String(c.icmsCompras) : '',
-  baseCreditoPisCofinsCompras: c.baseCreditoPisCofinsCompras ? String(c.baseCreditoPisCofinsCompras) : '',
-  saldoCredorIcmsAnterior: c.saldoCredorIcmsAnterior ? String(c.saldoCredorIcmsAnterior) : '',
-  lucroRealPeriodo: c.lucroRealPeriodo ? String(c.lucroRealPeriodo) : '',
+  icmsCompras: c.icmsCompras ? textoDoNumero(c.icmsCompras) : '',
+  baseCreditoPisCofinsCompras: c.baseCreditoPisCofinsCompras ? textoDoNumero(c.baseCreditoPisCofinsCompras) : '',
+  saldoCredorIcmsAnterior: c.saldoCredorIcmsAnterior ? textoDoNumero(c.saldoCredorIcmsAnterior) : '',
+  lucroRealPeriodo: c.lucroRealPeriodo ? textoDoNumero(c.lucroRealPeriodo) : '',
 })
-const num = (v: string) => Number(String(v).replace(',', '.')) || 0
+const paraNumeros = (c: CamposCredito): CreditosInformados => ({
+  icmsCompras: lerNumeroBr(c.icmsCompras) ?? 0,
+  baseCreditoPisCofinsCompras: lerNumeroBr(c.baseCreditoPisCofinsCompras) ?? 0,
+  saldoCredorIcmsAnterior: lerNumeroBr(c.saldoCredorIcmsAnterior) ?? 0,
+  lucroRealPeriodo: lerNumeroBr(c.lucroRealPeriodo) ?? 0,
+})
 
 function ConteudoApuracao() {
   const [competencia, setCompetencia] = useState(competenciaAtual())
@@ -71,21 +77,17 @@ function ConteudoApuracao() {
   // Mesma conta do servidor, refeita na hora com os valores digitados.
   const apuracao: Apuracao = useMemo(
     () =>
-      apurarLucroReal(notas, competencia, {
-        icmsCompras: num(campos.icmsCompras),
-        baseCreditoPisCofinsCompras: num(campos.baseCreditoPisCofinsCompras),
-        saldoCredorIcmsAnterior: num(campos.saldoCredorIcmsAnterior),
-        lucroRealPeriodo: num(campos.lucroRealPeriodo),
-      }),
+      apurarLucroReal(notas, competencia, paraNumeros(campos)),
     [notas, competencia, campos]
   )
 
   async function salvar(e: FormEvent) {
     e.preventDefault()
+    if (Object.values(campos).some(numeroIlegivel)) return setErro('Confira os valores: use só números (ex.: 1500 ou 1.500,00).')
     setSalvando(true)
     setErro('')
     try {
-      await clienteHttp.put(`/notas-fiscais/apuracao/${competencia}`, campos)
+      await clienteHttp.put(`/notas-fiscais/apuracao/${competencia}`, paraNumeros(campos))
       setSalvo(true)
       setMensagem(`Apuração de ${nomeCompetencia(competencia)} salva.`)
     } catch (err) {
@@ -100,9 +102,8 @@ function ConteudoApuracao() {
       <InputPadrao
         rotulo={rotulo}
         name={`apuracao-${chave}`}
-        type="number"
-        step="0.01"
-        min={chave === 'lucroRealPeriodo' ? undefined : 0}
+        inputMode="decimal"
+        mensagemDeErro={numeroIlegivel(campos[chave]) ? 'Use só números (ex.: 1.500,00).' : undefined}
         value={campos[chave]}
         onChange={(e) => setCampos((c) => ({ ...c, [chave]: e.target.value }))}
       />

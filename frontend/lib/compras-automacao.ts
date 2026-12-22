@@ -20,6 +20,7 @@
  *  - Volume por fornecedor ≥ média mensal comprada (fornecedores com 10% ou mais das compras).
  */
 import type { LimiteMarca, MetaVolumeFornecedor, MetasCompras } from '@/lib/compras-gestao'
+import { numeroRecebido } from '@/lib/numero-brasileiro'
 
 export type ParametrosAutomacao = {
   /** Meses fechados de histórico (3, 6 ou 12). */
@@ -239,7 +240,7 @@ export function calcularProposta(d: DadosAutomacao, p: ParametrosAutomacao, mesA
 
 export function validarParametrosAutomacao(p: Partial<ParametrosAutomacao>): { parametros: ParametrosAutomacao; erro: string } {
   const r = { ...PARAMETROS_AUTOMACAO_PADRAO, ...p }
-  const n = (v: unknown) => Number(String(v).replace(',', '.'))
+  const n = numeroRecebido
   const parametros: ParametrosAutomacao = {
     mesesHistorico: n(r.mesesHistorico),
     crescimento: n(r.crescimento),

@@ -26,6 +26,7 @@ import {
   type TipoPremiacao,
 } from '@/lib/rh/premiacoes'
 import { clienteHttp } from '@/services/api'
+import { numeroOpcional } from '@/lib/numero-brasileiro'
 
 type Form = {
   nome: string
@@ -56,12 +57,7 @@ const VAZIO: Form = {
 }
 
 const textoNumero = (v: number | null | undefined) => (v == null ? '' : String(v).replace('.', ','))
-const lerNumero = (t: string) => {
-  const limpo = t.trim()
-  if (!limpo) return null
-  const v = Number(limpo.includes(',') ? limpo.replace(/\./g, '').replace(',', '.') : limpo)
-  return Number.isFinite(v) ? v : NaN
-}
+const lerNumero = numeroOpcional
 
 function paraForm(r: RegraPremiacao): Form {
   return {

@@ -13,6 +13,7 @@
  */
 import { confereEndereco, normalizarCodigo } from '@/lib/logistica'
 import { arredQtd } from '@/lib/missoes-separacao'
+import { numeroRecebido } from '@/lib/numero-brasileiro'
 
 /** Impressão de um código (cyrb53), misturada com o `sal` da missão. */
 export function impressaoDoCodigo(sal: string, codigo: unknown): string {
@@ -147,7 +148,7 @@ export function aplicarLeituraLocal<M extends MissaoLocal>(
   if (alvo.separada >= alvo.quantidade - 1e-9) return recusa('QUANTIDADE A MAIS: esta ordem já está completa. Conclua a separação.', id)
   let vezes = 1
   if (leitura.quantidade != null && String(leitura.quantidade).trim() !== '') {
-    vezes = Number(String(leitura.quantidade).replace(',', '.'))
+    vezes = numeroRecebido(leitura.quantidade)
     if (!Number.isFinite(vezes) || vezes <= 0) return recusa('Quantidade da leitura inválida: informe um número maior que zero.', id)
   }
   const soma = arredQtd(codigo.fator * vezes)

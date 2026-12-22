@@ -13,6 +13,7 @@ import { classesCampo } from '@/components/ui/classes-campo'
 import { Aviso, SeletorCompetencia, competenciaAtual, mensagemDeErroApi, nomeCompetencia } from '@/components/pessoas/comum'
 import { clienteHttp } from '@/services/api'
 import { avisosMeta, type MetaMes, type Progresso } from '@/lib/vendas/metas'
+import { numeroOpcional } from '@/lib/numero-brasileiro'
 
 type Vendedor = { id: string; nome: string; cargo: string; ehVendedor: boolean }
 type Resposta = {
@@ -26,10 +27,7 @@ type Resposta = {
 
 const moeda = (v: number | null | undefined) => (v == null ? '—' : v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }))
 const paraTexto = (v: number | null | undefined) => (v == null ? '' : String(v).replace('.', ','))
-const paraNumero = (t: string) => {
-  const limpo = t.trim().replace(/\./g, '').replace(',', '.')
-  return limpo === '' ? null : Number(limpo)
-}
+const paraNumero = numeroOpcional
 
 function Barra({ p }: { p: Progresso }) {
   if (p.percentual == null) return <span className="text-xs text-muted-foreground">Sem meta</span>

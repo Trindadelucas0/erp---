@@ -16,6 +16,7 @@ import { BuscaProdutoLinhaIa, reais, type ProdutoDaLinhaIa } from '@/components/
 import { clienteHttp } from '@/services/api'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { cn } from '@/lib/utils'
+import { numeroRecebido } from '@/lib/numero-brasileiro'
 
 const TIPOS_ACEITOS = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf']
 const LIMITE_ARQUIVO_MB = 5
@@ -83,7 +84,7 @@ const GRUPOS: { id: Situacao; titulo: string }[] = [
 /** Explicação da IA maior que isto ganha o botão "ver mais". */
 const MOTIVO_CURTO = 110
 
-const numero = (qtd: string) => Number(qtd.replace(',', '.'))
+const numero = numeroRecebido
 
 export type ItemImportado = { produtoId: string; quantidade: number }
 

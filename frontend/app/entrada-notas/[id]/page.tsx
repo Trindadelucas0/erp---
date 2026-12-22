@@ -72,6 +72,7 @@ import { extrairSerieNumeroChave, tituloAnaliseEntrada } from '@/lib/chave-acess
 import { gravarDeepLinkFornecedor } from '@/lib/fornecedor-deep-link'
 import { prepararImagemAteBytes } from '@/lib/comprimir-imagem-ate-bytes'
 import type { StatusDaAba } from '@/hooks/use-validacao-de-abas'
+import { CampoNumeroCompra } from '@/components/pedidos-compra/campo-numero-compra'
 
 const MAX_BYTES_ANEXO_DIVERGENCIA = 2 * 1024 * 1024
 const MIMES_ANEXO_DIVERGENCIA_OK = new Set([
@@ -3141,15 +3142,13 @@ function ConteudoDetalheEntrada() {
                             </div>
                             <div className="min-w-[120px]">
                               <Label htmlFor={`fin-valor-${index}`}>Valor</Label>
-                              <input
+                              <CampoNumeroCompra
                                 id={`fin-valor-${index}`}
-                                type="number"
-                                step="0.01"
-                                min="0"
+                                name={`fin-valor-${index}`}
+                                dinheiro
                                 className="mt-1 block w-full max-w-xs min-w-0 rounded-md border bg-background px-3 py-2 text-sm"
-                                value={parcela.valor}
-                                onChange={(e) => {
-                                  const v = e.target.value
+                                valor={parcela.valor}
+                                aoMudar={(v) => {
                                   setFinParcelas((prev) =>
                                     prev.map((p, i) => (i === index ? { ...p, valor: v } : p))
                                   )
@@ -3302,12 +3301,13 @@ function ConteudoDetalheEntrada() {
                         </div>
                         <div className="min-w-[120px]">
                           <Label htmlFor={`doc-valor-${index}`}>Valor</Label>
-                          <input
+                          <CampoNumeroCompra
                             id={`doc-valor-${index}`}
+                            name={`doc-valor-${index}`}
+                            dinheiro
                             className="mt-1 block w-full rounded-md border bg-background px-3 py-2 text-sm"
-                            value={parcela.valor}
-                            onChange={(e) => {
-                              const v = e.target.value
+                            valor={parcela.valor}
+                            aoMudar={(v) => {
                               setFinParcelas((prev) =>
                                 prev.map((p, i) => (i === index ? { ...p, valor: v } : p))
                               )
@@ -3964,12 +3964,13 @@ function ConteudoDetalheEntrada() {
                             </div>
                             <div className="min-w-[120px]">
                               <Label htmlFor={`doc-fin-valor-${index}`}>Valor</Label>
-                              <input
+                              <CampoNumeroCompra
                                 id={`doc-fin-valor-${index}`}
+                                name={`doc-fin-valor-${index}`}
+                                dinheiro
                                 className="mt-1 block w-full rounded-md border bg-background px-3 py-2 text-sm"
-                                value={parcela.valor}
-                                onChange={(e) => {
-                                  const v = e.target.value
+                                valor={parcela.valor}
+                                aoMudar={(v) => {
                                   setFinParcelas((prev) =>
                                     prev.map((p, i) => (i === index ? { ...p, valor: v } : p))
                                   )

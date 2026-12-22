@@ -21,6 +21,7 @@ import {
   type ParametrizacaoCustos,
   type RegimeTributario,
 } from '@/lib/parametrizacao-custos'
+import { lerNumeroBr, numeroIlegivel } from '@/lib/numero-brasileiro'
 
 const CAMPOS_NUMERICOS = [
   'pis',
@@ -49,12 +50,7 @@ function textoPercentual(valor: number | null): string {
   return String(valor).replace('.', ',')
 }
 
-function parsePercentual(texto: string): number | null {
-  const t = texto.trim().replace(',', '.')
-  if (!t) return null
-  const n = Number(t)
-  return Number.isFinite(n) ? n : null
-}
+const parsePercentual = lerNumeroBr
 
 function formatarPercentual(valor: number): string {
   return `${valor.toLocaleString('pt-BR', { maximumFractionDigits: 2, minimumFractionDigits: 0 })}%`
@@ -148,9 +144,16 @@ export function PainelParametrizacaoCustos() {
   }
 
   async function gravar() {
-    setSalvando(true)
     setErro('')
     setMensagem('')
+    // Percentual que não dá para ler: avisa no campo em vez de gravar vazio.
+    const ilegiveis = CAMPOS_NUMERICOS.filter((c) => numeroIlegivel(form[c]))
+    if (ilegiveis.length) {
+      setErrosCampos(Object.fromEntries(ilegiveis.map((c) => [c, 'Use só números (ex.: 3,5).'])))
+      setErro('Confira os percentuais destacados: use só números (ex.: 3,5).')
+      return
+    }
+    setSalvando(true)
     try {
       const { data } = await clienteHttp.put<{ parametrizacao: ParametrizacaoCustos }>(
         '/configuracoes/parametrizacao-custos',

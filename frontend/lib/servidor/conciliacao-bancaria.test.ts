@@ -34,6 +34,7 @@ describe('leitura do extrato', () => {
 
   it('aponta a linha com data ou valor errado', () => {
     expect(() => lerExtratoCsv('data;historico;documento;valor\n5-12-26;X;;10,00')).toThrow(/Linha 2.*data/)
+    expect(lerExtratoCsv('05/12/2026;X;;-1.500')[0].valor).toBe(-1500)
     expect(() => lerExtratoCsv('05/12/2026;X;;abc')).toThrow(/Linha 1.*valor/)
   })
 

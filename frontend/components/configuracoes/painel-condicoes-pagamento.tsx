@@ -33,6 +33,7 @@ import {
   type CondicaoPagamento,
   type FormaPagamento,
 } from '@/lib/financeiro/condicoes-pagamento'
+import { lerNumeroBr, numeroIlegivel } from '@/lib/numero-brasileiro'
 
 type TipoAjuste = 'nenhum' | 'acrescimo' | 'desconto'
 type Form = {
@@ -70,7 +71,7 @@ const FORM_VAZIO: Form = {
 }
 
 const textoPercentual = (v: number) => (v ? String(v).replace('.', ',') : '')
-const lerPercentual = (t: string) => Number(t.trim().replace(',', '.')) || 0
+const lerPercentual = (t: string) => lerNumeroBr(t) ?? 0
 const pct = (v: number) => `${v.toLocaleString('pt-BR')}%`
 const moeda = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 const arred2 = (v: number) => Math.round(v * 100) / 100
@@ -227,6 +228,9 @@ export function PainelCondicoesPagamento() {
   async function salvar(e: FormEvent) {
     e.preventDefault()
     if (previa.erroPrazos) return setErro('Prazos inválidos: use números separados por barra (ex.: 30/60/90).')
+    const percentuais = [form.tipoAjuste === 'nenhum' ? '' : form.ajuste, form.custo, ...form.acrescimos, ...form.custos]
+    const ilegivel = percentuais.find(numeroIlegivel)
+    if (ilegivel !== undefined) return setErro(`Percentual inválido: “${ilegivel}”. Use só números (ex.: 3,5).`)
     const msg = validarCondicao(previa.condicao, lista ?? [])
     if (msg) return setErro(msg)
     setSalvando(true)

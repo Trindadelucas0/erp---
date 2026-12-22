@@ -7,6 +7,7 @@
  * O desconto máximo continua em lib/descontos.
  */
 import { permitidasDoCargo, rotuloPermitida, type AcessoGravado } from '@/lib/permissoes'
+import { lerNumeroBr } from '@/lib/numero-brasileiro'
 
 const formatarMoeda = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 
@@ -65,9 +66,9 @@ export function mensagemLimite(campo: CampoLimite, valor: number, limite: number
 export function lerValorLimite(texto: string): { valor: number | null; erro: string } {
   const limpo = texto.trim().replace(/^R\$\s*/i, '')
   if (!limpo) return { valor: null, erro: '' }
-  const normal = limpo.includes(',') ? limpo.replace(/\./g, '').replace(',', '.') : limpo
-  if (!/^\d+(\.\d{1,2})?$/.test(normal)) return { valor: null, erro: 'Digite um valor em reais, como 5000 ou 5.000,00.' }
-  return { valor: Number(normal), erro: '' }
+  const valor = lerNumeroBr(limpo)
+  if (valor == null || valor < 0 || Math.abs(valor * 100 - Math.round(valor * 100)) > 1e-6) return { valor: null, erro: 'Digite um valor em reais, como 5000 ou 5.000,00.' }
+  return { valor, erro: '' }
 }
 
 export function valorParaTexto(valor: number | null | undefined): string {

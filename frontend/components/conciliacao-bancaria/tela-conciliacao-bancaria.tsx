@@ -21,6 +21,7 @@ import { formatarMoedaBr } from '@/lib/contas-a-pagar'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { clienteHttp } from '@/services/api'
 import { ExtratoDoBanco } from './extrato-do-banco'
+import { lerNumeroBr, textoDoNumero } from '@/lib/numero-brasileiro'
 
 type Conta = { id: string; nome: string; tipo: string; ativo: boolean }
 type Plano = { id: string; nome: string; codigo?: string; tipo?: string }
@@ -272,7 +273,7 @@ export function TelaConciliacaoBancaria() {
       direcao: linha && linha.valor > 0 ? 'entrada' : 'saida',
       planoFinanceiroId: '',
       data: linha?.data.slice(0, 10) ?? dataHojeIso(),
-      valor: linha ? String(Math.abs(linha.valor)) : '',
+      valor: linha ? textoDoNumero(Math.abs(linha.valor)) : '',
       historico: linha?.historico ?? '',
       documento: linha?.documento ?? '',
     })
@@ -281,13 +282,15 @@ export function TelaConciliacaoBancaria() {
   }
 
   async function salvarLancamento() {
+    const valor = lerNumeroBr(form.valor)
+    if (valor == null) return setErro('Valor inválido: use só números (ex.: 1.500,00).')
     setSalvandoLancamento(true)
     setErro('')
     try {
       await clienteHttp.post('/conciliacao-bancaria/lancamentos', {
         ...form,
         contaEmpresaId,
-        valor: Number(form.valor.replace(',', '.')),
+        valor,
         documento: form.documento || null,
         // Nascido de uma linha marcada do extrato: o servidor já concilia com ela.
         ...(linhaDoLancamento ? { linhaId: linhaDoLancamento.id } : {}),

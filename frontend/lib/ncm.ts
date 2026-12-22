@@ -16,6 +16,8 @@
  *
  * O produto só aceita NCM cadastrado e ativo.
  */
+import { numeroOpcional } from '@/lib/numero-brasileiro'
+
 
 export const CSTS_ICMS = [
   { valor: '00', rotulo: '00 — Tributada integralmente' },
@@ -97,9 +99,7 @@ export function resumoParametros(n: ParametrosFiscaisNcm): string {
 }
 
 const percentual = (v: unknown) => {
-  if (v === '' || v == null) return null
-  const n = Number(String(v).replace(',', '.'))
-  return Number.isFinite(n) ? n : NaN
+  return typeof v === 'number' ? v : numeroOpcional(v)
 }
 
 /**

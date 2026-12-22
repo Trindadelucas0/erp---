@@ -11,7 +11,7 @@ function CampoQtdEntradaDemo({ inicial = 0 }: { inicial?: number }) {
 
   return (
     <input
-      type="number"
+      inputMode="decimal"
       aria-label="Qtd. Entrada"
       value={rascunho !== undefined ? rascunho : String(qtdContada)}
       onFocus={(e) => {

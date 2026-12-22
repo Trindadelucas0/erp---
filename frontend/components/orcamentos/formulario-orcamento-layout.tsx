@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
 import { AlertTriangle, ArrowLeft, CheckCircle2, Copy, Eraser, History, ImageIcon, MessageCircle, Paperclip, Percent, Printer, Sparkles, Trash2, Truck } from 'lucide-react'
 import { ModalConfirmacao } from '@/components/compartilhado/modal-confirmacao'
@@ -133,6 +133,8 @@ import { useLiberacao, usePermissao } from '@/hooks/use-permissao'
 import { CHAVE_ACAO_APOS_SALVAR, type AcaoAoAbrir, type AcaoAposSalvar } from '@/lib/orcamento-acao-ao-abrir'
 import { useVendedores } from '@/hooks/use-vendedores'
 import { useTelaLarga } from '@/hooks/use-tela-larga'
+import { CampoDecimal } from '@/components/ui/campo-decimal'
+import { textoDoNumero } from '@/lib/numero-brasileiro'
 
 const LIMITE_MENSAGEM = 1000
 const CHAVE_MODAL_FINALIZADO = 'erp.orcamento.finalizado'
@@ -170,49 +172,6 @@ type Props = {
 }
 
 class ErroValidacaoOrcamento extends Error {}
-
-function numeroDoCampo(valor: string): number {
-  const normalizado = valor.replace(',', '.')
-  if (normalizado.trim() === '') return 0
-  const numero = Number(normalizado)
-  return Number.isFinite(numero) ? numero : 0
-}
-
-const textoDoNumero = (valor: number) => String(valor).replace('.', ',')
-
-/**
- * Campo numérico que guarda o texto enquanto a pessoa digita: a vírgula de
- * "10," não some e o campo pode ficar vazio. Ao sair, volta ao valor gravado.
- */
-function CampoDecimal({
-  valor,
-  aoMudar,
-  onFocus,
-  onBlur,
-  ...props
-}: Omit<ComponentProps<'input'>, 'value' | 'onChange'> & { valor: number; aoMudar: (valor: number) => void }) {
-  const [texto, setTexto] = useState<string | null>(null)
-  return (
-    <input
-      {...props}
-      inputMode="decimal"
-      value={texto ?? textoDoNumero(valor)}
-      onFocus={(evento) => {
-        setTexto(textoDoNumero(valor))
-        onFocus?.(evento)
-      }}
-      onChange={(evento) => {
-        const digitado = evento.target.value.replace(/[^\d,.]/g, '')
-        setTexto(digitado)
-        aoMudar(numeroDoCampo(digitado))
-      }}
-      onBlur={(evento) => {
-        setTexto(null)
-        onBlur?.(evento)
-      }}
-    />
-  )
-}
 
 function varianteStatusOrcamento(status: string) {
   if (status === 'convertido') return 'sucesso' as const
@@ -1785,7 +1744,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                                 className={cn(classesCampoCompacto, 'w-20 min-w-0 shrink-0 text-right tabular-nums', avisoQuantidadeForaDoMultiplo(item) && 'border-destructive')}
                                 valor={item.quantidade}
                                 disabled={bloqueado}
-                                aoMudar={(quantidade) => atualizarItem(item.id, { quantidade })}
+                                aoMudar={(quantidade) => atualizarItem(item.id, { quantidade: quantidade ?? 0 })}
                               />
                               <span className="min-w-0 truncate text-xs text-muted-foreground">{unidade}</span>
                             </div>
@@ -1954,7 +1913,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                       className={cn(classesCampoCompacto, 'h-10 w-full text-right')}
                       disabled={bloqueado}
                       valor={orcamento.valorFrete}
-                      aoMudar={(v) => atualizar('valorFrete', v)}
+                      aoMudar={(v) => atualizar('valorFrete', v ?? 0)}
                       aria-invalid={!bloqueado && erroFobSemFrete ? true : undefined}
                       aria-describedby={!bloqueado && erroFobSemFrete ? 'erro-valor-frete' : undefined}
                     />

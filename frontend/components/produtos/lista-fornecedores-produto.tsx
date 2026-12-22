@@ -33,10 +33,7 @@ const itemVazio = (): FornecedorProdutoForm => ({
 })
 
 function filtrarDecimal(valor: string): string {
-  const limpo = valor.replace(/[^\d,.]/g, '')
-  const partes = limpo.replace(/\./g, ',').split(',')
-  if (partes.length <= 1) return partes[0] ?? ''
-  return `${partes[0]},${partes.slice(1).join('')}`
+  return valor.replace(/[^\d,.]/g, '')
 }
 
 export function ListaFornecedoresProduto({

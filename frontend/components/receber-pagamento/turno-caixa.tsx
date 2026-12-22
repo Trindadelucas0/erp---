@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { formatarMoeda } from '@/lib/receber-pagamento-orcamento'
 import { clienteHttp } from '@/services/api'
+import { numeroRecebido } from '@/lib/numero-brasileiro'
 
 export type TurnoCaixa = {
   id: string
@@ -22,11 +23,7 @@ export type TurnoCaixa = {
   valorEsperado: number
 }
 
-function lerValor(texto: string): number {
-  const limpo = texto.trim().replace(/\s|R\$/g, '')
-  if (!limpo) return NaN
-  return Number(limpo.includes(',') ? limpo.replace(/\./g, '').replace(',', '.') : limpo)
-}
+const lerValor = numeroRecebido
 
 function hora(iso: string) {
   const d = new Date(iso)

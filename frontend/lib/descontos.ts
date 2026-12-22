@@ -7,6 +7,8 @@
  *    geral (itens + desconto em R$ sobre o valor cheio dos produtos).
  *  - Acima do limite, alguém com limite maior libera com o próprio login e senha.
  */
+import { numeroOpcional } from '@/lib/numero-brasileiro'
+
 
 export type ItemComDesconto = {
   quantidade?: unknown
@@ -72,9 +74,8 @@ export function textoDoLimite(limite: number | null | undefined): string {
  * Em branco = não permite desconto (grava null). Devolve o erro em texto quando o valor não serve.
  */
 export function lerLimiteDesconto(texto: string): { valor: number | null; erro: string } {
-  const limpo = texto.trim().replace(',', '.')
-  if (!limpo) return { valor: null, erro: '' }
-  const valor = Number(limpo)
+  const valor = numeroOpcional(texto)
+  if (valor == null) return { valor: null, erro: '' }
   if (!Number.isFinite(valor) || valor < 0 || valor > 100) {
     return { valor: null, erro: 'Informe um percentual entre 0 e 100, ou deixe em branco para não permitir desconto.' }
   }

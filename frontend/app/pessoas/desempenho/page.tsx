@@ -35,6 +35,7 @@ import { apurarMes, type RegistroPonto } from '@/lib/rh/ponto'
 import type { ProgramacaoFerias } from '@/lib/rh/ferias'
 import type { Jornada } from '@/lib/rh/jornadas'
 import type { Funcionario } from '@/lib/funcionarios'
+import { numeroOpcional } from '@/lib/numero-brasileiro'
 
 function formatarNumero(v: number | null, unidade: string) {
   if (v == null) return '—'
@@ -87,7 +88,7 @@ function CampoLancamento({
     const texto = valor.trim()
     const anterior = lancamento ? String(lancamento.valor).replace('.', ',') : ''
     if (texto === anterior) return
-    const numero = texto ? Number(texto.replace(/\./g, '').replace(',', '.')) : null
+    const numero = numeroOpcional(texto)
     if (numero != null && !Number.isFinite(numero)) return aoErro(`Valor inválido para ${metrica.nome} de ${funcionario.nome}.`)
     setSalvando(true)
     try {

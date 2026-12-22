@@ -15,6 +15,7 @@ import {
 import { alterarBanco, colecao, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { TIPOS_ENDERECO, tipoEnderecoValido } from '@/lib/servidor/caminho-wms'
 import { acompanharEnderecosRenomeados, limparSaldosZerados, usoDoEndereco } from '@/lib/servidor/enderecos-em-uso'
+import { numeroRecebido } from '@/lib/numero-brasileiro'
 
 const NIVEIS = ['departamento', 'rua', 'predio', 'nivel'] as const
 type Nivel = (typeof NIVEIS)[number]
@@ -80,8 +81,7 @@ function aplicarAtributos(ap: Registro, corpo: Record<string, unknown>) {
   }
   if (corpo.zona !== undefined) ap.zona = String(corpo.zona ?? '').trim().slice(0, 40) || null
   if (corpo.capacidadePesoKg !== undefined) {
-    const texto = String(corpo.capacidadePesoKg ?? '').trim().replace(',', '.')
-    const peso = texto === '' ? 0 : Number(texto)
+    const peso = String(corpo.capacidadePesoKg ?? '').trim() === '' ? 0 : numeroRecebido(corpo.capacidadePesoKg)
     if (!Number.isFinite(peso) || peso < 0) throw new ErroWms('Limite de peso: informe um número em kg (ou deixe vazio).')
     ap.capacidadePesoKg = peso || null
   }

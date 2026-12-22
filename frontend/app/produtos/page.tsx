@@ -80,6 +80,7 @@ import {
 } from '@/lib/validar-codigo-barras-gtin'
 import type { ResultadoCompressaoProduto } from '@/lib/comprimir-imagem-produto'
 import { normalizarSkuProduto } from '@/lib/normalizar-sku'
+import { lerNumeroBr, textoDoNumero } from '@/lib/numero-brasileiro'
 
 type FornecedorOpcao = { id: string; nome: string }
 
@@ -223,16 +224,11 @@ function urlFoto(caminho?: string | null) {
   return resolverUrlUpload(caminho)
 }
 
-function num(v: string): number | undefined {
-  if (!v.trim()) return undefined
-  const n = Number(v.replace(',', '.'))
-  return Number.isFinite(n) ? n : undefined
-}
+const num = (v: string): number | undefined => lerNumeroBr(v) ?? undefined
 
 function int(v: string): number | undefined {
-  if (!v.trim()) return undefined
-  const n = Number(v.replace(/\D/g, ''))
-  return Number.isFinite(n) ? Math.round(n) : undefined
+  const n = lerNumeroBr(v)
+  return n == null ? undefined : Math.round(n)
 }
 
 function calcularErrosFornecedores(
@@ -694,7 +690,7 @@ function ConteudoDaPagina() {
       unidade: p.unidade as string,
       caracteristicas: (p.caracteristicas as string | null) ?? '',
       tipoEntrega: (p.tipoEntrega as FormProduto['tipoEntrega']) ?? 'pronta_entrega',
-      diasParaEntrega: p.diasParaEntrega != null ? String(p.diasParaEntrega) : '',
+      diasParaEntrega: textoDoNumero(p.diasParaEntrega),
       dataValidadePreco: formatarDataIso(p.dataValidadePreco as string | null),
       entregaNoAto: (p.entregaNoAto as boolean) ?? false,
       entregaARetirar: (p.entregaARetirar as boolean) ?? false,
@@ -708,14 +704,14 @@ function ConteudoDaPagina() {
       bloqueadoVenda: (p.bloqueadoVenda as boolean) ?? false,
       desativarAoZerarEstoque: (p.desativarAoZerarEstoque as boolean) ?? false,
       codigoBarras: (p.codigoBarras as string | null) ?? '',
-      pesoKg: p.pesoKg != null ? String(p.pesoKg) : '',
-      alturaCm: p.alturaCm != null ? String(p.alturaCm) : '',
-      larguraCm: p.larguraCm != null ? String(p.larguraCm) : '',
-      comprimentoCm: p.comprimentoCm != null ? String(p.comprimentoCm) : '',
+      pesoKg: textoDoNumero(p.pesoKg),
+      alturaCm: textoDoNumero(p.alturaCm),
+      larguraCm: textoDoNumero(p.larguraCm),
+      comprimentoCm: textoDoNumero(p.comprimentoCm),
       capacidadeEmpilhamento:
-        p.capacidadeEmpilhamento != null ? String(p.capacidadeEmpilhamento) : '',
+        textoDoNumero(p.capacidadeEmpilhamento),
       normaPalete: (p.normaPalete as string | null) ?? '',
-      multiploVenda: p.multiploVenda != null ? String(p.multiploVenda) : '1',
+      multiploVenda: p.multiploVenda != null ? textoDoNumero(p.multiploVenda) : '1',
       permiteVendaFracionada: (p.permiteVendaFracionada as boolean) ?? false,
       unidadeEntregaMultiploVenda: (p.unidadeEntregaMultiploVenda as string | null) ?? '',
       embalagensMaster: ((p.embalagensMaster as Array<{
@@ -725,11 +721,11 @@ function ConteudoDaPagina() {
         larguraCm: number | null
         comprimentoCm: number | null
       }>) ?? []).map((e) => ({
-        quantidade: String(e.quantidade),
+        quantidade: textoDoNumero(e.quantidade),
         codigoBarras: e.codigoBarras ?? '',
-        alturaCm: e.alturaCm != null ? String(e.alturaCm) : '',
-        larguraCm: e.larguraCm != null ? String(e.larguraCm) : '',
-        comprimentoCm: e.comprimentoCm != null ? String(e.comprimentoCm) : '',
+        alturaCm: textoDoNumero(e.alturaCm),
+        larguraCm: textoDoNumero(e.larguraCm),
+        comprimentoCm: textoDoNumero(e.comprimentoCm),
       })),
       enderecosEstoque: ((p.enderecosEstoque as Array<{
         endereco: string
@@ -739,15 +735,15 @@ function ConteudoDaPagina() {
       }>) ?? []).map((e) => ({
         endereco: e.endereco,
         tipo: e.tipo === 'picking' || e.tipo === 'pulmao' ? e.tipo : '',
-        minimo: e.minimo != null ? String(e.minimo) : '',
-        capacidade: e.capacidade != null ? String(e.capacidade) : '',
+        minimo: textoDoNumero(e.minimo),
+        capacidade: textoDoNumero(e.capacidade),
       })),
       nomeCompra: (p.nomeCompra as string | null) ?? '',
-      precoCusto: p.precoCusto != null ? String(p.precoCusto) : '',
-      estoqueMinimo: p.estoqueMinimo != null ? String(p.estoqueMinimo) : '',
-      estoqueMaximo: p.estoqueMaximo != null ? String(p.estoqueMaximo) : '',
-      prazoReposicaoDias: p.prazoReposicaoDias != null ? String(p.prazoReposicaoDias) : '',
-      precoVenda: p.precoVenda != null ? String(p.precoVenda) : '',
+      precoCusto: textoDoNumero(p.precoCusto),
+      estoqueMinimo: textoDoNumero(p.estoqueMinimo),
+      estoqueMaximo: textoDoNumero(p.estoqueMaximo),
+      prazoReposicaoDias: textoDoNumero(p.prazoReposicaoDias),
+      precoVenda: textoDoNumero(p.precoVenda),
       fornecedores: ((p.fornecedores as Array<{
         fornecedorPessoaId: string
         codigoFornecedor: string | null
@@ -757,9 +753,9 @@ function ConteudoDaPagina() {
       }>) ?? []).map((f) => ({
         fornecedorPessoaId: f.fornecedorPessoaId,
         codigoFornecedor: f.codigoFornecedor ?? '',
-        multiploEntrada: f.multiploEntrada != null ? String(f.multiploEntrada) : '',
+        multiploEntrada: textoDoNumero(f.multiploEntrada),
         multiplicadorEntrada:
-          f.multiplicadorEntrada != null ? String(f.multiplicadorEntrada) : '',
+          textoDoNumero(f.multiplicadorEntrada),
         unidadeEntrada: f.unidadeEntrada ?? '',
       })),
       similares: (p.similares as ProdutoSimilarItem[]) ?? [],

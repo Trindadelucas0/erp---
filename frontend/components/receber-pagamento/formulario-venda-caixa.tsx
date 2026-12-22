@@ -8,6 +8,7 @@ import { CardPadrao } from '@/components/ui/card-padrao'
 import { InputPadrao } from '@/components/ui/input-padrao'
 import { notificarAberturaDropdownCatalogo, useInstanciaDropdownCatalogo } from '@/lib/dropdown-catalogo'
 import { clienteHttp } from '@/services/api'
+import { lerNumeroBr } from '@/lib/numero-brasileiro'
 
 export type ClienteLista = {
   id: string
@@ -33,8 +34,7 @@ export function linhaVendaVazia(): LinhaVendaCaixa {
 }
 
 export function quantidadeValida(valor: string) {
-  const numero = Number(valor.replace(',', '.'))
-  return Number.isFinite(numero) && numero > 0
+  return (lerNumeroBr(valor) ?? 0) > 0
 }
 
 export function itensProntos(linhas: LinhaVendaCaixa[]) {
@@ -42,7 +42,7 @@ export function itensProntos(linhas: LinhaVendaCaixa[]) {
     .filter((linha) => linha.produtoId && quantidadeValida(linha.quantidade))
     .map((linha) => ({
       produtoId: linha.produtoId,
-      quantidade: Number(linha.quantidade.replace(',', '.')),
+      quantidade: lerNumeroBr(linha.quantidade) ?? 0,
     }))
 }
 

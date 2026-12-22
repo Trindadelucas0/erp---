@@ -29,6 +29,7 @@ import { pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
 import { tratarOperacoesWms } from '@/lib/servidor/wms-operacoes'
 import { areaForaDaVenda, areasEspeciais, comparadorDoCaminho, enderecosForaDeUso } from '@/lib/servidor/caminho-wms'
 import { movimentar } from '@/lib/servidor/estoque'
+import { numeroRecebido } from '@/lib/numero-brasileiro'
 
 export class ErroEndereco extends Error {
   constructor(mensagem: string, public status = 400) {
@@ -628,7 +629,7 @@ export function tratarEstoqueEnderecos(
     if (!enderecoValido(banco, produto, endereco)) {
       throw new ErroEndereco(`O endereço ${endereco} não existe em Endereços WMS nem no cadastro do produto.`)
     }
-    const quantidade = Number(String(corpo.quantidade ?? '').replace(',', '.'))
+    const quantidade = numeroRecebido(corpo.quantidade)
     if (!Number.isFinite(quantidade) || quantidade < 0) throw new ErroEndereco('Informe a quantidade contada (zero ou mais).')
     const motivo = String(corpo.motivo ?? '').trim()
     if (!motivo) throw new ErroEndereco('Informe o motivo do ajuste (ex.: inventário, guarda inicial).')

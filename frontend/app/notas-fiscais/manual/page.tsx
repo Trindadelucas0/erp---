@@ -32,6 +32,7 @@ import {
   type NotaFiscal,
   type ParticipanteNota,
 } from '@/lib/notas-fiscais'
+import { lerNumeroBr, numeroIlegivel, textoDoNumero } from '@/lib/numero-brasileiro'
 
 type Pessoa = {
   id: string
@@ -77,7 +78,7 @@ const normalizar = (t: unknown) =>
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
     .toLowerCase()
-const num = (v: string) => Number(String(v).replace(',', '.')) || 0
+const num = (v: string) => lerNumeroBr(v) ?? 0
 let seq = 0
 const novaChave = () => `l-${Date.now()}-${seq++}`
 
@@ -183,7 +184,7 @@ function ConteudoNotaManual() {
         origem: p.codigoOrigem ?? '0',
         unidade: p.unidade ?? 'UN',
         quantidade: '1',
-        valorUnitario: String(valor),
+        valorUnitario: textoDoNumero(valor),
       },
     ])
     setBuscaProduto('')
@@ -221,6 +222,7 @@ function ConteudoNotaManual() {
       setErro(erros[0])
       return
     }
+    if (numeroIlegivel(frete)) return setErro('Confira o valor do frete: use só números (ex.: 1.500,00).')
     setSalvando(true)
     setErro('')
     try {
@@ -470,11 +472,11 @@ function ConteudoNotaManual() {
                         </td>
                         <td className="px-2 py-2">
                           <label htmlFor={`${p}-quantidade`} className="sr-only">Quantidade do item {n + 1}</label>
-                          <input id={`${p}-quantidade`} name={`${p}-quantidade`} type="number" min={0} step="any" value={i.quantidade} onChange={(e) => alterarItem(i.chave, { quantidade: e.target.value })} className={cn(classesCampo, 'w-24')} />
+                          <input id={`${p}-quantidade`} name={`${p}-quantidade`} inputMode="decimal" value={i.quantidade} onChange={(e) => alterarItem(i.chave, { quantidade: e.target.value })} className={cn(classesCampo, 'w-24')} />
                         </td>
                         <td className="px-2 py-2">
                           <label htmlFor={`${p}-valor`} className="sr-only">Valor unitário do item {n + 1}</label>
-                          <input id={`${p}-valor`} name={`${p}-valor`} type="number" min={0} step="0.01" value={i.valorUnitario} onChange={(e) => alterarItem(i.chave, { valorUnitario: e.target.value })} className={cn(classesCampo, 'w-28')} />
+                          <input id={`${p}-valor`} name={`${p}-valor`} inputMode="decimal" value={i.valorUnitario} onChange={(e) => alterarItem(i.chave, { valorUnitario: e.target.value })} className={cn(classesCampo, 'w-28')} />
                         </td>
                         <td className="px-2 py-2 text-right tabular-nums">{calc ? formatarMoeda(calc.valorTotal) : '—'}</td>
                         <td className="px-2 py-2 text-right tabular-nums">
@@ -498,7 +500,7 @@ function ConteudoNotaManual() {
         <CardPadrao titulo="4. Totais e geração">
           <div className="space-y-4">
             <div className="grid max-w-2xl gap-3 sm:grid-cols-2">
-              <InputPadrao rotulo="Frete (R$)" name="nota-frete" type="number" min={0} step="0.01" value={frete} onChange={(e) => setFrete(e.target.value)} />
+              <InputPadrao rotulo="Frete (R$)" name="nota-frete" inputMode="decimal" mensagemDeErro={numeroIlegivel(frete) ? 'Use só números (ex.: 1.500,00).' : undefined} value={frete} onChange={(e) => setFrete(e.target.value)} />
             </div>
             <AreaTexto
               rotulo="Informações complementares"

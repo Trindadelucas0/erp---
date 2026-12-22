@@ -29,12 +29,13 @@ import {
 } from '@/lib/vendas/comissao'
 import { Trash2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { CampoDecimal } from '@/components/ui/campo-decimal'
+import { lerNumeroBr } from '@/lib/numero-brasileiro'
 
 type Funcionario = { id: string; nome: string; cargo?: string; externo?: boolean; dataDesligamento?: string | null }
 type Produto = { id: string; sku: string; nomeVenda: string; flagComissao?: boolean }
 
-const numeroOuNulo = (v: string) => (v.trim() === '' ? null : Number(v.replace(',', '.')))
-const numero = (v: string) => Number(v.replace(',', '.')) || 0
+const numero = (v: string) => lerNumeroBr(v) ?? 0
 
 function EditorRegra({ prefixo, regra, aoMudar }: { prefixo: string; regra: RegraComissaoVenda; aoMudar: (r: RegraComissaoVenda) => void }) {
   return (
@@ -67,7 +68,7 @@ function EditorRegra({ prefixo, regra, aoMudar }: { prefixo: string; regra: Regr
           <label htmlFor={`${prefixo}-percentual`} className="text-sm font-medium">
             Percentual de comissão (%)
           </label>
-          <input id={`${prefixo}-percentual`} name={`${prefixo}-percentual`} inputMode="decimal" className={classesCampo} value={String(regra.percentual)} onChange={(e) => aoMudar({ ...regra, percentual: numero(e.target.value) })} />
+          <CampoDecimal id={`${prefixo}-percentual`} name={`${prefixo}-percentual`} className={classesCampo} valor={regra.percentual} aoMudar={(v) => aoMudar({ ...regra, percentual: v ?? 0 })} />
         </div>
       ) : (
         <div className="space-y-2">
@@ -80,27 +81,28 @@ function EditorRegra({ prefixo, regra, aoMudar }: { prefixo: string; regra: Regr
                   <label htmlFor={`${prefixo}-faixa-${i}-ate`} className="text-xs font-medium">
                     {ultima ? 'Acima do limite anterior' : `Faixa ${i + 1}: vendas até (R$)`}
                   </label>
-                  <input
-                    id={`${prefixo}-faixa-${i}-ate`}
-                    name={`${prefixo}-faixa-${i}-ate`}
-                    inputMode="decimal"
-                    className={classesCampo}
-                    disabled={ultima}
-                    value={ultima ? 'sem limite' : String(f.ate ?? '')}
-                    onChange={(e) => aoMudar({ ...regra, faixas: regra.faixas.map((x, j) => (j === i ? { ...x, ate: numeroOuNulo(e.target.value) } : x)) })}
-                  />
+                  {ultima ? (
+                    <input id={`${prefixo}-faixa-${i}-ate`} name={`${prefixo}-faixa-${i}-ate`} className={classesCampo} disabled value="sem limite" readOnly />
+                  ) : (
+                    <CampoDecimal
+                      id={`${prefixo}-faixa-${i}-ate`}
+                      name={`${prefixo}-faixa-${i}-ate`}
+                      className={classesCampo}
+                      valor={f.ate}
+                      aoMudar={(v) => aoMudar({ ...regra, faixas: regra.faixas.map((x, j) => (j === i ? { ...x, ate: v } : x)) })}
+                    />
+                  )}
                 </div>
                 <div className="space-y-1">
                   <label htmlFor={`${prefixo}-faixa-${i}-percentual`} className="text-xs font-medium">
                     Percentual (%)
                   </label>
-                  <input
+                  <CampoDecimal
                     id={`${prefixo}-faixa-${i}-percentual`}
                     name={`${prefixo}-faixa-${i}-percentual`}
-                    inputMode="decimal"
                     className={classesCampo}
-                    value={String(f.percentual)}
-                    onChange={(e) => aoMudar({ ...regra, faixas: regra.faixas.map((x, j) => (j === i ? { ...x, percentual: numero(e.target.value) } : x)) })}
+                    valor={f.percentual}
+                    aoMudar={(v) => aoMudar({ ...regra, faixas: regra.faixas.map((x, j) => (j === i ? { ...x, percentual: v ?? 0 } : x)) })}
                   />
                 </div>
                 {regra.faixas.length > 1 && (
@@ -229,14 +231,13 @@ function ProdutosEspeciais({
                   {p && !p.flagComissao && <span className="block text-xs text-destructive">Sem “Gera comissão” no cadastro: não paga comissão.</span>}
                 </label>
                 <div className="flex items-center gap-1">
-                  <input
+                  <CampoDecimal
                     id={idCampo}
                     name={idCampo}
-                    inputMode="decimal"
                     aria-label={`Comissão (%) de ${p?.nomeVenda ?? 'produto'}`}
                     className={cn(classesCampo, 'text-right')}
-                    value={String(esp.percentual)}
-                    onChange={(e) => aoMudar(regra.produtosEspeciais.map((x, j) => (j === i ? { ...x, percentual: numero(e.target.value) } : x)))}
+                    valor={esp.percentual}
+                    aoMudar={(v) => aoMudar(regra.produtosEspeciais.map((x, j) => (j === i ? { ...x, percentual: v ?? 0 } : x)))}
                   />
                   <span className="text-muted-foreground">%</span>
                 </div>

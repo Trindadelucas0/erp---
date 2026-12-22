@@ -15,6 +15,7 @@ import { classesCampo } from '@/components/ui/classes-campo'
 import { Aviso, dataBr, hojeIsoLocal, mensagemDeErroApi } from '@/components/pessoas/comum'
 import { clienteHttp } from '@/services/api'
 import { PROMOCAO_VAZIA, precoNaPromocao, validarPromocao, type Promocao, type ProdutoPreco, type SituacaoPromocao } from '@/lib/vendas/promocoes'
+import { CampoDecimal } from '@/components/ui/campo-decimal'
 
 type PromocaoLista = Promocao & { situacao: SituacaoPromocao }
 type Produto = { id: string; sku?: string; nomeVenda?: string; precoVenda?: number; precoCusto?: number; ativo?: boolean }
@@ -214,7 +215,7 @@ export function PainelPromocoes() {
                 <label htmlFor="promo-valor" className="text-sm font-medium">
                   {edicao.tipo === 'percentual' ? 'Desconto (%)' : 'Preço promocional (R$)'}
                 </label>
-                <input id="promo-valor" name="promo-valor" inputMode="decimal" className={classesCampo} value={String(edicao.valor)} onChange={(e) => setEdicao({ ...edicao, valor: Number(e.target.value.replace(',', '.')) || 0 })} />
+                <CampoDecimal id="promo-valor" name="promo-valor" className={classesCampo} valor={edicao.valor} aoMudar={(valor) => setEdicao({ ...edicao, valor: valor ?? 0 })} />
               </div>
             </div>
             <div className="flex items-start gap-2">

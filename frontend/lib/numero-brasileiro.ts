@@ -30,6 +30,17 @@ export function lerNumeroBr(texto: unknown): number | null {
   return Number.isFinite(numero) ? numero : null
 }
 
+/** Campo opcional: vazio → null; preenchido e ilegível → NaN (quem valida mostra o erro). */
+export function numeroOpcional(texto: unknown): number | null {
+  if (String(texto ?? '').trim() === '') return null
+  return lerNumeroBr(texto) ?? NaN
+}
+
+/** O que chega da tela na API: número já lido passa direto; texto digitado é lido aqui. Vazio ou ilegível → NaN. */
+export function numeroRecebido(valor: unknown): number {
+  return typeof valor === 'number' ? valor : (lerNumeroBr(valor) ?? NaN)
+}
+
 /** Preenchido com algo que não é número: o campo mostra erro em vez de gravar zero. */
 export function numeroIlegivel(texto: unknown): boolean {
   return String(texto ?? '').trim() !== '' && lerNumeroBr(texto) === null

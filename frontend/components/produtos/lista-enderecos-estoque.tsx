@@ -6,6 +6,7 @@ import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { classesCampo } from '@/components/ui/classes-campo'
 import { ComboboxEnderecoWms } from '@/components/produtos/combobox-endereco-wms'
 import { haEnderecoEstoqueDuplicado } from '@/lib/enderecos-estoque-produto'
+import { lerNumeroBr } from '@/lib/numero-brasileiro'
 
 /** Picking: de onde a separação tira primeiro. Pulmão: reserva que repõe o picking. */
 export type TipoEnderecoEstoque = '' | 'picking' | 'pulmao'
@@ -41,8 +42,8 @@ function linhaDuplicada(itens: EnderecoEstoqueForm[], index: number) {
 /** Converte a linha do formulário para o que vai gravado no produto. */
 export function enderecoEstoqueParaGravar(e: EnderecoEstoqueForm, ordem: number) {
   const numero = (v: string | undefined) => {
-    const n = Number(String(v ?? '').replace(',', '.'))
-    return String(v ?? '').trim() && Number.isFinite(n) && n >= 0 ? n : null
+    const n = lerNumeroBr(v)
+    return n != null && n >= 0 ? n : null
   }
   return {
     endereco: e.endereco.trim(),

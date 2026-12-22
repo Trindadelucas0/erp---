@@ -14,6 +14,8 @@
  * Também calcula cobertura em dias, curva ABCD (faturamento do período; D = não vendeu) e
  * risco de ruptura.
  */
+import { lerNumeroBr } from '@/lib/numero-brasileiro'
+
 
 export const TIPOS_SUGESTAO = [
   { valor: 'media', rotulo: 'Em média de saídas' },
@@ -329,11 +331,7 @@ export function situacaoDoItem(i: { sugestao: number; ruptura: boolean; cobertur
  * ("2.5" continua 2,5). Inválido ou vazio = 0.
  */
 export function lerQuantidade(texto: unknown): number {
-  const t = String(texto ?? '').trim()
-  if (!t) return 0
-  const limpo = t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : /^\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '') : t
-  const n = Number(limpo)
-  return Number.isFinite(n) && n > 0 ? n : 0
+  return Math.max(0, lerNumeroBr(texto) ?? 0)
 }
 
 /** A quantidade fecha caixas inteiras do múltiplo de compra? */

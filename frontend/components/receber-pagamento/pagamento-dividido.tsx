@@ -10,6 +10,7 @@ import {
   type FormaParteUi,
 } from '@/lib/receber-pagamento-desenvolvimento'
 import { formatarMoeda } from '@/lib/receber-pagamento-orcamento'
+import { numeroRecebido } from '@/lib/numero-brasileiro'
 
 export const MAXIMO_PARTES = 3
 
@@ -26,9 +27,7 @@ export function parteVazia(forma: FormaParteUi): ParteTela {
 }
 
 export function lerReais(texto: string): number {
-  const limpo = texto.trim().replace(/\s|R\$/g, '')
-  if (!limpo) return NaN
-  return Number(limpo.includes(',') ? limpo.replace(/\./g, '').replace(',', '.') : limpo)
+  return numeroRecebido(texto)
 }
 
 const arred = (v: number) => Math.round(v * 100) / 100

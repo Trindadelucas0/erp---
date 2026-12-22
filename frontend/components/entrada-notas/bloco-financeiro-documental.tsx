@@ -7,6 +7,7 @@ import { CardPadrao } from '@/components/ui/card-padrao'
 import { Label } from '@/components/ui/label'
 import { ComboboxPlanoFinanceiro } from '@/components/contas-a-pagar/combobox-plano-financeiro'
 import type { PlanoFinanceiroOpcao } from '@/lib/contas-a-pagar'
+import { CampoNumeroCompra } from '@/components/pedidos-compra/campo-numero-compra'
 
 export type ParcelaFinanceiroUi = {
   numeroDocumento: string
@@ -209,14 +210,14 @@ export function BlocoFinanceiroDocumental({
                         {somenteLeitura ? (
                           <span className="tabular-nums">{formatarMoeda(Number(p.valor))}</span>
                         ) : (
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0"
+                          <CampoNumeroCompra
+                            name={`parcela-${index}-valor`}
+                            aria-label={`Valor da parcela ${index + 1}`}
+                            dinheiro
                             className="block w-full min-w-[100px] rounded-md border bg-background px-2 py-1.5 text-sm tabular-nums"
-                            value={p.valor}
+                            valor={p.valor}
                             disabled={acao}
-                            onChange={(e) => onParcelaChange(index, 'valor', e.target.value)}
+                            aoMudar={(v) => onParcelaChange(index, 'valor', v)}
                           />
                         )}
                       </td>

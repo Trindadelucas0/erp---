@@ -34,6 +34,7 @@ import {
 import type { ConferenciaTela, MissaoTela } from '@/lib/servidor/missoes-separacao'
 import { ROTULO_STATUS, type StatusRequisicao } from '@/lib/requisicoes-wms'
 import { cn } from '@/lib/utils'
+import { lerNumeroBr, numeroIlegivel, numeroRecebido, textoDoNumero } from '@/lib/numero-brasileiro'
 
 type Operador = IndicadoresSeparacao & {
   pessoaId: string
@@ -128,10 +129,10 @@ function Grupo({ titulo, linhas }: { titulo: string; linhas: [string, string][] 
 
 function metasParaForm(m: MetasSeparacao): FormMetas {
   return {
-    numeros: Object.fromEntries(CAMPOS_NUMERICOS_METAS.map(({ campo }) => [campo, String(m[campo])])),
+    numeros: Object.fromEntries(CAMPOS_NUMERICOS_METAS.map(({ campo }) => [campo, textoDoNumero(m[campo])])),
     exigirConferencia: !!m.exigirConferencia,
     areas: (m.areasExpedicao ?? []).join(', '),
-    custoHora: m.custoHoraSeparacao ? String(m.custoHoraSeparacao).replace('.', ',') : '',
+    custoHora: m.custoHoraSeparacao ? textoDoNumero(m.custoHoraSeparacao) : '',
   }
 }
 
@@ -194,15 +195,19 @@ function ConteudoIndicadores() {
   async function salvarMetas(e: FormEvent) {
     e.preventDefault()
     if (!metas) return
+    if (numeroIlegivel(metas.custoHora)) {
+      setAvisoMetas({ tipo: 'erro', texto: 'Custo da hora: use só números (ex.: 14,50).' })
+      return
+    }
     setSalvando(true)
     setAvisoMetas(null)
     try {
       const corpo: Record<string, unknown> = Object.fromEntries(
-        CAMPOS_NUMERICOS_METAS.map(({ campo }) => [campo, Number((metas.numeros[campo] ?? '').replace(',', '.'))])
+        CAMPOS_NUMERICOS_METAS.map(({ campo }) => [campo, numeroRecebido(metas.numeros[campo] || '0')])
       )
       corpo.exigirConferencia = metas.exigirConferencia
       corpo.areasExpedicao = metas.areas
-      corpo.custoHoraSeparacao = Number(metas.custoHora.trim().replace(/\./g, '').replace(',', '.')) || 0
+      corpo.custoHoraSeparacao = lerNumeroBr(metas.custoHora) ?? 0
       const { data } = await clienteHttp.put<{ metas: MetasSeparacao }>('/missoes-separacao/metas', corpo)
       setMetas(metasParaForm(data.metas))
       setAvisoMetas({ tipo: 'ok', texto: 'Metas salvas. Valem para as próximas missões.' })
@@ -216,7 +221,7 @@ function ConteudoIndicadores() {
 
   const equipe = dados?.equipe
   const ehSupervisor = !!dados?.supervisor
-  const numero = (campo: keyof MetasSeparacao) => Number(metas?.numeros[campo] ?? 0)
+  const numero = (campo: keyof MetasSeparacao) => lerNumeroBr(metas?.numeros[campo]) ?? 0
   const divergentes = dados?.conferencias.filter((c) => c.status === 'divergente').length ?? 0
   const paraDecidir = (dados?.faltas.length ?? 0) + divergentes
   const abas: { chave: Aba; rotulo: string }[] = ehSupervisor

@@ -16,6 +16,7 @@ import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { SelectPadrao } from '@/components/ui/select-padrao'
+import { lerNumeroBr, textoDoNumero } from '@/lib/numero-brasileiro'
 
 type Item = {
   itemId: string; nItem: number; produtoId: string | null; produtoNome: string | null; descricao: string | null; sku: string | null; vinculado: boolean
@@ -30,8 +31,8 @@ type Grade = {
 }
 type Linha = Item & { ajustes: AjustesPrecificacao; margem: string; preco: string; margemAtacado: string; precoAtacado: string; textos: Record<string, string>; erroServidor: string | null }
 type CampoNumerico = Exclude<keyof AjustesPrecificacao, 'tipoFrete' | 'tipoSt' | 'transporteSimples'>
-const numero = (texto: string) => texto.trim() && Number.isFinite(Number(texto.replace(',', '.'))) ? Number(texto.replace(',', '.')) : null
-const texto = (valor: number | null | undefined) => valor == null ? '' : String(valor)
+const numero = lerNumeroBr
+const texto = textoDoNumero
 const moeda = (valor: number | null | undefined) => valor == null ? '—' : valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 const percentual = (valor: number | null) => valor == null ? '—' : `${valor.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`
 const camposNumericos: { campo: CampoNumerico; rotulo: string }[] = [

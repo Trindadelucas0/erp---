@@ -32,6 +32,7 @@ import {
   type DevolucaoVenda,
   type PedidoParaDevolucao,
 } from '@/lib/devolucoes'
+import { lerNumeroBr, numeroIlegivel, textoDoNumero } from '@/lib/numero-brasileiro'
 
 type Pedido = PedidoParaDevolucao & { data?: string; total?: number }
 type Cliente = { id: string; razaoSocial?: string; nomeFantasia?: string; nome?: string; cnpj?: string; cpf?: string; documento?: string }
@@ -41,6 +42,8 @@ const normalizar = (t: unknown) =>
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
     .toLowerCase()
+/** Vazio = 0 (não devolve); ilegível = -1, que a conferência recusa com aviso na linha. */
+const quantidadeDigitada = (texto: string | undefined) => (numeroIlegivel(texto) ? -1 : (lerNumeroBr(texto) ?? 0))
 const digitos = (t: unknown) => String(t ?? '').replace(/\D/g, '')
 const qtd = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 3 })
 
@@ -92,7 +95,7 @@ function ConteudoDevolucoes() {
   const calculo = useMemo(() => {
     if (!pedido) return null
     return montarDevolucao(pedido, devolucoes.itens, {
-      itens: pedido.itens.map((i) => ({ itemId: i.id, quantidade: Number((quantidades[i.id] ?? '').replace(',', '.')) || 0 })),
+      itens: pedido.itens.map((i) => ({ itemId: i.id, quantidade: quantidadeDigitada(quantidades[i.id]) })),
       devolverFrete,
     })
   }, [pedido, devolucoes.itens, quantidades, devolverFrete])
@@ -326,11 +329,7 @@ function ConteudoDevolucoes() {
                             <input
                               id={id}
                               name={id}
-                              type="number"
                               inputMode="decimal"
-                              min={0}
-                              max={s.saldo}
-                              step="any"
                               placeholder="0"
                               disabled={s.saldo <= 0 || salvando}
                               aria-invalid={!!erroLinha}
@@ -345,7 +344,7 @@ function ConteudoDevolucoes() {
                                 variant="outline"
                                 size="sm"
                                 aria-label={`Devolver todo o saldo de ${item.descricao}`}
-                                onClick={() => setQuantidades((q) => ({ ...q, [item.id]: String(s.saldo) }))}
+                                onClick={() => setQuantidades((q) => ({ ...q, [item.id]: textoDoNumero(s.saldo) }))}
                               >
                                 Tudo
                               </Button>

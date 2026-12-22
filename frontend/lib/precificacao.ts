@@ -35,6 +35,7 @@
 import { precoPorMargem, margemPorPreco } from '@/lib/calculo-precificacao'
 import type { ParametrosFiscaisNcm } from '@/lib/ncm'
 import { INICIO_REFORMA, cobraCbsIbsPorFora, ehSimples, encargosDaVenda, regraNaData, type ParametrizacaoCustos, type ParteEncargo } from '@/lib/parametrizacao-custos'
+import { lerNumeroBr } from '@/lib/numero-brasileiro'
 
 /** Data usada nas contas da Precificação: nunca antes do início da reforma (CBS/IBS desde já). */
 export const dataDaPrecificacao = (hojeIso: string) => (hojeIso.slice(0, 10) < INICIO_REFORMA ? INICIO_REFORMA : hojeIso.slice(0, 10))
@@ -174,13 +175,9 @@ export function margemDoPreco(custo: number, encargos: EncargosDaConta, preco: n
   return bruta == null ? null : r2(bruta > 0 ? bruta * (1 - t) : bruta)
 }
 
-/** Lê "1.234,56" ou "1234.56"; null quando não é número. */
+/** Lê o que a pessoa digitou (regra do ponto em lib/numero-brasileiro); null quando não é número. */
 export function lerNumero(texto: string): number | null {
-  const t = texto.trim().replace(/\s|R\$|%/g, '')
-  if (!t) return null
-  const normal = t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t
-  const v = Number(normal)
-  return Number.isFinite(v) ? v : null
+  return lerNumeroBr(texto)
 }
 
 export const formatarNumero = (v: number | null | undefined, casas = 2) =>

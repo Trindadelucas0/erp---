@@ -9,13 +9,14 @@
  * agenda do mês.
  */
 import { alterarBanco, colecao, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { numeroRecebido } from '@/lib/numero-brasileiro'
 
 type Resposta = { corpo: unknown; status?: number }
 const falha = (mensagem: string, status = 400): Resposta => ({ corpo: { mensagem }, status })
 
 const COMPETENCIA = /^\d{4}-(0[1-9]|1[0-2])$/
 const dinheiro = (v: number) => Math.round(v * 100) / 100
-const numero = (v: unknown) => (typeof v === 'number' ? v : Number(String(v ?? '').trim().replace(',', '.')))
+const numero = numeroRecebido
 const lista = (banco: Banco) => colecao(banco, 'recorrenciasFinanceiras')
 
 export type SituacaoAgenda = 'chegou' | 'aguardando' | 'atrasada'

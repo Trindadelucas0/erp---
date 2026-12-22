@@ -17,6 +17,11 @@ describe('textoQtdParaNumero', () => {
 
   it('decimal positivo', () => {
     expect(textoQtdParaNumero('1.5')).toBe(1.5)
+    expect(textoQtdParaNumero('1,5')).toBe(1.5)
+  })
+
+  it('ponto de milhar: 1.500 é mil e quinhentos', () => {
+    expect(textoQtdParaNumero('1.500')).toBe(1500)
   })
 
   it('texto inválido vira 0', () => {

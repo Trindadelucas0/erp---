@@ -44,6 +44,7 @@ import {
   travasDaLiberacao,
   type ItemRecebimento,
 } from '@/lib/servidor/recebimento-compras'
+import { numeroRecebido } from '@/lib/numero-brasileiro'
 
 export type RespostaEntrada = {
   corpo?: unknown
@@ -531,7 +532,7 @@ function tocarSessao(s: Registro) {
 }
 
 function quantidadeValida(v: unknown): number {
-  const n = Number(String(v ?? '').replace(',', '.'))
+  const n = String(v ?? '').trim() === '' ? 0 : numeroRecebido(v)
   if (!Number.isFinite(n) || n < 0) throw falha('A quantidade contada precisa ser um número (zero se não veio).')
   return arred(n)
 }

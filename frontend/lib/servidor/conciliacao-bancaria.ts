@@ -60,6 +60,8 @@ function valorDoTexto(texto: string): number | null {
   if (!t) return null
   // Com vírgula, ela é o decimal e o ponto é milhar (formato brasileiro).
   if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.')
+  // Sem vírgula, ponto que separa grupos de 3 algarismos também é milhar ("1.500" = 1500), como em lib/numero-brasileiro.
+  else if (/^[+-]?[1-9]\d{0,2}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '')
   const n = Number(t)
   return Number.isFinite(n) ? arred(n) : null
 }

@@ -100,6 +100,7 @@ import {
 import { CabecalhoColunaOrdenavel } from '@/components/ui/cabecalho-coluna-ordenavel'
 import { useOrdenacaoColunas } from '@/hooks/use-ordenacao-colunas'
 import { ordenarLista } from '@/lib/ordenacao-lista'
+import { lerNumeroBr } from '@/lib/numero-brasileiro'
 
 type Props = {
   modo: ModoPedidoCompra
@@ -1148,8 +1149,8 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
   async function registrarCredito(e: FormEvent) {
     e.preventDefault()
     if (!form.fornecedorPessoaId) return
-    const valor = Number(formCredito.valor.replace(',', '.'))
-    if (!Number.isFinite(valor) || valor <= 0) {
+    const valor = lerNumeroBr(formCredito.valor)
+    if (valor == null || valor <= 0) {
       setErroModalCredito('Informe um valor de crédito válido.')
       return
     }
