@@ -35,6 +35,8 @@ type PedidoLogistica = {
   separacao: { total: number; concluidas: number; responsaveis: string[]; semResponsavel: number }
   entregador: string | null
   saidaEm: string | null
+  /** Está "Separado", mas falta item (ordem cancelada): dá para separar o que falta. */
+  faltaSeparar: boolean
   entregueEm: string | null
   aviso: string | null
 }
@@ -233,7 +235,7 @@ function Conteudo() {
                               {p.agendamento?.data ? 'Reagendar' : 'Agendar'}
                             </Button>
                           )}
-                          {p.etapa === 'aguardando_separacao' && (
+                          {(p.etapa === 'aguardando_separacao' || p.faltaSeparar) && (
                             <Button
                               type="button"
                               variant="outline"
@@ -250,7 +252,7 @@ function Conteudo() {
                               Separar agora
                             </Button>
                           )}
-                          {p.etapa === 'separado' && (
+                          {p.etapa === 'separado' && !p.faltaSeparar && (
                             <Button type="button" size="sm" disabled={ocupado !== null} onClick={() => abrirSaida(p)} aria-label={`Registrar saída para entrega do pedido ${nomeP(p)}`}>
                               Saiu para entrega
                             </Button>
@@ -324,7 +326,7 @@ function Conteudo() {
                       </td>
                       <td className="px-2 py-2">
                         <div className="flex flex-wrap justify-end gap-2">
-                          {p.etapa === 'aguardando_separacao' && (
+                          {(p.etapa === 'aguardando_separacao' || p.faltaSeparar) && (
                             <Button
                               type="button"
                               variant="outline"
@@ -341,7 +343,7 @@ function Conteudo() {
                               Separar agora
                             </Button>
                           )}
-                          {p.etapa === 'separado' && (
+                          {p.etapa === 'separado' && !p.faltaSeparar && (
                             <Button
                               type="button"
                               variant="outline"
@@ -358,7 +360,7 @@ function Conteudo() {
                               Chamar no painel
                             </Button>
                           )}
-                          {p.etapa === 'separado' && (
+                          {p.etapa === 'separado' && !p.faltaSeparar && (
                             <Button
                               type="button"
                               size="sm"

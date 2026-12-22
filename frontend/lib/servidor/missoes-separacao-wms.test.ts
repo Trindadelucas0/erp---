@@ -79,6 +79,11 @@ const acao = (b: Banco, id: string, nome: string, corpo: Record<string, unknown>
 const tela = (r: { corpo: unknown }) => (r.corpo as { missao: MissaoTela }).missao
 const reqs = (b: Banco) => b.requisicoes as Registro[]
 
+/** O pedido nº 7 vende só o que as ordens do teste separam (para "separado", tem de cobrir tudo). */
+const vende = (b: Banco, quantidade: number) => {
+  ;((b.pedidosVenda as Registro[])[0].itens as Registro[])[0].quantidade = quantidade
+}
+
 /** Convoca para a Ana e aceita; devolve o id da missão. */
 function iniciar(b: Banco) {
   marcarPresenca('f1', T0.getTime())
@@ -224,6 +229,7 @@ describe('Separação — supervisor, lote e conferência', () => {
       [req('r1', 1, { endereco: null }), req('r2', 2, { pedido: 'p2', numeroPedido: 8, produtoId: 'pb', endereco: null })],
       { metasSeparacao: { loteMaxPedidos: 2, loteMaxItens: 3 } }
     )
+    vende(b, 1)
     const id = iniciar(b)
     const m = missoesDe(b).find((x) => x.id === id)!
     expect(missoesDe(b)).toHaveLength(1)
@@ -243,6 +249,7 @@ describe('Separação — supervisor, lote e conferência', () => {
     const b = banco([req('r1', 1, { quantidade: 2, endereco: null })], {
       metasSeparacao: { exigirConferencia: true, areasExpedicao: ['DOCA-1'] },
     })
+    vende(b, 2)
     const id = iniciar(b)
     acao(b, id, 'bipar', { valor: '789001', quantidade: 2 }, mais(10))
     expect(() => acao(b, id, 'concluir', { volumes: 1 }, mais(20))).toThrow(/área de expedição/)

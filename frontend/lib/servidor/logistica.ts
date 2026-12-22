@@ -31,6 +31,7 @@ import {
 import { ATIVIDADES_DO_DEPOSITO, rotuloAtividade, type AtividadeLogistica } from '@/lib/funcoes-logistica'
 import { atividadesDaPessoa, atividadesDoCargo } from '@/lib/servidor/funcoes-logistica'
 import { faltaDeEstoque, itensQueSaem, saldosDoProduto } from '@/lib/servidor/estoque'
+import { itensPorSeparar, textoPorSeparar } from '@/lib/servidor/cobertura-separacao'
 import { aoGuardarDevolucao, reencaminharGuardaDaDevolucao } from '@/lib/servidor/devolucoes'
 import { validarQualidade } from '@/lib/devolucoes'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
@@ -62,6 +63,8 @@ type Resposta = { corpo: unknown; status?: number }
 
 const ATIVAS = ['pendente', 'disponivel', 'atribuida', 'em_execucao', 'pausada']
 const OCUPANDO = ['atribuida', 'em_execucao', 'pausada']
+/** Ordem parada esperando alguém decidir (falta) ou liberar (bloqueada): segura o pedido. */
+const PARADAS = ['falta', 'bloqueada']
 
 const agora = () => new Date().toISOString()
 const digitos = (t: unknown) => String(t ?? '').replace(/\D/g, '')
@@ -245,14 +248,22 @@ function separacoesDoPedido(banco: Banco, pedidoId: string) {
   return colecao(banco, 'requisicoes').filter((r) => r.tipoOperacao === 'separacao' && r.pedidoVendaId === pedidoId)
 }
 
-/** Cria uma ordem de separação por item do pedido e distribui. Devolve os números criados. */
+/**
+ * Cria uma ordem de separação por item do pedido e distribui. Devolve os números criados.
+ * Se parte já foi separada (a ordem de um item foi cancelada), cria só as do que falta.
+ */
 export function criarSeparacaoDoPedido(banco: Banco, pedido: Registro, usuario: Registro | null): number[] {
-  if (separacoesDoPedido(banco, String(pedido.id)).some((r) => ATIVAS.includes(String(r.status)))) {
+  const anteriores = separacoesDoPedido(banco, String(pedido.id))
+  if (anteriores.some((r) => ATIVAS.includes(String(r.status)))) {
     throw new ErroLogistica(`O pedido nº ${pedido.numero} já está em separação.`, 409)
   }
+  if (anteriores.some((r) => PARADAS.includes(String(r.status)))) throw new ErroLogistica(separacaoPendente(banco, pedido), 409)
   const etapa = etapaDoPedido(pedido)
   if (etapa === 'aguardando_pagamento') throw new ErroLogistica(`O pedido nº ${pedido.numero} ainda não foi pago.`, 409)
-  if (['separado', 'saiu_para_entrega', 'entregue', 'cancelado', 'devolvido'].includes(etapa)) {
+  const jaSeparou = anteriores.some((r) => r.status === 'concluida')
+  // "Separado" com item faltando (ordem cancelada): dá para separar o que falta.
+  const separadoFaltando = etapa === 'separado' && anteriores.length > 0 && itensPorSeparar(banco, pedido).length > 0
+  if (!separadoFaltando && ['separado', 'saiu_para_entrega', 'entregue', 'cancelado', 'devolvido'].includes(etapa)) {
     throw new ErroLogistica(`O pedido nº ${pedido.numero} está "${ROTULO_ETAPA[etapa]}": não há o que separar.`, 409)
   }
   const itens = itensQueSaem(banco, pedido)
@@ -260,13 +271,22 @@ export function criarSeparacaoDoPedido(banco: Banco, pedido: Registro, usuario: 
   const faltas = faltaDeEstoque(banco, itens)
   if (faltas.length) throw new ErroLogistica(`Sem estoque físico para separar: ${faltas.join('; ')}.`, 409)
 
+  const porSeparar = jaSeparou ? itensPorSeparar(banco, pedido) : itens
+  if (!porSeparar.length) {
+    // Tudo já foi separado: não há ordem nova; o pedido só anda (ou espera a conferência).
+    const travada = separacaoTravadaNaMissao(banco, String(pedido.id))
+    if (travada) throw new ErroLogistica(travada, 409)
+    aoConcluirSeparacao(banco, anteriores[0], usuario ?? { id: 'sistema', nome: 'Sistema' })
+    return []
+  }
   const numeros: number[] = []
-  for (const item of itens) {
+  for (const item of porSeparar) {
     const produto = produtoDoItem(banco, item)
     numeros.push(...criarOrdensDoItem(banco, pedido, item, produto, Number(item.quantidade) || 0, usuario).map((r) => Number(r.numero)))
   }
   pedido.status = 'em_separacao'
   pedido.temSeparacao = true
+  pedido.avisoLogistica = null
   pedido.updatedAt = agora()
   distribuirSeparacoes(banco)
   return numeros
@@ -396,8 +416,14 @@ export function separacaoPendente(banco: Banco, pedido: Registro): string {
   if (faltas.length) {
     return `O pedido nº ${pedido.numero} tem ${faltas.length} item(ns) em falta na separação, aguardando decisão do supervisor (Separação › Indicadores).`
   }
+  const bloqueadas = lista.filter((r) => r.status === 'bloqueada')
+  if (bloqueadas.length) {
+    return `O pedido nº ${pedido.numero} tem ordem de separação bloqueada (nº ${bloqueadas.map((r) => r.numero).join(', ')}): desbloqueie ou cancele em Requisições.`
+  }
   const travada = separacaoTravadaNaMissao(banco, String(pedido.id))
   if (travada) return travada
+  const falta = lista.length ? textoPorSeparar(banco, pedido) : ''
+  if (falta) return `O pedido nº ${pedido.numero} não foi separado por inteiro. Falta separar: ${falta}. Use "Separar agora" ou registre a devolução do item.`
   return ''
 }
 
@@ -481,10 +507,10 @@ export function ajustarSeparacaoAposDevolucao(
         ? `Itens "${pedido.parteRotulo}" do pedido nº ${pedido.numero} devolvidos por inteiro: nada mais sai do estoque nesta parte.`
         : `Pedido nº ${pedido.numero} devolvido por inteiro: nada mais sai do estoque.`
     )
-  } else if (mexeu) {
+  } else if (mexeu || (etapaDoPedido(pedido) === 'aguardando_separacao' && ordens.some((r) => r.status === 'concluida'))) {
     // Pode ter sobrado só o que já estava separado: o pedido anda sozinho.
     const qualquer = separacoesDoPedido(banco, String(pedido.id))[0]
-    if (qualquer && etapaDoPedido(pedido) === 'em_separacao') aoConcluirSeparacao(banco, qualquer, usuario ?? { id: 'sistema', nome: 'Sistema' })
+    if (qualquer && ['em_separacao', 'aguardando_separacao'].includes(etapaDoPedido(pedido))) aoConcluirSeparacao(banco, qualquer, usuario ?? { id: 'sistema', nome: 'Sistema' })
   }
   if (mexeu) distribuirSeparacoes(banco)
   return avisos
@@ -511,21 +537,28 @@ function exigirResponsavel(r: Registro, usuario: Registro) {
   }
 }
 
+/**
+ * Uma ordem de separação terminou (ou foi cancelada): o pedido fica "Separado" quando o que foi
+ * separado cobre tudo o que sai. Item com a ordem cancelada volta para "aguardando separação".
+ */
 export function aoConcluirSeparacao(banco: Banco, r: Registro, usuario: Registro) {
   if (!r.pedidoVendaId) return
   const pedido = acharPedidoDaLogistica(banco, r.pedidoVendaId)
   if (!pedido) return
   const lista = separacoesDoPedido(banco, String(pedido.id))
-  if (lista.some((x) => ATIVAS.includes(String(x.status)) || x.status === 'falta')) return
+  if (lista.some((x) => ATIVAS.includes(String(x.status)) || PARADAS.includes(String(x.status)))) return
   // Conferência pendente ou divergente: o pedido só fica separado depois de conferido.
   if (separacaoTravadaNaMissao(banco, String(pedido.id))) return
-  if (lista.some((x) => x.status === 'concluida')) {
+  const separouAlgo = lista.some((x) => x.status === 'concluida')
+  const falta = separouAlgo ? textoPorSeparar(banco, pedido) : ''
+  if (separouAlgo && !falta) {
     pedido.status = 'separado'
     const anterior = (pedido.separacao as Record<string, unknown> | undefined) ?? {}
     pedido.separacao = { ...anterior, concluidaEm: agora(), por: String(usuario.nome ?? '') }
     pedido.avisoLogistica = null
   } else {
     pedido.status = 'aguardando_separacao'
+    if (falta) pedido.avisoLogistica = `Falta separar: ${falta}. Use "Separar agora" ou registre a devolução do item.`
   }
   pedido.updatedAt = agora()
 }
@@ -883,6 +916,9 @@ function enderecoTexto(pedido: Registro): string {
 function resumoPedido(banco: Banco, p: Registro) {
   const seps = separacoesDoPedido(banco, String(p.id))
   const ativas = seps.filter((r) => ATIVAS.includes(String(r.status)))
+  const etapa = etapaDoPedido(p)
+  // "Separado" sem cobrir o pedido (ordem de um item cancelada antes desta conferência existir).
+  const faltaSeparar = etapa === 'separado' && seps.length ? textoPorSeparar(banco, p) : ''
   return {
     id: p.id,
     numero: String(p.numero),
@@ -891,7 +927,7 @@ function resumoPedido(banco: Banco, p: Registro) {
     clienteNome: p.clienteNome ?? '',
     total: Number(p.total) || 0,
     modalidade: modalidadeDoPedido(p.prazoEntrega),
-    etapa: etapaDoPedido(p),
+    etapa,
     agendamento: (p.agendamento as { data?: string; hora?: string; periodo?: string | null } | undefined) ?? null,
     endereco: enderecoTexto(p),
     quantidadeItens: ((p.itens as unknown[] | undefined) ?? []).length,
@@ -904,7 +940,8 @@ function resumoPedido(banco: Banco, p: Registro) {
     entregador: (p.entrega as { entregadorNome?: string } | undefined)?.entregadorNome ?? null,
     saidaEm: (p.saidaEstoque as { em?: string } | undefined)?.em ?? null,
     entregueEm: (p.entrega as { entregueEm?: string } | undefined)?.entregueEm ?? null,
-    aviso: (p.avisoLogistica as string) ?? null,
+    faltaSeparar: !!faltaSeparar,
+    aviso: (p.avisoLogistica as string) ?? (faltaSeparar ? `Falta separar: ${faltaSeparar}.` : null),
   }
 }
 
@@ -946,7 +983,7 @@ export function tratarLogistica(
     const pedidos = pedidosDaLogistica(banco)
       .filter((p) => modalidadeDoPedido(p.prazoEntrega) !== 'entregar')
       .map((p) => resumoPedido(banco, p))
-      .filter((p) => ['em_separacao', 'separado'].includes(p.etapa) || (p.etapa === 'aguardando_separacao' && p.modalidade === 'no_ato'))
+      .filter((p) => ['em_separacao', 'separado'].includes(p.etapa) || (p.etapa === 'aguardando_separacao' && (p.modalidade === 'no_ato' || p.separacao.concluidas > 0)))
       .sort((a, b) => (a.etapa === 'separado' ? 0 : 1) - (b.etapa === 'separado' ? 0 : 1) || Number(a.numero) - Number(b.numero))
     return { corpo: { pedidos } }
   }
