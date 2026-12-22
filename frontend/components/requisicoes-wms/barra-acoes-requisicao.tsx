@@ -181,6 +181,7 @@ export function BarraAcoesRequisicao({
                 item.status === 'disponivel' ||
                 item.status === 'atribuida' ||
                 item.status === 'em_execucao' ||
+                item.status === 'bloqueada' ||
                 item.status === 'pausada') && (
                 <Button
                   type="button"

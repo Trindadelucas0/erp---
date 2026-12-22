@@ -162,6 +162,22 @@ export function missaoDaRequisicao(banco: Banco, r: Registro): MissaoRegistro | 
   return r.missaoId ? missoes(banco).find((m) => m.id === r.missaoId) : undefined
 }
 
+/** Ordem desbloqueada: volta para a missão, com a situação e o responsável dela (missão encerrada: ganha outra). */
+export function devolverItemAMissao(banco: Banco, r: Registro, usuario: Registro) {
+  const m = missaoDaRequisicao(banco, r)
+  const aberta = m && MISSAO_ATIVA.includes(m.status) ? m : undefined
+  if (m && !aberta) m.requisicaoIds = m.requisicaoIds.filter((id) => id !== r.id)
+  if (!aberta) {
+    r.missaoId = null
+    r.missaoNumero = null
+  }
+  r.responsavelId = aberta?.responsavelId ?? null
+  r.responsavelNome = aberta?.responsavelNome ?? null
+  const andando = aberta?.status === 'em_execucao' || aberta?.status === 'pausada'
+  if (andando) r.iniciadoEm = r.iniciadoEm ?? new Date().toISOString()
+  eventoRequisicao(r, 'desbloquear', andando ? String(aberta.status) : aberta?.responsavelId ? 'atribuida' : 'disponivel', usuario)
+}
+
 /**
  * A separação do pedido terminou na missão, mas ainda não pode liberar o pedido (conferência
  * pendente ou divergente)? Devolve o aviso em texto ou ''.

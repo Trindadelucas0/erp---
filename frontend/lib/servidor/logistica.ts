@@ -36,13 +36,14 @@ import { aoGuardarDevolucao, reencaminharGuardaDaDevolucao } from '@/lib/servido
 import { validarQualidade } from '@/lib/devolucoes'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { acharPedidoDaLogistica, pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
-import { missaoDaRequisicao, separacaoTravadaNaMissao } from '@/lib/servidor/missoes-separacao'
+import { devolverItemAMissao, missaoDaRequisicao, separacaoTravadaNaMissao } from '@/lib/servidor/missoes-separacao'
 import { convocarEquipe, proximaTarefaDoDeposito, regrasConvocacaoDe } from '@/lib/servidor/convocacao'
 import {
   alocarSeparacao,
   aoConcluirRequisicaoEndereco,
   criarDevolucaoAoEndereco,
   enderecoControlado,
+  idDoEndereco,
   moverSaldo,
   talvezRepor,
 } from '@/lib/servidor/estoque-enderecos'
@@ -140,8 +141,6 @@ function paraTela(banco: Banco, r: Registro) {
           : !!r.conferidoQuantidadeEm || (r.qtdExecutada != null && Number(r.qtdExecutada) > 0)
   )
   return {
-    origemEnderecoId: null,
-    destinoEnderecoId: null,
     destinoCodigo: null,
     nfeRecebidaId: null,
     nfeRecebidaChave: null,
@@ -159,6 +158,9 @@ function paraTela(banco: Banco, r: Registro) {
     responsavelId: null,
     responsavelNome: null,
     ...r,
+    // Ordem criada só com o código (cadastro do produto, sugestão): a ficha mostra o endereço mesmo assim.
+    origemEnderecoId: r.origemEnderecoId ?? idDoEndereco(banco, r.origemCodigo),
+    destinoEnderecoId: r.destinoEnderecoId ?? idDoEndereco(banco, r.destinoCodigo),
     produtoNome: r.produtoNome ?? produto?.nomeVenda ?? null,
     produtoSku: r.produtoSku ?? produto?.sku ?? null,
     produtoCodigoBarras: (produto?.codigoBarras as string) ?? null,
@@ -730,7 +732,7 @@ export function tratarRequisicoes(
   const missao = r.tipoOperacao === 'separacao' ? missaoDaRequisicao(banco, r) : undefined
   const mexeNaExecucao =
     (metodo === 'POST' && ['iniciar', 'pausar', 'retomar', 'bipar', 'concluir', 'atribuir'].includes(acao ?? '')) ||
-    ((metodo === 'PATCH' || metodo === 'PUT') && !acao && 'responsavelId' in corpo)
+    ((metodo === 'PATCH' || metodo === 'PUT') && !acao && 'responsavelId' in corpo && (corpo.responsavelId ?? null) !== (r.responsavelId ?? null))
   if (missao && mexeNaExecucao && !encerrada) {
     throw new ErroLogistica(
       `Esta ordem faz parte da missão nº ${missao.numero} (pedido nº ${missao.pedidoVendaNumero ?? '—'}). A separação é feita pela tela Separação › Minha missão, no coletor.`,
@@ -754,11 +756,20 @@ export function tratarRequisicoes(
       r.responsavelNome = pessoa?.nome ?? null
       evento(r, 'atribuir', pessoa ? 'atribuida' : 'disponivel', usuario)
     }
-    if ('prioridade' in corpo) r.prioridade = Number(corpo.prioridade) || 3
+    if ('prioridade' in corpo) {
+      r.prioridade = Number(corpo.prioridade) || 3
+      // Quem anda na fila é a missão: ela segue a ordem mais urgente entre as abertas dela.
+      if (missao) {
+        const daMissao = colecao(banco, 'requisicoes').filter((x) => x.missaoId === missao.id && ATIVAS.includes(String(x.status)))
+        if (daMissao.length) missao.prioridade = Math.min(...daMissao.map((x) => Number(x.prioridade) || 3))
+      }
+    }
     if ('observacao' in corpo) r.observacao = corpo.observacao ?? null
     // Produto, quantidade e endereços: só antes de começar; na separação vêm do pedido e não mudam.
     if (!emAndamento && r.tipoOperacao !== 'separacao') {
-      if ('produtoId' in corpo) {
+      // Só mexe no que mudou: a ficha manda todos os campos, e endereço sem cadastro vem vazio dela.
+      const mudou = (campo: string, atual: unknown) => campo in corpo && (corpo[campo] ?? null) !== (atual ?? null)
+      if (mudou('produtoId', r.produtoId)) {
         const produto = colecao(banco, 'produtos').find((p) => p.id === corpo.produtoId)
         r.produtoId = produto?.id ?? null
         r.produtoNome = produto?.nomeVenda ?? null
@@ -769,13 +780,15 @@ export function tratarRequisicoes(
         if (problema) throw new ErroLogistica(problema)
         r.quantidade = corpo.quantidade != null ? Number(corpo.quantidade) : null
       }
-      if ('origemEnderecoId' in corpo) {
-        r.origemEnderecoId = corpo.origemEnderecoId ?? null
-        r.origemCodigo = codigoDoEndereco(banco, corpo.origemEnderecoId)
-      }
-      if ('destinoEnderecoId' in corpo) {
-        r.destinoEnderecoId = corpo.destinoEnderecoId ?? null
-        r.destinoCodigo = codigoDoEndereco(banco, corpo.destinoEnderecoId)
+      for (const [campoId, campoCodigo] of [
+        ['origemEnderecoId', 'origemCodigo'],
+        ['destinoEnderecoId', 'destinoCodigo'],
+      ]) {
+        if (!mudou(campoId, r[campoId] ?? idDoEndereco(banco, r[campoCodigo]))) continue
+        const codigo = codigoDoEndereco(banco, corpo[campoId])
+        if (corpo[campoId] && !codigo) throw new ErroLogistica('Endereço não encontrado em Endereços WMS.', 404)
+        r[campoId] = corpo[campoId] ?? null
+        r[campoCodigo] = codigo
       }
     }
     r.updatedAt = agora()
@@ -899,6 +912,20 @@ export function tratarRequisicoes(
       const motivo = String(corpo.motivo ?? '').trim()
       if (!motivo) throw new ErroLogistica('Informe o motivo do bloqueio.')
       evento(r, 'bloquear', 'bloqueada', usuario, motivo)
+      break
+    }
+    case 'desbloquear': {
+      if (r.status !== 'bloqueada') throw new ErroLogistica('Esta requisição não está bloqueada.', 409)
+      // Item de missão volta no ponto em que a missão está; avulsa volta para quem estava com ela ou para a fila.
+      if (r.missaoId) devolverItemAMissao(banco, r, usuario)
+      else evento(r, 'desbloquear', r.responsavelId ? 'atribuida' : 'disponivel', usuario)
+      distribuirSeparacoes(banco)
+      break
+    }
+    case 'disponibilizar': {
+      if (r.status !== 'pendente') throw new ErroLogistica('Só disponibiliza requisição pendente.', 409)
+      evento(r, 'disponibilizar', r.responsavelId ? 'atribuida' : 'disponivel', usuario)
+      distribuirSeparacoes(banco)
       break
     }
     case 'cancelar': {

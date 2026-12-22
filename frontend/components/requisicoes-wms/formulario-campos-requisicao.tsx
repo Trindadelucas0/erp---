@@ -64,6 +64,12 @@ export function formParaPayload(form: FormRequisicao) {
   }
 }
 
+/** Só os campos que a pessoa mudou na ficha: o que ela não tocou não é regravado. */
+export function mudancasDaFicha(form: FormRequisicao, item: RequisicaoWms) {
+  const antes: Record<string, unknown> = formParaPayload(requisicaoParaForm(item))
+  return Object.fromEntries(Object.entries(formParaPayload(form)).filter(([campo, valor]) => valor !== antes[campo]))
+}
+
 type Operador = { id: string; name: string }
 
 type Props = {

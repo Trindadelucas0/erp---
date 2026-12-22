@@ -53,6 +53,7 @@ export function acompanharEnderecosRenomeados(banco: Banco, renomeados: Map<stri
   // Já havia saldo do mesmo produto no código novo: vira um registro só.
   const sobrando = new Set<Registro>()
   for (const s of mudaram) {
+    if (sobrando.has(s)) continue
     const outro = saldos.find(
       (x) => x !== s && !sobrando.has(x) && x.produtoId === s.produtoId && normalizarCodigo(x.endereco) === normalizarCodigo(s.endereco)
     )

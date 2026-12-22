@@ -210,7 +210,8 @@ export function alocarSeparacao(banco: Banco, produto: Registro | undefined, qua
   return partes
 }
 
-function idDoEndereco(banco: Banco, codigo: unknown): string | null {
+/** Id do cadastro (Endereços WMS) de um código; null quando o código não está cadastrado. */
+export function idDoEndereco(banco: Banco, codigo: unknown): string | null {
   if (!codigo) return null
   const ap = colecao(banco, 'enderecosWms').find((a) => mesmoEndereco(a.codigoCompleto, codigo))
   return ap ? String(ap.id) : null

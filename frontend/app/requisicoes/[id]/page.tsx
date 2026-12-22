@@ -21,12 +21,13 @@ import { BarraAcoesRequisicao } from '@/components/requisicoes-wms/barra-acoes-r
 import { HistoricoRequisicao } from '@/components/requisicoes-wms/historico-requisicao'
 import {
   FormularioCamposRequisicao,
-  formParaPayload,
+  mudancasDaFicha,
   requisicaoParaForm,
   type FormRequisicao,
 } from '@/components/requisicoes-wms/formulario-campos-requisicao'
 import {
   formatarNumeroRequisicao,
+  origemDestino,
   caminhoExecucaoRequisicao,
   rotuloNfDaRequisicao,
   ROTULO_TIPO_OPERACAO,
@@ -77,11 +78,11 @@ function ConteudoFicha() {
 
   async function salvar(e: FormEvent) {
     e.preventDefault()
-    if (!form) return
+    if (!form || !item) return
     setOcupado('salvar')
     setErro('')
     try {
-      const { data } = await clienteHttp.patch(`/requisicoes/${id}`, formParaPayload(form))
+      const { data } = await clienteHttp.patch(`/requisicoes/${id}`, mudancasDaFicha(form, item))
       setItem(data.requisicao)
       setForm(requisicaoParaForm(data.requisicao))
     } catch (err) {
@@ -155,6 +156,7 @@ function ConteudoFicha() {
             {ROTULO_TIPO_OPERACAO[item.tipoOperacao]} · criada em{' '}
             {new Date(item.createdAt).toLocaleString('pt-BR')}
             {item.produtoNome ? ` · ${item.produtoNome}` : ''}
+            {item.origemCodigo || item.destinoCodigo ? ` · ${origemDestino(item)}` : ''}
             {rotuloNfDaRequisicao(item.nfeRecebidaChave)
               ? ` · ${rotuloNfDaRequisicao(item.nfeRecebidaChave)}`
               : ''}
