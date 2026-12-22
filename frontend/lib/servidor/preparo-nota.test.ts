@@ -12,9 +12,9 @@ const usuario = { id: 'u1', nome: 'Ana' } as Registro
 const CHAVE = '3526121234567800019555001000001234100001'
 
 type Item = { cProd?: string; ean?: string; nome?: string; ncm?: string; un?: string; qtd?: number; preco?: number; cfop?: string }
-type Dados = { numero?: string; cnpj?: string; nome?: string; itens?: Item[]; vencimento?: string | null; semPagamento?: boolean; emissao?: string }
+type Dados = { numero?: string; cnpj?: string; nome?: string; itens?: Item[]; vencimento?: string | null; semPagamento?: boolean; emissao?: string; frete?: string }
 
-function xml({ numero = '1234', cnpj = '12345678000195', nome = 'Cimentos &amp; Cia', itens = [{}], vencimento = '2099-01-10', semPagamento = false, emissao = '2026-12-01' }: Dados = {}) {
+function xml({ numero = '1234', cnpj = '12345678000195', nome = 'Cimentos &amp; Cia', itens = [{}], vencimento = '2099-01-10', semPagamento = false, emissao = '2026-12-01', frete }: Dados = {}) {
   const total = itens.reduce((s, i) => s + (i.qtd ?? 10) * (i.preco ?? 100), 0).toFixed(2)
   const dets = itens
     .map((i, n) => `<det nItem="${n + 1}"><prod><cProd>${i.cProd ?? 'F-1'}</cProd><cEAN>${i.ean ?? 'SEM GTIN'}</cEAN><xProd>${i.nome ?? 'CIMENTO CP II'}</xProd><NCM>${i.ncm ?? '25232910'}</NCM><CFOP>${i.cfop ?? '5102'}</CFOP><uCom>${i.un ?? 'SC'}</uCom><qCom>${i.qtd ?? 10}</qCom><vUnCom>${i.preco ?? 100}</vUnCom><vProd>${((i.qtd ?? 10) * (i.preco ?? 100)).toFixed(2)}</vProd></prod></det>`)
@@ -24,7 +24,7 @@ function xml({ numero = '1234', cnpj = '12345678000195', nome = 'Cimentos &amp; 
     : `<cobr><dup><nDup>001</nDup>${vencimento ? `<dVenc>${vencimento}</dVenc>` : ''}<vDup>${total}</vDup></dup></cobr>`
   return `<nfeProc><NFe><infNFe Id="NFe${CHAVE}${numero.padStart(4, '0')}"><ide><nNF>${numero}</nNF><serie>1</serie><dhEmi>${emissao}T10:00:00-03:00</dhEmi></ide>
 <emit><CNPJ>${cnpj}</CNPJ><xNome>${nome}</xNome><xFant>Cimentos</xFant><enderEmit><xLgr>Rua A</xLgr><nro>10</nro><xBairro>Centro</xBairro><cMun>3550308</cMun><xMun>Sao Paulo</xMun><UF>SP</UF><CEP>01001000</CEP><fone>1133334444</fone></enderEmit><IE>110042490114</IE><CRT>3</CRT></emit>
-${dets}<total><ICMSTot><vNF>${total}</vNF></ICMSTot></total><transp><transporta><xNome>Transportes X</xNome></transporta><vol><qVol>3</qVol></vol></transp>${cobranca}</infNFe></NFe></nfeProc>`
+${dets}<total><ICMSTot><vNF>${total}</vNF></ICMSTot></total><transp>${frete ? `<modFrete>${frete}</modFrete>` : ''}<transporta><xNome>Transportes X</xNome></transporta><vol><qVol>3</qVol></vol></transp>${cobranca}</infNFe></NFe></nfeProc>`
 }
 
 function banco(extra: Record<string, unknown> = {}): Banco {
@@ -88,6 +88,53 @@ describe('fila da entrada de notas', () => {
     importar(b)
     for (const busca of ['cimentos', 'cp ii', '1234', '12.345.678/0001-95']) expect(painel(b, `busca=${encodeURIComponent(busca)}`).total).toBe(1)
     expect(painel(b, 'dataDe=2027-01-01').total).toBe(0)
+  })
+})
+
+describe('nota FOB sem CT-e', () => {
+  const comBusca = (ctes: object = { ligada: true, desde: '2026-12-01' }) => banco({ focusNfe: { ctes }, ctesFocusRecebidos: [] })
+  /** Importa e deixa pronta para registrar a chegada. */
+  const pronta = (b: Banco, dados: Dados = {}) => {
+    const id = importar(b, { frete: '1', ...dados })
+    chamar(b, 'POST', `entrada-notas/${id}/vincular-item`, { itemId: nota(b, id).itens[0].id, produtoId: 'p1' })
+    return id
+  }
+  const chegada = (b: Banco, id: string, corpo = {}) => chamar(b, 'POST', `entrada-notas/${id}/liberar-para-contagem`, corpo)
+
+  it('avisa e só segue com motivo, que fica no histórico', () => {
+    const b = comBusca()
+    const id = pronta(b)
+    expect(nota(b, id).faltaCte).toBe(true)
+    expect(erro(() => chegada(b, id))).toContain('CT-e ainda não chegou')
+    expect(erro(() => chegada(b, id, { motivoSemCte: ' ok ' }))).toContain('Escreva o motivo')
+    expect(nota(b, id).situacaoCompra).toBe('vinculo')
+    chegada(b, id, { motivoSemCte: 'retirada com veículo próprio' })
+    const depois = nota(b, id)
+    expect(depois).toMatchObject({ situacaoCompra: 'conferencia', faltaCte: false })
+    expect(depois.eventos.map((e: Corpo) => e.texto).join()).toContain('retirada com veículo próprio')
+  })
+
+  it('não pede nada quando o CT-e chegou, o frete é do fornecedor, a busca está desligada ou a nota é anterior a ela', () => {
+    const comCte = comBusca()
+    const id = pronta(comCte)
+    lista(comCte, 'ctesFocusRecebidos').push({ id: 'c1', situacao: 'cancelado', lido: { chavesNfe: [nota(comCte, id).chaveNfe] } })
+    expect(nota(comCte, id).faltaCte).toBe(true)
+    lista(comCte, 'ctesFocusRecebidos').push({ id: 'c2', situacao: 'autorizado', lido: { chavesNfe: [nota(comCte, id).chaveNfe] } })
+    const casos: [Banco, string][] = [[comCte, id]]
+    for (const [b, dados] of [[comBusca(), { frete: '0' }], [comBusca({ ligada: false }), {}], [banco(), {}], [comBusca(), { emissao: '2026-11-30' }]] as [Banco, Dados][]) casos.push([b, pronta(b, dados)])
+    for (const [b, x] of casos) {
+      expect(nota(b, x).faltaCte).toBe(false)
+      expect(erro(() => chegada(b, x))).toBe('')
+    }
+  })
+
+  it('uso e consumo também pede o motivo ao confirmar o recebimento', () => {
+    const b = comBusca()
+    const id = pronta(b)
+    chamar(b, 'POST', `entrada-notas/${id}/definir-destino`, { destino: 'consumo' })
+    expect(erro(() => chamar(b, 'POST', `entrada-notas/${id}/confirmar-recebimento`))).toContain('CT-e ainda não chegou')
+    chamar(b, 'POST', `entrada-notas/${id}/confirmar-recebimento`, { motivoSemCte: 'frete combinado à parte' })
+    expect(nota(b, id).situacaoCompra).toBe('concluido')
   })
 })
 

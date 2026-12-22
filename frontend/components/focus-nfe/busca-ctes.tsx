@@ -27,7 +27,7 @@ type DadosDosCtes = SituacaoDaBusca & {
   totais: Record<SituacaoCte, number>
   ctes: Cte[]
   totalFobSemCte: number
-  fobSemCte: { id: string; numero: string; fornecedorNome: string; entradaEm: string }[]
+  fobSemCte: { id: string; numero: string; fornecedorNome: string; entradaEm: string; motivo: string }[]
 }
 
 const GRUPOS: { situacao: SituacaoCte; titulo: string }[] = [
@@ -139,7 +139,7 @@ export function BuscaDeCtes() {
                   <a href={`/entrada-notas/${n.id}`} className="inline-flex min-h-8 items-center underline">
                     NF {n.numero} · {n.fornecedorNome}
                   </a>{' '}
-                  (entrou em {dia(n.entradaEm)})
+                  (entrou em {dia(n.entradaEm)}{n.motivo ? `; motivo: ${n.motivo}` : ''})
                 </li>
               ))}
             </ul>

@@ -57,6 +57,7 @@ import {
   travasDaLiberacao,
   type ItemRecebimento,
 } from '@/lib/servidor/recebimento-compras'
+import { exigirMotivoSemCte, faltaCte } from '@/lib/servidor/frete-cte'
 import { destinoDaNota, ehDestino } from '@/lib/servidor/destino-nota'
 import { cadastrarFornecedoresDasNotas, confirmarDestinos, criarProdutoDoItem, filaDaNota, guardasAbertas, painelDeNotas, pendenciasDaNota } from '@/lib/servidor/preparo-nota'
 import { compararCodigoPlano, planoEhDespesa, planoEhSubgrupo, type PlanoCatalogo } from '@/lib/plano-financeiro'
@@ -319,6 +320,7 @@ function paraDetalhe(banco: Banco, r: Registro) {
     destinoConfirmado: destino.confirmado,
     destinoMotivo: destino.motivo,
     canceladaNaSefaz: !!r.canceladaNaSefazEm,
+    faltaCte: faltaCte(banco, r),
     pagamentoParaConferir: r.status === 'vinculo' && pagamentoParaConferir(r),
     semPagamento: notaSemPagamento(r),
     declaradaSemPagamento: declaradaSemPagamento(r),
@@ -778,13 +780,15 @@ export function contagemConvocadaPara(banco: Banco, pessoaId: string) {
   return { sessaoAbertaId: aberta ? String(aberta.id) : null, notas: (aberta ? notasDaSessao(banco, aberta) : minhas).map(entradaDaNota) }
 }
 
-function liberarParaContagem(banco: Banco, r: Registro, usuario: Registro) {
+function liberarParaContagem(banco: Banco, r: Registro, corpo: Record<string, unknown>, usuario: Registro) {
   if (r.status !== 'vinculo') throw falha('Esta nota já foi liberada para contagem.', 409)
   const travas = travasDaLiberacao(r, banco)
   if (travas.length) throw falha(travas[0])
   exigirPagamentoConferido(r)
   // Quem dá a entrada preenche o vencimento antes: na contagem, quem conta não tem como saber.
   exigirVencimentos(banco, r)
+  // Depois daqui a entrada acontece sozinha, se a contagem bater.
+  exigirMotivoSemCte(banco, r, corpo, usuario)
   liberar(r, usuario)
   r.aguardandoChegada = false
   porNaFilaDaContagem(r)
@@ -883,6 +887,7 @@ function tratarNota(banco: Banco, metodo: string, segmentos: string[], params: U
       confirmarPagamento(r, corpo, usuario)
       break
     case 'confirmar-recebimento':
+      exigirMotivoSemCte(banco, r, corpo, usuario)
       entradaSemEstoque(banco, r, 'destino', corpo, usuario)
       break
     case 'ja-recebida':
@@ -929,7 +934,7 @@ function tratarNota(banco: Banco, metodo: string, segmentos: string[], params: U
       r.aguardandoChegada = false
       break
     case 'liberar-para-contagem':
-      liberarParaContagem(banco, r, usuario)
+      liberarParaContagem(banco, r, corpo, usuario)
       break
     case 'manifestar':
       recusarNota(banco, r, corpo, usuario)

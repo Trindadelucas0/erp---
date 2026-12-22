@@ -20,7 +20,7 @@
 import { alterarBanco, colecao, lerBanco, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { criarBusca, falha, type Resposta } from '@/lib/servidor/focus-busca'
 import { cnpjDaEmpresa, dataValida } from '@/lib/servidor/focus-notas-recebidas'
-import { classificar, lancarFrete, lerXmlCte, notasFobSemCte, notasPorChave, numeroDaChave, situacaoDoLancamento, temFreteALancar, valorDoCte, type CteDaFocus, type CteLido, type SituacaoCte } from '@/lib/servidor/frete-cte'
+import { classificar, lancarFrete, lerXmlCte, motivoSemCte, notasFobSemCte, notasPorChave, numeroDaChave, situacaoDoLancamento, temFreteALancar, valorDoCte, type CteDaFocus, type CteLido, type SituacaoCte } from '@/lib/servidor/frete-cte'
 
 const busca = criarBusca<CteLido>({
   id: 'ctes',
@@ -132,7 +132,7 @@ function paraTela(banco: Banco) {
     totais,
     ctes: lista.slice(0, LIMITE_NA_TELA),
     totalFobSemCte: semCte.length,
-    fobSemCte: semCte.slice(-50).reverse().map((r) => ({ id: r.id, numero: String(r.numeroNota ?? ''), fornecedorNome: String(r.fornecedorNome ?? ''), entradaEm: String(r.entradaEm) })),
+    fobSemCte: semCte.slice(-50).reverse().map((r) => ({ id: r.id, numero: String(r.numeroNota ?? ''), fornecedorNome: String(r.fornecedorNome ?? ''), entradaEm: String(r.entradaEm), motivo: motivoSemCte(r) })),
   }
 }
 

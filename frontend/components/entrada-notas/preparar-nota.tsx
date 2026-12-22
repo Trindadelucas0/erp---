@@ -197,7 +197,30 @@ function AoConfirmar({ nota, titulo, passos, children }: { nota: NotaAberta; tit
   )
 }
 
+const MOTIVO_MINIMO = 5
+
+/** Nota FOB sem CT-e: avisa antes da entrada e pede o motivo para continuar. */
+function SemCte({ nota, motivo, aoMudar }: { nota: NotaAberta; motivo: string; aoMudar: (motivo: string) => void }) {
+  if (!nota.faltaCte) return null
+  return (
+    <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2">
+      <p role="status">
+        <strong>O CT-e do frete ainda não chegou.</strong> Nesta nota o frete é por conta da empresa (FOB). Se der, espere o CT-e. Se ele chegar depois, o frete é lançado sozinho
+        {nota.destino === 'revenda' ? ', mas o que já tiver sido vendido fica sem o frete no custo' : ''}.
+      </p>
+      <label htmlFor="motivo-sem-cte" className="block font-medium">
+        Motivo para continuar sem o CT-e
+      </label>
+      <input id="motivo-sem-cte" name="motivoSemCte" type="text" maxLength={300} placeholder="Ex.: retirada com veículo próprio" className={classesCampo} value={motivo} onChange={(e) => aoMudar(e.target.value)} />
+      {motivo.trim().length < MOTIVO_MINIMO && <p className="text-muted-foreground">Escreva o motivo para liberar o botão.</p>}
+    </div>
+  )
+}
+
+const faltaMotivo = (nota: NotaAberta, motivo: string) => nota.faltaCte && motivo.trim().length < MOTIVO_MINIMO
+
 function RegistrarChegada({ nota, ocupado, executar }: Parte) {
+  const [motivo, setMotivo] = useState('')
   return (
     <AoConfirmar
       nota={nota}
@@ -210,7 +233,8 @@ function RegistrarChegada({ nota, ocupado, executar }: Parte) {
         'Se a contagem não bater, nada entra: a nota volta aqui para você decidir a diferença.',
       ]}
     >
-      <BotaoPrimario type="button" size="lg" name="registrar-chegada" disabled={ocupado} onClick={() => void executar('/liberar-para-contagem', {}, 'Chegada registrada. A nota está na contagem.')}>
+      <SemCte nota={nota} motivo={motivo} aoMudar={setMotivo} />
+      <BotaoPrimario type="button" size="lg" name="registrar-chegada" disabled={ocupado || faltaMotivo(nota, motivo)} onClick={() => void executar('/liberar-para-contagem', nota.faltaCte ? { motivoSemCte: motivo } : {}, 'Chegada registrada. A nota está na contagem.')}>
         Registrar chegada
       </BotaoPrimario>
     </AoConfirmar>
@@ -219,6 +243,7 @@ function RegistrarChegada({ nota, ocupado, executar }: Parte) {
 
 function ConfirmarRecebimento({ nota, ocupado, executar }: Parte) {
   const [plano, setPlano] = useState('')
+  const [motivo, setMotivo] = useState('')
   return (
     <AoConfirmar nota={nota} titulo="A compra foi recebida?" passos={['A nota é concluída sem contagem e sem mexer no estoque.', contasPrevistas(nota)]}>
       {nota.planosDespesa.length > 0 && !nota.semPagamento && (
@@ -237,12 +262,13 @@ function ConfirmarRecebimento({ nota, ocupado, executar }: Parte) {
           <p className="text-muted-foreground">Se o fornecedor não tiver um plano só no cadastro, a conta nasce sem plano.</p>
         </div>
       )}
+      <SemCte nota={nota} motivo={motivo} aoMudar={setMotivo} />
       <BotaoPrimario
         type="button"
         size="lg"
         name="confirmar-recebimento"
-        disabled={ocupado}
-        onClick={() => void executar('/confirmar-recebimento', plano ? { planoFinanceiroId: plano } : {}, 'Recebimento confirmado. Nota concluída sem estoque.')}
+        disabled={ocupado || faltaMotivo(nota, motivo)}
+        onClick={() => void executar('/confirmar-recebimento', { ...(plano ? { planoFinanceiroId: plano } : {}), ...(nota.faltaCte ? { motivoSemCte: motivo } : {}) }, 'Recebimento confirmado. Nota concluída sem estoque.')}
       >
         Confirmar recebimento
       </BotaoPrimario>

@@ -25,6 +25,8 @@ export type NotaAberta = {
   destinoConfirmado: boolean
   destinoMotivo: string
   canceladaNaSefaz: boolean
+  /** Frete por conta da empresa (FOB) e o CT-e ainda não chegou: só segue com motivo. */
+  faltaCte: boolean
   pagamentoParaConferir: boolean
   semPagamento: boolean
   /** A nota veio escrita "sem pagamento", mesmo que alguém já tenha dito que há o que pagar. */

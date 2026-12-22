@@ -14,7 +14,7 @@ import { destinoDaNota } from '@/lib/servidor/destino-nota'
 import { novaConta, proximoCodigo } from '@/lib/servidor/financeiro-vendas'
 import type { DocumentoDaFocus } from '@/lib/servidor/focus-busca'
 import { blocos, documento, tag } from '@/lib/servidor/xml-fiscal'
-import { esperado, evento, type ItemRecebimento } from '@/lib/servidor/recebimento-compras'
+import { ErroRecebimentoCompra, esperado, evento, type ItemRecebimento } from '@/lib/servidor/recebimento-compras'
 
 const agora = () => new Date().toISOString()
 const soDigitos = (v: unknown) => String(v ?? '').replace(/\D/g, '')
@@ -386,8 +386,34 @@ export function lancarFrete(banco: Banco, cte: CteDaFocus, notas: Map<string, Re
   return true
 }
 
+/** Chaves das NF-e que já têm um CT-e válido. */
+const chavesComCte = (ctes: CteDaFocus[]) => new Set(ctes.filter((c) => c.situacao.startsWith('autoriz')).flatMap((c) => c.lido?.chavesNfe ?? []))
+
+/**
+ * A nota ainda não entrou, o frete é por conta da empresa (FOB) e o CT-e não chegou. Só com a busca de CT-e
+ * ligada e para nota emitida desde a data dela: fora disso o CT-e nunca chegaria, e o aviso seria falso.
+ */
+export function faltaCte(banco: Banco, r: Registro): boolean {
+  const config = (banco.focusNfe as { ctes?: { ligada?: boolean; desde?: string } } | undefined)?.ctes
+  if (r.status !== 'vinculo' || !config?.ligada || freteDaNota(r) !== '1') return false
+  if (r.emitidaEm && config.desde && String(r.emitidaEm).slice(0, 10) < config.desde) return false
+  return !chavesComCte(colecao(banco, 'ctesFocusRecebidos') as CteDaFocus[]).has(String(r.chaveAcesso))
+}
+
+/** Motivo de quem seguiu com a entrada sem o CT-e, ou ''. */
+export const motivoSemCte = (r: Registro) => String((r.entradaSemCte as { motivo?: string } | undefined)?.motivo ?? '')
+
+/** Nota FOB sem CT-e só segue com o motivo escrito; ele fica na nota e no histórico. */
+export function exigirMotivoSemCte(banco: Banco, r: Registro, corpo: Record<string, unknown>, usuario: Registro) {
+  if (!faltaCte(banco, r)) return
+  const motivo = String(corpo.motivoSemCte ?? '').trim().slice(0, 300)
+  if (motivo.length < 5) throw new ErroRecebimentoCompra('O frete desta nota é por conta da empresa (FOB) e o CT-e ainda não chegou. Escreva o motivo para continuar sem ele.', 409)
+  r.entradaSemCte = { motivo, por: String(usuario.nome ?? ''), em: agora() }
+  evento(r, 'sem_cte', `Seguiu sem o CT-e do frete (FOB). Motivo: ${motivo}`, usuario)
+}
+
 /** Notas FOB que já entraram e não têm nenhum CT-e: o frete delas não está no custo. */
 export function notasFobSemCte(banco: Banco, ctes: CteDaFocus[], desde: string): Registro[] {
-  const comCte = new Set(ctes.filter((c) => c.situacao.startsWith('autoriz')).flatMap((c) => c.lido?.chavesNfe ?? []))
+  const comCte = chavesComCte(ctes)
   return colecao(banco, 'recebimentosCompra').filter((r) => entrou(r) && !r.canceladaNaSefazEm && String(r.entradaEm).slice(0, 10) >= desde && freteDaNota(r) === '1' && !comCte.has(String(r.chaveAcesso)))
 }
