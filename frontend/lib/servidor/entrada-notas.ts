@@ -28,6 +28,7 @@ import {
   achadosDaNegociacao,
   desistirDevolucao,
   divergencias,
+  desligarItem,
   esperado,
   gravarContagem,
   importarNota,
@@ -214,7 +215,7 @@ function resultadoContagem(banco: Banco, r: Registro) {
 }
 
 function analise(banco: Banco, r: Registro) {
-  const travas = r.status === 'vinculo' ? travasDaLiberacao(r) : []
+  const travas = r.status === 'vinculo' ? travasDaLiberacao(r, banco) : []
   // Preço e itens da nota contra o pedido de compra: aviso, não trava a entrada.
   const achados = achadosDaNegociacao(banco, r)
   const dePreco = achados.filter((a) => a.categoria === 'preco')
@@ -235,6 +236,18 @@ function analise(banco: Banco, r: Registro) {
     frete: { status: 'ok', avisos: ['CT-e (frete) não está disponível nesta versão.'], bloqueios: [] },
     autoLancado: false,
     motivoParada: travas.length ? 'cadastro' : null,
+  }
+}
+
+/** Para a janela de ligação: o palpite pelo SKU e a conversão usada da última vez com este fornecedor. */
+function ajudaParaLigar(banco: Banco, r: Registro, i: ItemRecebimento) {
+  const sugerido = i.produtoId ? undefined : produtoPorId(banco, i.sugestaoProdutoId ?? null)
+  const lembrado = colecao(banco, 'vinculosFornecedor').find((v) => v.fornecedorCnpj === r.fornecedorCnpj && v.codigoFornecedor === i.codigoFornecedor)
+  return {
+    sugestaoProduto: sugerido
+      ? { id: sugerido.id, nomeVenda: String(sugerido.nomeVenda ?? ''), sku: (sugerido.sku as string) ?? null, marca: (sugerido.marca as string) ?? null, unidade: (sugerido.unidade as string) ?? null, fornecedores: sugerido.fornecedores ?? [] }
+      : null,
+    conversaoLembrada: lembrado && Number(lembrado.fator) > 0 ? { produtoId: String(lembrado.produtoId), fator: Number(lembrado.fator) } : null,
   }
 }
 
@@ -327,6 +340,8 @@ function paraDetalhe(banco: Banco, r: Registro) {
         codigoOriginalGravado: !!i.produtoId,
         codigoFornecedorVinculo: i.produtoId ? i.codigoFornecedor : null,
         itensPorEmbalagem: i.fator || 1,
+        conversaoPendente: !!i.produtoId && i.conversaoPendente === true,
+        ...ajudaParaLigar(banco, r, i),
         qtdTotalUn: esperado(i),
         // A contagem é às cegas: o contado só aparece depois que a conferência termina.
         qtdContada: mostrarContagem ? i.qtdContada : null,
@@ -792,10 +807,7 @@ function tratarNota(banco: Banco, metodo: string, segmentos: string[], corpo: Re
       break
     case 'desvincular-item': {
       if (r.status !== 'vinculo') throw falha('Só dá para desvincular o produto enquanto a nota está em análise.', 409)
-      const item = itensDe(r).find((i) => i.id === corpo.itemId)
-      if (!item) throw falha('Item não encontrado.', 404)
-      item.produtoId = null
-      item.fator = 1
+      desligarItem(banco, r, String(corpo.itemId ?? ''), usuario)
       r.aguardandoChegada = false
       break
     }
@@ -811,7 +823,7 @@ function tratarNota(banco: Banco, metodo: string, segmentos: string[], corpo: Re
         break
       }
       if (r.status !== 'vinculo') throw falha('Esta nota já saiu da análise.', 409)
-      const travas = travasDaLiberacao(r)
+      const travas = travasDaLiberacao(r, banco)
       if (travas.length) throw falha(travas[0])
       r.aguardandoChegada = true
       r.updatedAt = agora()

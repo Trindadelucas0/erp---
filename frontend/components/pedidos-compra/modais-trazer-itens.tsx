@@ -24,6 +24,9 @@ export type ItemParaTrazer = {
   /** Preço a usar; sem ele, a tela busca o preço sugerido do produto. */
   precoUnitario?: number
   percentualDesconto?: number
+  /** Embalagem do pedido copiado: quantidade e preço são dela. */
+  itensPorEmbalagem?: number
+  unidade?: string
 }
 
 type PedidoResumo = {
@@ -33,7 +36,7 @@ type PedidoResumo = {
   createdAt: string
   totalLiquido?: number
   totalPedido?: number
-  itens?: { produtoId?: string; quantidade?: unknown; precoUnitario?: unknown; percentualDesconto?: unknown }[]
+  itens?: { produtoId?: string; quantidade?: unknown; precoUnitario?: unknown; percentualDesconto?: unknown; itensPorEmbalagem?: unknown; unidade?: unknown }[]
 }
 
 const num = (v: unknown) => Number(String(v ?? '').replace(',', '.')) || 0
@@ -114,6 +117,8 @@ export function ModalCopiarPedido({
                         quantidade: num(i.quantidade),
                         precoUnitario: num(i.precoUnitario) || undefined,
                         percentualDesconto: num(i.percentualDesconto) || undefined,
+                        itensPorEmbalagem: num(i.itensPorEmbalagem) || undefined,
+                        unidade: i.unidade ? String(i.unidade) : undefined,
                       })),
                       `do pedido nº ${p.numero}`
                     )

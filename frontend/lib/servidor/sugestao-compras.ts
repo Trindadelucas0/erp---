@@ -20,6 +20,7 @@ import {
   type CurvaAbcd,
   type FiltrosSugestao,
 } from '@/lib/sugestao-compras'
+import { DESCRICAO_PEDIDO_DA_SUGESTAO, fatorDaLinha, unidadesPorEmbalagem, vinculoDoFornecedor } from '@/lib/embalagem-compra'
 import { disponiveisDosProdutos, produtoDoItem } from '@/lib/servidor/estoque'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
 
@@ -126,45 +127,56 @@ function vendasPorProduto(banco: Banco) {
   return { qtd, valor }
 }
 
-/** Último preço unitário pago ao fornecedor pelo produto (pedido aprovado mais recente), ou null. */
+const arred4 = (v: number) => Math.round(v * 10000) / 10000
+
+/** Unidades de estoque em cada unidade da linha (o pedido é em caixas; a sugestão, em unidades). */
+function fatorDoItem(produtos: Map<string, Registro>, pedido: Registro, item: Record<string, unknown>): number {
+  return fatorDaLinha(item, produtos.get(String(item.produtoId ?? '')), pedido.fornecedorPessoaId, pedido.descricao)
+}
+const produtosPorId = (banco: Banco) => new Map(colecao(banco, 'produtos').map((p) => [String(p.id), p]))
+
+/** Último preço pago ao fornecedor por unidade de estoque (pedido aprovado mais recente), ou null. */
 export function ultimoPrecoDoFornecedor(banco: Banco, fornecedorId: unknown, produtoId: unknown): number | null {
   const quando = (p: Registro) => String(p.aprovadoEm ?? p.createdAt ?? '')
   const pedidos = colecao(banco, 'pedidosCompra')
     .filter((p) => p.fornecedorPessoaId === fornecedorId && STATUS_COM_PRECO.has(String(p.status)))
     .sort((a, b) => quando(b).localeCompare(quando(a)))
+  const produtos = produtosPorId(banco)
   for (const pc of pedidos) {
     const item = ((pc.itens as Record<string, unknown>[] | undefined) ?? []).find((i) => i.produtoId === produtoId && num(i.precoUnitario) > 0)
-    if (item) return num(item.precoUnitario)
+    if (item) return arred4(num(item.precoUnitario) / fatorDoItem(produtos, pc, item))
   }
   return null
 }
 
-/** Quantidade a receber por produto (pedidos de compra nos status dados). */
+/** Unidades de estoque a receber por produto (pedidos de compra nos status dados). */
 function aReceberPorProduto(banco: Banco, status: Set<string> = STATUS_A_RECEBER): Map<string, number> {
   const mapa = new Map<string, number>()
+  const produtos = produtosPorId(banco)
   for (const pc of colecao(banco, 'pedidosCompra')) {
     if (!status.has(String(pc.status))) continue
     for (const item of (pc.itens as Record<string, unknown>[] | undefined) ?? []) {
       const id = String(item.produtoId ?? '')
       if (!id) continue
       const falta = Math.max(0, num(item.quantidade) - num(item.qtdRecebida ?? item.quantidadeRecebida))
-      mapa.set(id, (mapa.get(id) ?? 0) + falta)
+      mapa.set(id, Math.round(((mapa.get(id) ?? 0) + falta * fatorDoItem(produtos, pc, item)) * 1000) / 1000)
     }
   }
   return mapa
 }
 
-/** Último preço pago por fornecedor e produto, numa passada só (chave "fornecedor|produto"). */
+/** Último preço por unidade de estoque, por fornecedor e produto, numa passada só (chave "fornecedor|produto"). */
 function ultimosPrecos(banco: Banco): Map<string, number> {
   const quando = (p: Registro) => String(p.aprovadoEm ?? p.createdAt ?? '')
   const mapa = new Map<string, number>()
+  const produtos = produtosPorId(banco)
   const pedidos = colecao(banco, 'pedidosCompra')
     .filter((p) => STATUS_COM_PRECO.has(String(p.status)))
     .sort((a, b) => quando(b).localeCompare(quando(a)))
   for (const pc of pedidos) {
     for (const item of (pc.itens as Record<string, unknown>[] | undefined) ?? []) {
       const chave = `${pc.fornecedorPessoaId}|${item.produtoId}`
-      if (!mapa.has(chave) && num(item.precoUnitario) > 0) mapa.set(chave, num(item.precoUnitario))
+      if (!mapa.has(chave) && num(item.precoUnitario) > 0) mapa.set(chave, arred4(num(item.precoUnitario) / fatorDoItem(produtos, pc, item)))
     }
   }
   return mapa
@@ -227,7 +239,8 @@ export function calcularSugestao(banco: Banco, filtros: FiltrosSugestao, hoje = 
       if (doProduto != null && doProduto > 0) [diasEntrega, origemDias] = [doProduto, 'produto']
       else if (doFornecedor != null && doFornecedor > 0) [diasEntrega, origemDias] = [doFornecedor, 'fornecedor']
     }
-    const multiploCompra = Math.max(1, num(p.multiploCompra) || num(principal?.fatorConversao) || 1)
+    // Arredonda para fechar a embalagem do fornecedor (caixa com 12, vendida de 2 em 2 = 24 unidades).
+    const multiploCompra = Math.max(1, num(p.multiploCompra) || unidadesPorEmbalagem(p, principal?.fornecedorPessoaId) * (num(principal?.multiploEntrada) || 1))
     const vendasPorMes = vendas.qtd.get(id) ?? {}
     const disponivel = disponiveis.get(id) ?? 0
     const permiteFracionado = p.permiteVendaFracionada === true
@@ -339,12 +352,19 @@ function gerarPedido(banco: Banco, corpo: Record<string, unknown>, usuario: Regi
     if (p.permiteVendaFracionada !== true && !Number.isInteger(quantidade)) {
       throw new ErroSugestao(`${p.nomeVenda} não aceita quantidade quebrada (${String(quantidade).replace('.', ',')}). Informe um número inteiro.`)
     }
-    const doFornecedor = ((p.fornecedores as Record<string, unknown>[] | undefined) ?? []).find((f) => f.fornecedorPessoaId === fornecedor.id)
+    const doFornecedor = vinculoDoFornecedor(p, fornecedor.id)
+    // A sugestão conta em unidades e o fornecedor vende em caixas: fechando caixas inteiras, o
+    // pedido sai em caixas. Quantidade quebrada fica em unidades, como a pessoa pediu.
+    const porCaixa = unidadesPorEmbalagem(p, fornecedor.id)
+    const caixas = Math.round((quantidade / porCaixa) * 1e6) / 1e6
+    const emCaixas = porCaixa !== 1 && Number.isInteger(caixas)
+    const fator = emCaixas ? porCaixa : 1
     // Preço: o último pago a este fornecedor; sem histórico com ele, o custo médio do produto.
     const ultimo = ultimoPrecoDoFornecedor(banco, fornecedor.id, p.id)
-    const preco = ultimo ?? num(p.precoCusto)
+    const preco = arred4((ultimo ?? num(p.precoCusto)) * fator)
     if (ultimo != null) comUltimoPreco++
-    const total = Math.round(quantidade * preco * 100) / 100
+    const qtdPedida = emCaixas ? caixas : quantidade
+    const total = Math.round(qtdPedida * preco * 100) / 100
     itens.push({
       id: novoId(),
       produtoId: p.id,
@@ -352,8 +372,9 @@ function gerarPedido(banco: Banco, corpo: Record<string, unknown>, usuario: Regi
       produtoSku: p.sku,
       produtoMarca: p.marca ?? '',
       codigoOriginal: doFornecedor?.codigoFornecedor ?? '',
-      quantidade: String(quantidade),
-      unidade: p.unidade ?? 'UN',
+      quantidade: String(qtdPedida),
+      unidade: String((emCaixas && doFornecedor?.unidadeEntrada) || p.unidade || 'UN'),
+      itensPorEmbalagem: fator,
       precoUnitario: String(preco),
       percentualDesconto: '0',
       valorDesconto: '0',
@@ -380,7 +401,7 @@ function gerarPedido(banco: Banco, corpo: Record<string, unknown>, usuario: Regi
     condicaoPagamento: '',
     status: 'rascunho',
     motivoCancelamento: null,
-    descricao: 'Gerado pela sugestão de compras',
+    descricao: DESCRICAO_PEDIDO_DA_SUGESTAO,
     observacoes: `Sugestão de compras de ${new Date().toLocaleDateString('pt-BR')} por ${usuario.nome ?? ''}.`,
     creditoFornecedorId: null,
     creditoAplicado: null,

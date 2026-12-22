@@ -161,6 +161,9 @@ type ItemNota = {
   itensPorEmbalagem?: number
   /** quantidade (NF) × itensPorEmbalagem — prévia da quantidade em unidade de venda */
   qtdTotalUn?: number | null
+  conversaoPendente?: boolean
+  sugestaoProduto?: ProdutoBusca | null
+  conversaoLembrada?: { produtoId: string; fator: number } | null
   cfopEntrada: { id: string; codigo: string; nome: string } | null
   produto: {
     id: string
@@ -417,6 +420,7 @@ type ProdutoBusca = {
   unidade?: string | null
   caracteristicas?: string | null
   nomeCompra?: string | null
+  fornecedores?: unknown
 }
 
 type AbaId = 'cadastro' | 'fiscal' | 'negociacao' | 'frete' | 'lancamento'
@@ -973,6 +977,8 @@ function ConteudoDetalheEntrada() {
   const [carregandoBuscaProduto, setCarregandoBuscaProduto] = useState(false)
   const [erroBuscaProduto, setErroBuscaProduto] = useState<string | null>(null)
   const [itemVinculando, setItemVinculando] = useState<string | null>(null)
+  /** Janela de conciliação aberta direto na conversão deste produto. */
+  const [conversaoInicial, setConversaoInicial] = useState<{ produto: ProdutoBusca; fator: number | null } | null>(null)
   const buscaProdutoSeq = useRef(0)
   const [acao, setAcao] = useState(false)
   const [xmlBusy, setXmlBusy] = useState(false)
@@ -1610,6 +1616,7 @@ function ConteudoDetalheEntrada() {
 
   function fecharBuscaProduto() {
     setItemVinculando(null)
+    setConversaoInicial(null)
     setProdutos([])
     setBuscaProduto('')
     setBuscaMarca('')
@@ -1663,8 +1670,8 @@ function ConteudoDetalheEntrada() {
   }, [buscaProduto, buscaMarca, itemVinculando])
 
   function abrirBuscaProduto(item: ItemNota) {
-    if (item.produtoId) return
     setItemVinculando(item.id)
+    setConversaoInicial(null)
     setBuscaProduto('')
     setBuscaMarca('')
     setProdutos([])
@@ -2408,6 +2415,19 @@ function ConteudoDetalheEntrada() {
                     vinculoNaoExigido={modoDocumentalNfe && !exigirVinculoDocumental}
                     fornecedorVinculado={Boolean(nota.fornecedor)}
                     onAbrirBusca={() => abrirBuscaProduto(item)}
+                    onInformarConversao={() => {
+                      if (!item.produto) return
+                      abrirBuscaProduto(item)
+                      const semPalpite = item.conversaoPendente && (item.itensPorEmbalagem ?? 1) === 1
+                      const usado = semPalpite ? null : item.itensPorEmbalagem ?? 1
+                      setConversaoInicial({ produto: item.produto, fator: usado })
+                    }}
+                    onConfirmarSugestao={() => {
+                      if (!item.sugestaoProduto) return
+                      abrirBuscaProduto(item)
+                      setConversaoInicial({ produto: item.sugestaoProduto, fator: null })
+                    }}
+                    onDesvincular={() => void postAcao('/desvincular-item', { itemId: item.id })}
                     codigoOriginalGravado={
                       Boolean(item.codigoOriginalGravado) ||
                       Boolean(codigosOriginaisGravados[item.id])
@@ -2439,6 +2459,9 @@ function ConteudoDetalheEntrada() {
                   item={
                     (nota.itens ?? []).find((itemNota) => itemNota.id === itemVinculando) ?? null
                   }
+                  fornecedorId={nota.fornecedor?.id ?? null}
+                  produtoInicial={conversaoInicial?.produto ?? null}
+                  fatorInicial={conversaoInicial?.fator ?? null}
                   buscaProduto={buscaProduto}
                   buscaMarca={buscaMarca}
                   produtos={produtos}
@@ -2448,11 +2471,12 @@ function ConteudoDetalheEntrada() {
                   onBuscaProdutoChange={setBuscaProduto}
                   onBuscaMarcaChange={setBuscaMarca}
                   onFechar={fecharBuscaProduto}
-                  onVincular={async (produtoId) => {
+                  onVincular={async (produtoId, itensPorEmbalagem) => {
                     if (!itemVinculando) return
                     const ok = await postAcao('/vincular-item', {
                       itemId: itemVinculando,
                       produtoId,
+                      ...(itensPorEmbalagem ? { itensPorEmbalagem } : {}),
                     })
                     if (ok) fecharBuscaProduto()
                   }}

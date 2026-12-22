@@ -16,6 +16,8 @@ export type ItemPedido = {
   outrasDespesas: string
   previsaoEntrega: string
   origemPreco?: 'estoque' | 'historico' | ''
+  /** Unidades de venda em cada unidade da linha; pedidos antigos não têm (vale o cadastro). */
+  itensPorEmbalagem?: number
   total?: number
   totalLiquido?: number
 }
@@ -83,6 +85,7 @@ export type HistoricoCompra = {
   quantidade: number
   precoUnitario: number
   precoCusto: number
+  itensPorEmbalagem?: number
   status: string
 }
 

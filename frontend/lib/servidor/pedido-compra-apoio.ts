@@ -12,6 +12,7 @@
  * usam dele (o pedido aberto na tela fica de fora, para poder mudar o valor que ele mesmo usa).
  */
 import { colecao, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { fatorDaLinha } from '@/lib/embalagem-compra'
 import { disponiveisDosProdutos } from '@/lib/servidor/estoque'
 
 export class ErroApoioPedidoCompra extends Error {
@@ -124,6 +125,7 @@ function contextoDoFornecedor(banco: Banco, fornecedorId: string, pedidoId: stri
 function historicoDoProduto(banco: Banco, produtoId: string) {
   const quando = (p: Registro) => String(p.aprovadoEm ?? p.createdAt ?? '')
   const historico: Record<string, unknown>[] = []
+  const produto = colecao(banco, 'produtos').find((p) => String(p.id) === produtoId)
   const pedidos = colecao(banco, 'pedidosCompra')
     .filter((p) => STATUS_COM_PRECO.has(String(p.status)))
     .sort((a, b) => quando(b).localeCompare(quando(a)))
@@ -141,6 +143,8 @@ function historicoDoProduto(banco: Banco, produtoId: string) {
         data: quando(p),
         quantidade,
         precoUnitario: preco,
+        // Preço e quantidade são por embalagem; com isto a tela converte para a embalagem de hoje.
+        itensPorEmbalagem: fatorDaLinha(item, produto, p.fornecedorPessoaId, p.descricao),
         precoCusto: Math.round((liquido / quantidade) * 10000) / 10000,
         status: String(p.status ?? ''),
       })

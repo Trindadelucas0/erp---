@@ -13,19 +13,22 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { classesCampoBase, classesCampoCompacto } from '@/components/ui/classes-campo'
 import { cn } from '@/lib/utils'
-import { calcularTotalItem, formatarData, formatarMoeda, parseNum, type ItemPedido, type ProdutoOpcao } from '@/lib/pedido-compra-shared'
+import { formatarDataBr } from '@/lib/prazos-pagamento'
+import { calcularTotalItem, formatarMoeda, parseNum, type ItemPedido, type ProdutoOpcao } from '@/lib/pedido-compra-shared'
+import { fatorDaLinha } from '@/lib/embalagem-compra'
 import {
   calcularPrecoUnitarioPreview,
   calcularQtdTotalUnVenda,
   obterVinculoFornecedor,
   resolverCodigoOriginal,
-  resolverItensPorEmbalagem,
   sugerirQuantidadeMultiplo,
 } from '@/lib/preencher-item-pedido-compra'
 
 type Props = {
   fornecedorPessoaId: string
   itens: ItemPedido[]
+  /** Descrição gravada no pedido (pedido antigo da sugestão de compras está em unidades, não em caixas). */
+  descricaoPedido?: string
   /** Produtos já carregados (vínculo com o fornecedor, embalagem). */
   produtos: ProdutoOpcao[]
   produtosBusca: ProdutoOpcao[]
@@ -66,6 +69,7 @@ function PontoEstoque({ estoque, unidade }: { estoque: number | undefined; unida
 export function ItensPedidoCompra({
   fornecedorPessoaId,
   itens,
+  descricaoPedido,
   produtos,
   produtosBusca,
   carregandoBusca,
@@ -207,7 +211,7 @@ export function ItensPedidoCompra({
   const todosMarcados = linhas.length > 0 && linhas.every((l) => selecionados.includes(l.indice))
   const unidadesDeVenda = linhas.reduce((soma, { item }) => {
     const produto = produtos.find((p) => p.id === item.produtoId)
-    return soma + calcularQtdTotalUnVenda(parseNum(item.quantidade), resolverItensPorEmbalagem(produto, fornecedorPessoaId))
+    return soma + calcularQtdTotalUnVenda(parseNum(item.quantidade), fatorDaLinha(item, produto, fornecedorPessoaId, descricaoPedido))
   }, 0)
 
   return (
@@ -350,7 +354,7 @@ export function ItensPedidoCompra({
                 const linha = posicao + 1
                 const produto = produtos.find((p) => p.id === item.produtoId)
                 const vinculo = produto ? obterVinculoFornecedor(produto, fornecedorPessoaId) : undefined
-                const fator = resolverItensPorEmbalagem(produto, fornecedorPessoaId)
+                const fator = fatorDaLinha(item, produto, fornecedorPessoaId, descricaoPedido)
                 const quantidade = parseNum(item.quantidade)
                 const precoPorUn = calcularPrecoUnitarioPreview(parseNum(item.precoUnitario), fator)
                 const multiplo = sugerirQuantidadeMultiplo(quantidade, vinculo?.multiploEntrada)
@@ -541,7 +545,7 @@ export function ItensPedidoCompra({
                               <Label htmlFor={`entrega-item-${linha}`}>Entrega deste item</Label>
                               {somenteLeitura ? (
                                 <p id={`entrega-item-${linha}`} className="flex h-9 items-center text-sm">
-                                  {item.previsaoEntrega ? formatarData(item.previsaoEntrega) : 'A do pedido'}
+                                  {item.previsaoEntrega ? formatarDataBr(item.previsaoEntrega) : 'A do pedido'}
                                 </p>
                               ) : (
                                 <input

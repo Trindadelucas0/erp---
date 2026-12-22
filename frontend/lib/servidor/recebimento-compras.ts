@@ -24,6 +24,7 @@
  * Fica de fora (etapas do backend completo): fiscal/CFOP, crédito de impostos no custo,
  * CT-e e preço de venda.
  */
+import { conversaoDaNota, fatorDaLinha, normalizarUnidade, type ConversaoDaNota } from '@/lib/embalagem-compra'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { areaDoTipo } from '@/lib/servidor/caminho-wms'
 import { movimentar } from '@/lib/servidor/estoque'
@@ -69,6 +70,10 @@ export type ItemRecebimento = {
   produtoId: string | null
   /** Quantas unidades de estoque vale uma unidade da nota (ex.: caixa com 12 = 12). */
   fator: number
+  /** Ligado sozinho em unidade diferente da do produto: falta alguém dizer quantas unidades há em cada uma. */
+  conversaoPendente?: boolean
+  /** Produto com o SKU igual ao código do fornecedor: só um palpite, espera confirmação. */
+  sugestaoProdutoId?: string | null
   /** Contado na unidade de estoque; null = ainda não contado. */
   qtdContada: number | null
 }
@@ -119,7 +124,7 @@ export type NotaLida = {
   fornecedorCnpj: string
   valorTotal: number
   duplicatas: Duplicata[]
-  itens: Omit<ItemRecebimento, 'id' | 'produtoId' | 'fator' | 'qtdContada'>[]
+  itens: Omit<ItemRecebimento, 'id' | 'produtoId' | 'fator' | 'conversaoPendente' | 'sugestaoProdutoId' | 'qtdContada'>[]
 }
 
 /** Lê o XML da NF-e (nota ou nfeProc). Lança ErroRecebimentoCompra com o que faltou. */
@@ -204,15 +209,54 @@ function evento(r: Registro, acao: string, texto: string, usuario: Registro) {
   r.updatedAt = agora()
 }
 
-/** Liga sozinho: ligação já usada com este fornecedor, depois código de barras, depois SKU. */
-function sugerirProduto(banco: Banco, fornecedorCnpj: string, item: { codigoFornecedor: string; ean: string | null }): { produtoId: string; fator: number } | null {
-  const lembrado = colecao(banco, 'vinculosFornecedor').find((v) => v.fornecedorCnpj === fornecedorCnpj && v.codigoFornecedor === item.codigoFornecedor)
+const mesmoCodigo = (a: unknown, b: unknown) => String(a ?? '').trim() !== '' && String(a).trim().toUpperCase() === String(b ?? '').trim().toUpperCase()
+
+const vinculoLembrado = (banco: Banco, fornecedorCnpj: unknown, codigoFornecedor: string) =>
+  fornecedorCnpj && codigoFornecedor
+    ? colecao(banco, 'vinculosFornecedor').find((v) => v.fornecedorCnpj === fornecedorCnpj && v.codigoFornecedor === codigoFornecedor)
+    : undefined
+
+/**
+ * Conversão guardada da última vez, quando dá para confiar nela. A tela antiga não perguntava a
+ * embalagem e gravava 1: esse 1 só vale se alguém confirmou depois.
+ */
+function fatorLembrado(lembrado: Registro | undefined, produtoId: unknown, unidade: string): number | null {
+  if (!lembrado || lembrado.produtoId !== produtoId) return null
+  if (lembrado.unidade && normalizarUnidade(lembrado.unidade) !== normalizarUnidade(unidade)) return null
+  const fator = Number(lembrado.fator) || 0
+  return fator > 0 && (fator !== 1 || lembrado.conversaoConfirmada === true) ? fator : null
+}
+
+/** Conversão de uma unidade da nota: a lembrada deste fornecedor ou a do cadastro do produto. */
+function conversaoDoItem(banco: Banco, produto: Registro, fornecedorId: unknown, fornecedorCnpj: unknown, item: { codigoFornecedor: string; unidade: string }): ConversaoDaNota {
+  const lembrado = fatorLembrado(vinculoLembrado(banco, fornecedorCnpj, item.codigoFornecedor), produto.id, item.unidade)
+  return lembrado ? { fator: lembrado, confirmar: false } : conversaoDaNota(produto, fornecedorId, item.unidade)
+}
+
+/**
+ * Liga sozinho: ligação já usada com este fornecedor, código do fornecedor no cadastro do produto,
+ * código de barras. O código do fornecedor igual ao SKU da loja é coincidência comum (os dois
+ * usam números curtos): vira só sugestão, para a pessoa confirmar.
+ */
+function sugerirProduto(
+  banco: Banco,
+  fornecedor: { id?: unknown; cnpj: string },
+  item: { codigoFornecedor: string; ean: string | null; unidade: string }
+): { produtoId: string; fator: number; conversaoPendente: boolean } | { sugestaoProdutoId: string } | null {
   const produtos = colecao(banco, 'produtos').filter((p) => p.ativo !== false)
-  if (lembrado && produtos.some((p) => p.id === lembrado.produtoId)) return { produtoId: String(lembrado.produtoId), fator: Number(lembrado.fator) || 1 }
+  const lembrado = vinculoLembrado(banco, fornecedor.cnpj, item.codigoFornecedor)
+  const peloVinculo = lembrado ? produtos.find((p) => p.id === lembrado.produtoId) : undefined
+  const peloCadastro = produtos.filter((p) =>
+    ((p.fornecedores as Record<string, unknown>[] | undefined) ?? []).some((f) => fornecedor.id && f.fornecedorPessoaId === fornecedor.id && mesmoCodigo(f.codigoFornecedor, item.codigoFornecedor))
+  )
   const porEan = item.ean ? produtos.find((p) => soDigitos(p.codigoBarras) === item.ean) : undefined
-  if (porEan) return { produtoId: porEan.id, fator: 1 }
-  const porSku = item.codigoFornecedor ? produtos.find((p) => p.sku && String(p.sku).toUpperCase() === item.codigoFornecedor.toUpperCase()) : undefined
-  return porSku ? { produtoId: porSku.id, fator: 1 } : null
+  const achado = peloVinculo ?? (peloCadastro.length === 1 ? peloCadastro[0] : undefined) ?? porEan
+  if (achado) {
+    const { fator, confirmar } = conversaoDoItem(banco, achado, fornecedor.id, fornecedor.cnpj, item)
+    return { produtoId: achado.id, fator, conversaoPendente: confirmar }
+  }
+  const porSku = produtos.find((p) => mesmoCodigo(p.sku, item.codigoFornecedor))
+  return porSku ? { sugestaoProdutoId: porSku.id } : null
 }
 
 // ─── Pedido de compra, contas a pagar e custo ───────────────────────────────
@@ -221,6 +265,11 @@ function sugerirProduto(banco: Banco, fornecedorCnpj: string, item: { codigoForn
 const PEDIDO_ABERTO = ['aprovado', 'parcial']
 type ItemPedido = Record<string, unknown> & { produtoId?: string; codigoOriginal?: string; quantidade?: unknown; qtdRecebida?: number }
 const itensDoPedido = (p: Registro) => (p.itens as ItemPedido[] | undefined) ?? []
+/** Unidades de estoque em cada unidade da linha do pedido (pedido em caixas: unidades por caixa). */
+const fatorDoPedido = (banco: Banco, pedido: Registro, linha: ItemPedido) =>
+  fatorDaLinha(linha, colecao(banco, 'produtos').find((p) => p.id === linha.produtoId), pedido.fornecedorPessoaId, pedido.descricao)
+/** Quantidade recebida, na unidade da linha: 1 unidade avulsa de uma caixa com 12 é 0,083333. */
+const arredEmbalagem = (v: number) => Math.round(v * 1e6) / 1e6
 
 /** Pedidos de compra do fornecedor da nota que ainda esperam mercadoria. */
 export function pedidosAbertosDoFornecedor(banco: Banco, r: Registro): Registro[] {
@@ -255,8 +304,13 @@ export function ligarPedido(banco: Banco, r: Registro, corpo: Record<string, unk
   if (r.status === 'vinculo') {
     for (const item of itensDe(r).filter((i) => !i.produtoId && i.codigoFornecedor)) {
       const doPedido = itensDoPedido(pedido).find((p) => p.produtoId && String(p.codigoOriginal ?? '').toUpperCase() === item.codigoFornecedor.toUpperCase())
-      if (!doPedido) continue
-      item.produtoId = String(doPedido.produtoId)
+      const produto = doPedido ? colecao(banco, 'produtos').find((p) => p.id === doPedido.produtoId) : undefined
+      if (!produto) continue
+      const { fator, confirmar } = conversaoDoItem(banco, produto, r.fornecedorId, r.fornecedorCnpj, item)
+      item.produtoId = produto.id
+      item.fator = arred(fator)
+      item.conversaoPendente = confirmar
+      item.sugestaoProdutoId = null
       ligados++
     }
   }
@@ -274,8 +328,8 @@ export type AchadoDaNegociacao = {
 }
 
 /**
- * Compara a nota com o pedido de compra ligado: preço unitário (na unidade de estoque, já
- * com o desconto do pedido) e itens que vieram na nota sem estar no pedido. São avisos: a
+ * Compara a nota com o pedido de compra ligado: preço unitário (os dois na unidade de estoque,
+ * já com o desconto do pedido) e itens que vieram na nota sem estar no pedido. São avisos: a
  * entrada não trava por eles, mas a diferença aparece antes do contas a pagar.
  */
 export function achadosDaNegociacao(banco: Banco, r: Registro): AchadoDaNegociacao[] {
@@ -303,7 +357,7 @@ export function achadosDaNegociacao(banco: Banco, r: Registro): AchadoDaNegociac
       const cheio = numero(l.precoUnitario) || 0
       const qtd = numero(l.quantidade) || 0
       const descontoUnit = qtd > 0 && Number(l.valorDesconto) > 0 ? Number(l.valorDesconto) / qtd : (cheio * (Number(l.percentualDesconto) || 0)) / 100
-      return Math.round((cheio - descontoUnit) * 10000) / 10000
+      return Math.round(((cheio - descontoUnit) / fatorDoPedido(banco, pedido, l)) * 10000) / 10000
     })
     if (!precoNf || combinados.every((c) => !c)) continue
     // Mais de uma linha do produto: vale a de preço mais próximo.
@@ -324,7 +378,10 @@ export function achadosDaNegociacao(banco: Banco, r: Registro): AchadoDaNegociac
   return achados
 }
 
-/** Soma o recebido nos itens do pedido de compra e muda a situação: parcial ou recebido. */
+/**
+ * Soma o recebido nos itens do pedido de compra e muda a situação: parcial ou recebido.
+ * A contagem é em unidades de estoque; `qtdRecebida` fica na unidade da linha (caixas).
+ */
 function baixarPedidoCompra(banco: Banco, r: Registro): string {
   const pedido = colecao(banco, 'pedidosCompra').find((p) => p.id === r.pedidoCompraId)
   if (!pedido) return ''
@@ -345,14 +402,15 @@ function baixarPedidoCompra(banco: Banco, r: Registro): string {
     }
     linhas.forEach((linha, n) => {
       const pedida = numero(linha.quantidade) || 0
-      const aberto = Math.max(0, pedida - (Number(linha.qtdRecebida) || 0))
+      const fator = fatorDoPedido(banco, pedido, linha)
+      const aberto = arred(Math.max(0, pedida - (Number(linha.qtdRecebida) || 0)) * fator)
       // O que passar do pedido fica na última linha do produto (aparece como recebido a mais).
       const parte = n === linhas.length - 1 ? falta : Math.min(falta, aberto)
-      linha.qtdRecebida = arred((Number(linha.qtdRecebida) || 0) + parte)
+      linha.qtdRecebida = arredEmbalagem((Number(linha.qtdRecebida) || 0) + parte / fator)
       falta = arred(falta - parte)
     })
   }
-  const completo = itensDoPedido(pedido).every((p) => (Number(p.qtdRecebida) || 0) >= (numero(p.quantidade) || 0) - 1e-9)
+  const completo = itensDoPedido(pedido).every((p) => (Number(p.qtdRecebida) || 0) >= (numero(p.quantidade) || 0) - 1e-4)
   pedido.status = completo ? 'recebido' : 'parcial'
   pedido.recebimentos = [...((pedido.recebimentos as unknown[] | undefined) ?? []), { id: r.id, numero: r.numero, numeroNota: r.numeroNota, em: agora() }]
   pedido.updatedAt = agora()
@@ -517,7 +575,7 @@ export function ligarFornecedor(banco: Banco, r: Registro, usuario: Registro = {
  */
 export function entradaPorRecorrencia(banco: Banco, r: Registro, usuario: Registro): boolean {
   if (r.status !== 'vinculo' || r.aguardandoChegada || r.pedidoCompraId || !r.fornecedorId) return false
-  if (itensDe(r).some((i) => i.produtoId)) return false
+  if (itensDe(r).some((i) => i.produtoId || i.sugestaoProdutoId)) return false
   const achada = recorrenciaDaNota(banco, r)
   if (!achada) return false
   const { recorrencia, competencia } = achada
@@ -551,8 +609,9 @@ export function importarNota(banco: Banco, xml: string, usuario: Registro): Regi
   // A nota pode ser importada sem o fornecedor no cadastro; o que não anda sem ele é a entrada (ver liberar).
   const fornecedor = fornecedorPeloCnpj(banco, nota.fornecedorCnpj)
   const itens: ItemRecebimento[] = nota.itens.map((i) => {
-    const s = sugerirProduto(banco, nota.fornecedorCnpj, i)
-    return { ...i, id: novoId(), produtoId: s?.produtoId ?? null, fator: s?.fator ?? 1, qtdContada: null }
+    const s = sugerirProduto(banco, { id: fornecedor?.id, cnpj: nota.fornecedorCnpj }, i)
+    if (!s || 'sugestaoProdutoId' in s) return { ...i, id: novoId(), produtoId: null, fator: 1, sugestaoProdutoId: s?.sugestaoProdutoId ?? null, qtdContada: null }
+    return { ...i, id: novoId(), produtoId: s.produtoId, fator: arred(s.fator), conversaoPendente: s.conversaoPendente, qtdContada: null }
   })
   const rec: Registro = {
     id: novoId(),
@@ -593,28 +652,57 @@ function exigirStatus(r: Registro, permitidos: StatusRecebimento[], acao: string
   }
 }
 
+const perguntaDaConversao = (item: ItemRecebimento, produto: Registro | undefined) =>
+  `Item ${item.numeroItem} (${item.descricao}): a nota está em ${item.unidade} e o produto em ${produto?.unidade ?? 'UN'}. Informe quantos ${produto?.unidade ?? 'UN'} há em 1 ${item.unidade}.`
+
+/** Desfaz a ligação do item. A ligação lembrada também sai, senão a próxima nota erraria de novo. */
+export function desligarItem(banco: Banco, r: Registro, itemId: string, usuario: Registro) {
+  exigirStatus(r, ['vinculo'], 'desvincular o produto')
+  const item = itensDe(r).find((i) => i.id === itemId)
+  if (!item) throw new ErroRecebimentoCompra('Item não encontrado.', 404)
+  if (!item.produtoId) return
+  const produto = colecao(banco, 'produtos').find((p) => p.id === item.produtoId)
+  const vinculos = colecao(banco, 'vinculosFornecedor')
+  const lembrado = vinculoLembrado(banco, r.fornecedorCnpj, item.codigoFornecedor)
+  if (lembrado && lembrado.produtoId === item.produtoId) vinculos.splice(vinculos.indexOf(lembrado), 1)
+  item.produtoId = null
+  item.fator = 1
+  item.conversaoPendente = false
+  item.sugestaoProdutoId = null
+  evento(r, 'desligar', `Item ${item.numeroItem} desligado de ${produto?.nomeVenda ?? 'um produto que não existe mais'}.`, usuario)
+}
+
 export function ligarItem(banco: Banco, r: Registro, itemId: string, corpo: Record<string, unknown>, usuario: Registro) {
   exigirStatus(r, ['vinculo'], 'ligar o item')
   const item = itensDe(r).find((i) => i.id === itemId)
   if (!item) throw new ErroRecebimentoCompra('Item não encontrado.', 404)
   const produto = colecao(banco, 'produtos').find((p) => p.id === corpo.produtoId)
   if (!produto) throw new ErroRecebimentoCompra('Escolha o produto do cadastro.')
-  const fator = corpo.fator == null || String(corpo.fator).trim() === '' ? 1 : numero(corpo.fator)
+  const informado = corpo.fator != null && String(corpo.fator).trim() !== ''
+  let fator = informado ? numero(corpo.fator) : 1
   if (!Number.isFinite(fator) || fator <= 0) throw new ErroRecebimentoCompra('Conversão: informe quantas unidades de estoque vale uma unidade da nota (maior que zero).')
+  if (!informado) {
+    const conversao = conversaoDoItem(banco, produto, r.fornecedorId, r.fornecedorCnpj, item)
+    if (conversao.confirmar) throw new ErroRecebimentoCompra(perguntaDaConversao(item, produto))
+    fator = conversao.fator
+  }
   item.produtoId = produto.id
   item.fator = arred(fator)
+  item.conversaoPendente = false
+  item.sugestaoProdutoId = null
   // Lembra a ligação para as próximas notas deste fornecedor.
   if (r.fornecedorCnpj && item.codigoFornecedor) {
     const vinculos = colecao(banco, 'vinculosFornecedor')
-    const v = vinculos.find((x) => x.fornecedorCnpj === r.fornecedorCnpj && x.codigoFornecedor === item.codigoFornecedor)
-    if (v) Object.assign(v, { produtoId: produto.id, fator: item.fator })
-    else vinculos.push({ id: novoId(), fornecedorCnpj: r.fornecedorCnpj, codigoFornecedor: item.codigoFornecedor, produtoId: produto.id, fator: item.fator })
+    const v = vinculoLembrado(banco, r.fornecedorCnpj, item.codigoFornecedor)
+    const dados = { produtoId: produto.id, fator: item.fator, unidade: item.unidade, conversaoConfirmada: informado || v?.conversaoConfirmada === true }
+    if (v) Object.assign(v, dados)
+    else vinculos.push({ id: novoId(), fornecedorCnpj: r.fornecedorCnpj, codigoFornecedor: item.codigoFornecedor, ...dados })
   }
   evento(r, 'ligar', `Item ${item.numeroItem} ligado a ${produto.nomeVenda ?? produto.sku} (1 ${item.unidade} = ${item.fator} ${produto.unidade ?? 'UN'}).`, usuario)
 }
 
 /** O que impede a nota de sair da análise (vazio = pode liberar). */
-export function travasDaLiberacao(r: Registro): string[] {
+export function travasDaLiberacao(r: Registro, banco?: Banco): string[] {
   const travas: string[] = []
   // Toda entrada é de fornecedor cadastrado: sem ele a nota não sai da importação.
   if (!r.fornecedorId) {
@@ -622,6 +710,9 @@ export function travasDaLiberacao(r: Registro): string[] {
   }
   const soltos = itensDe(r).filter((i) => !i.produtoId)
   if (soltos.length) travas.push(`Falta ligar ${soltos.length} item(ns) a um produto: ${soltos.slice(0, 3).map((i) => i.descricao).join('; ')}.`)
+  for (const item of itensDe(r).filter((i) => i.produtoId && i.conversaoPendente)) {
+    travas.push(perguntaDaConversao(item, banco ? colecao(banco, 'produtos').find((p) => p.id === item.produtoId) : undefined))
+  }
   return travas
 }
 

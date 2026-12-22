@@ -1,11 +1,14 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { CampoBuscaLista } from '@/components/compartilhado/campo-busca-lista'
 import { Button } from '@/components/ui/button'
+import { InputPadrao } from '@/components/ui/input-padrao'
 import { Modal } from '@/components/ui/modal'
 import { TextoDestaqueBusca } from '@/components/ui/texto-destaque-busca'
+import { conversaoDaNota, normalizarUnidade } from '@/lib/embalagem-compra'
+import { lerNumeroBr, textoDoNumero } from '@/lib/numero-brasileiro'
 import { cn } from '@/lib/utils'
 
 export type ProdutoBuscaConciliar = {
@@ -16,6 +19,8 @@ export type ProdutoBuscaConciliar = {
   unidade?: string | null
   caracteristicas?: string | null
   nomeCompra?: string | null
+  /** Fornecedores do cadastro (de onde sai a conversão sugerida) */
+  fornecedores?: unknown
 }
 
 export type ItemNfConciliar = {
@@ -26,11 +31,18 @@ export type ItemNfConciliar = {
   unidade?: string | null
   quantidade: number | null
   valorUnitario: number | null
+  /** Conversão usada da última vez com este fornecedor */
+  conversaoLembrada?: { produtoId: string; fator: number } | null
 }
 
 type Props = {
   aberto: boolean
   item: ItemNfConciliar | null
+  fornecedorId?: string | null
+  /** Abre direto na conversão deste produto (confirmar sugestão, alterar conversão) */
+  produtoInicial?: ProdutoBuscaConciliar | null
+  /** Conversão em uso (ao alterar) */
+  fatorInicial?: number | null
   buscaProduto: string
   buscaMarca: string
   produtos: ProdutoBuscaConciliar[]
@@ -39,7 +51,8 @@ type Props = {
   erroBusca?: string | null
   onBuscaProdutoChange: (valor: string) => void
   onBuscaMarcaChange: (valor: string) => void
-  onVincular: (produtoId: string) => void | Promise<void>
+  /** Sem conversão = mesma unidade: o servidor usa 1 (ou a lembrada) */
+  onVincular: (produtoId: string, itensPorEmbalagem?: number) => void | Promise<void>
   onFechar: () => void
 }
 
@@ -68,12 +81,85 @@ function formatarQtdUnit(quantidade: number | null, valorUnitario: number | null
   return `${qtd} × ${formatarValorUnitario(valorUnitario)}`
 }
 
+/** Etapa da conversão: "1 CX = quantos UN?", com a conta da entrada na hora. */
+function ConversaoDaEmbalagem({
+  item,
+  produto,
+  sugerido,
+  acao,
+  onConfirmar,
+  onVoltar,
+}: {
+  item: ItemNfConciliar
+  produto: ProdutoBuscaConciliar
+  sugerido: number | null
+  acao: boolean
+  onConfirmar: (fator: number) => void
+  onVoltar: () => void
+}) {
+  const [texto, setTexto] = useState(sugerido ? textoDoNumero(sugerido) : '')
+  const unidadeNota = item.unidade?.trim() || 'UN'
+  const unidadeProduto = produto.unidade?.trim() || 'UN'
+  const fator = lerNumeroBr(texto)
+  const valido = fator != null && fator > 0
+  const quantidade = Number(item.quantidade) || 0
+  return (
+    <form
+      className="space-y-3 rounded-md border p-3 text-sm"
+      aria-label="Conversão da embalagem"
+      onSubmit={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        if (valido && !acao) onConfirmar(fator)
+      }}
+    >
+      <p>
+        Produto: <strong>{produto.nomeVenda}</strong>
+        {produto.sku ? <span className="text-muted-foreground"> · código {produto.sku}</span> : null}
+      </p>
+      <InputPadrao
+        id="conversao-itens-por-embalagem"
+        name="conversao-itens-por-embalagem"
+        rotulo={`Quantos ${unidadeProduto} há em 1 ${unidadeNota} da nota?`}
+        inputMode="decimal"
+        autoFocus
+        value={texto}
+        onChange={(e) => setTexto(e.target.value)}
+      />
+      {valido ? (
+        <p role="status">
+          Vão entrar <strong>{(Math.round(quantidade * fator * 1000) / 1000).toLocaleString('pt-BR')} {unidadeProduto}</strong>
+          {item.valorUnitario != null
+            ? `, a ${(item.valorUnitario / fator).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 4 })} cada`
+            : ''}
+          .
+        </p>
+      ) : (
+        <p className={cn(texto.trim() ? 'text-destructive' : 'text-muted-foreground')} role={texto.trim() ? 'alert' : undefined}>
+          Informe um número maior que zero. Se for a mesma coisa, use 1.
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" size="sm" disabled={acao || !valido}>
+          Confirmar produto e conversão
+        </Button>
+        <Button type="button" size="sm" variant="outline" disabled={acao} onClick={onVoltar}>
+          Escolher outro produto
+        </Button>
+      </div>
+    </form>
+  )
+}
+
 const COLUNAS_DESKTOP =
   'sm:grid sm:grid-cols-[4.75rem_minmax(0,1fr)_7.5rem_3.25rem_auto] sm:items-start sm:gap-x-3'
 
 export function ModalConciliarProduto({
   aberto,
   item,
+  fornecedorId,
+  produtoInicial,
+  fatorInicial,
   buscaProduto,
   buscaMarca,
   produtos,
@@ -89,6 +175,25 @@ export function ModalConciliarProduto({
   const marcaTrim = buscaMarca.trim()
   const temBusca = produtoTrim.length >= 2 || marcaTrim.length >= 2
   const campoProdutoRef = useRef<HTMLInputElement>(null)
+  const [escolhido, setEscolhido] = useState<ProdutoBuscaConciliar | null>(produtoInicial ?? null)
+
+  useEffect(() => {
+    setEscolhido(aberto ? produtoInicial ?? null : null)
+  }, [aberto, produtoInicial])
+
+  function escolher(produto: ProdutoBuscaConciliar) {
+    // Mesma unidade: não há o que converter.
+    if (normalizarUnidade(item?.unidade || 'UN') === normalizarUnidade(produto.unidade || 'UN')) void onVincular(produto.id)
+    else setEscolhido(produto)
+  }
+
+  function sugestaoDeConversao(produto: ProdutoBuscaConciliar): number | null {
+    if (fatorInicial && produto.id === produtoInicial?.id) return fatorInicial
+    const lembrada = item?.conversaoLembrada
+    if (lembrada && lembrada.produtoId === produto.id && lembrada.fator !== 1) return lembrada.fator
+    const doCadastro = conversaoDaNota(produto, fornecedorId, item?.unidade)
+    return doCadastro.confirmar && doCadastro.fator === 1 ? null : doCadastro.fator
+  }
 
   useEffect(() => {
     if (!aberto) return
@@ -149,7 +254,19 @@ export function ModalConciliarProduto({
           </section>
         ) : null}
 
-        <div className="grid gap-3 sm:grid-cols-2">
+        {item && escolhido ? (
+          <ConversaoDaEmbalagem
+            key={escolhido.id}
+            item={item}
+            produto={escolhido}
+            sugerido={sugestaoDeConversao(escolhido)}
+            acao={acao}
+            onConfirmar={(fator) => void onVincular(escolhido.id, fator)}
+            onVoltar={() => setEscolhido(null)}
+          />
+        ) : null}
+
+        <div className={cn('grid gap-3 sm:grid-cols-2', escolhido && 'hidden')}>
           <CampoBuscaLista
             ref={campoProdutoRef}
             nomeCampo="conciliar-produto-q"
@@ -175,7 +292,7 @@ export function ModalConciliarProduto({
           </p>
         ) : null}
 
-        <div className="space-y-1">
+        <div className={cn('space-y-1', escolhido && 'hidden')}>
           {produtos.length > 0 ? (
             <div
               className={cn(
@@ -265,7 +382,7 @@ export function ModalConciliarProduto({
                     size="sm"
                     className="self-start sm:justify-self-end"
                     disabled={acao}
-                    onClick={() => void onVincular(produto.id)}
+                    onClick={() => escolher(produto)}
                   >
                     Conciliar
                   </Button>

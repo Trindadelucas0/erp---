@@ -12,6 +12,7 @@ import {
   type FormPedidoCompra,
   type ItemPedido,
 } from '@/lib/pedido-compra-shared'
+import { lerNumeroBr } from '@/lib/numero-brasileiro'
 import { validarSomaParcelasManual } from '@/lib/parcelas-pagamento-pedido'
 import { calcularVencimentoPorDias } from '@/lib/prazos-pagamento'
 
@@ -19,21 +20,10 @@ const arred = (v: number) => Math.round(v * 100) / 100
 
 /**
  * Número digitado em português: "1.234,56" → 1234.56, "12,5" → 12.5, "1.234" → 1234.
- * Um ponto sozinho seguido de 1 ou 2 algarismos ("12.5") é lido como decimal.
+ * Um ponto sozinho seguido de 1 ou 2 algarismos ("12.5") é lido como decimal (regra em lib/numero-brasileiro).
  */
 export function lerValorDigitado(texto: string): number {
-  const limpo = String(texto ?? '').replace(/[^\d.,-]/g, '')
-  if (!limpo) return 0
-  let normalizado: string
-  if (limpo.includes(',')) {
-    normalizado = limpo.replace(/\./g, '').replace(',', '.')
-  } else {
-    const pontos = limpo.split('.').length - 1
-    const milhar = pontos > 1 || (pontos === 1 && /\.\d{3}$/.test(limpo))
-    normalizado = milhar ? limpo.replace(/\./g, '') : limpo
-  }
-  const numero = Number(normalizado)
-  return Number.isFinite(numero) ? numero : 0
+  return lerNumeroBr(String(texto ?? '').replace(/[^\d.,-]/g, '')) ?? 0
 }
 
 /** Texto do campo para um valor guardado ("28.4" → "28,4"; "" e "0" → ""). */
@@ -199,22 +189,31 @@ export function pendenciasDoPedido({ form, totalLiquido, creditoValido, minimo }
   return lista
 }
 
-export type CompraAnterior = { fornecedorPessoaId?: string; precoUnitario: number; precoCusto: number }
+export type CompraAnterior = {
+  fornecedorPessoaId?: string
+  precoUnitario: number
+  precoCusto: number
+  /** Unidades por embalagem naquela compra (sem o campo = 1). */
+  itensPorEmbalagem?: number
+}
 
 /**
  * Preço sugerido ao incluir o produto: o último pago a este fornecedor; sem compra dele,
- * o custo do cadastro; sem custo, a última compra de qualquer fornecedor.
+ * o custo do cadastro; sem custo, a última compra de qualquer fornecedor. O custo do cadastro é por
+ * unidade e o preço do pedido é da embalagem: `itensPorEmbalagem` (a do pedido de agora) converte.
  */
 export function precoSugeridoDeCompra(
   fornecedorPessoaId: string,
   precoCusto: number | null | undefined,
-  historico: CompraAnterior[]
+  historico: CompraAnterior[],
+  itensPorEmbalagem = 1
 ): { valor: number; origem: 'historico' | 'estoque' | '' } {
+  const converter = (preco: number, embalagemDoPreco = 1) => Math.round((preco / (embalagemDoPreco > 0 ? embalagemDoPreco : 1)) * itensPorEmbalagem * 10000) / 10000
   const doFornecedor = historico.find((h) => h.fornecedorPessoaId && h.fornecedorPessoaId === fornecedorPessoaId && h.precoUnitario > 0)
-  if (doFornecedor) return { valor: doFornecedor.precoUnitario, origem: 'historico' }
-  if (precoCusto != null && Number.isFinite(precoCusto) && precoCusto > 0) return { valor: precoCusto, origem: 'estoque' }
+  if (doFornecedor) return { valor: converter(doFornecedor.precoUnitario, doFornecedor.itensPorEmbalagem), origem: 'historico' }
+  if (precoCusto != null && Number.isFinite(precoCusto) && precoCusto > 0) return { valor: converter(precoCusto), origem: 'estoque' }
   const qualquer = historico.find((h) => h.precoUnitario > 0)
-  if (qualquer) return { valor: qualquer.precoUnitario, origem: 'historico' }
+  if (qualquer) return { valor: converter(qualquer.precoUnitario, qualquer.itensPorEmbalagem), origem: 'historico' }
   return { valor: 0, origem: '' }
 }
 

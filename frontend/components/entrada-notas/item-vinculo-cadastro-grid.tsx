@@ -22,6 +22,10 @@ export type ItemVinculoCadastro = {
   itensPorEmbalagem?: number
   /** quantidade (NF) × itensPorEmbalagem — prévia da quantidade em unidade de venda */
   qtdTotalUn?: number | null
+  /** Ligado sozinho em unidade diferente da do produto: falta informar a conversão */
+  conversaoPendente?: boolean
+  /** Produto com o SKU igual ao código do fornecedor: palpite que espera confirmação */
+  sugestaoProduto?: { id: string; nomeVenda: string; sku?: string | null } | null
   /** Frete rateado no item (prévia após etapa Frete com destinatário) */
   custoFreteRateado?: number | null
   produto: {
@@ -122,6 +126,10 @@ type Props = {
   finalizada: boolean
   acao: boolean
   onAbrirBusca: () => void
+  /** Abre a janela já no produto dado, para informar a conversão da embalagem */
+  onInformarConversao?: () => void
+  onConfirmarSugestao?: () => void
+  onDesvincular?: () => void
   onGravarCodigoOriginal?: () => void | Promise<void>
   /** Após gravar com sucesso nesta sessão da tela */
   codigoOriginalGravado?: boolean
@@ -141,6 +149,9 @@ export function ItemVinculoCadastroGrid({
   finalizada,
   acao,
   onAbrirBusca,
+  onInformarConversao,
+  onConfirmarSugestao,
+  onDesvincular,
   onGravarCodigoOriginal,
   codigoOriginalGravado = false,
   permitirAcoesVinculo = true,
@@ -378,17 +389,52 @@ export function ItemVinculoCadastroGrid({
           <p className="text-xs text-destructive">Crítica de cadastro — concilie o produto</p>
         )}
 
-        {vinculado && !finalizada && (
-          <p className="text-xs text-muted-foreground">
-            Vínculo travado — ajuste no cadastro do produto se houver divergência.
+        {vinculado && !finalizada && item.conversaoPendente && (
+          <p className="text-xs font-medium text-destructive">
+            A nota está em {item.unidade?.trim() || 'outra unidade'} e o produto em{' '}
+            {item.produto?.unidade?.trim() || 'UN'}: informe a conversão para continuar.
           </p>
         )}
 
-        {!finalizada && permitirAcoesVinculo && !item.produtoId && (
+        {!finalizada && permitirAcoesVinculo && !vinculado && item.sugestaoProduto && (
+          <p className="text-xs text-foreground">
+            Sugestão: <strong>{item.sugestaoProduto.nomeVenda}</strong> — o código do fornecedor é
+            igual ao código {item.sugestaoProduto.sku} da loja. Confira se é o mesmo produto.
+          </p>
+        )}
+
+        {!finalizada && permitirAcoesVinculo && (
           <div className="flex flex-wrap gap-1.5 pt-0.5">
-            <Button type="button" size="sm" disabled={acao} onClick={onAbrirBusca}>
-              Conciliar produto
+            {!vinculado && item.sugestaoProduto && onConfirmarSugestao && (
+              <Button type="button" size="sm" disabled={acao} onClick={onConfirmarSugestao}>
+                É este produto
+              </Button>
+            )}
+            {vinculado && onInformarConversao && (
+              <Button
+                type="button"
+                size="sm"
+                variant={item.conversaoPendente ? 'default' : 'outline'}
+                disabled={acao}
+                onClick={onInformarConversao}
+              >
+                {item.conversaoPendente ? 'Informar conversão' : 'Alterar conversão'}
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant={vinculado || item.sugestaoProduto ? 'outline' : 'default'}
+              disabled={acao}
+              onClick={onAbrirBusca}
+            >
+              {vinculado ? 'Trocar produto' : 'Conciliar produto'}
             </Button>
+            {vinculado && onDesvincular && (
+              <Button type="button" size="sm" variant="outline" disabled={acao} onClick={onDesvincular}>
+                Desvincular
+              </Button>
+            )}
           </div>
         )}
       </div>

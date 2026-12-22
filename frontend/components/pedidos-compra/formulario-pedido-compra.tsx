@@ -46,6 +46,7 @@ import {
   validarSomaParcelasManual,
 } from '@/lib/parcelas-pagamento-pedido'
 import { calcularVencimentoPorDias, formatarDataBr } from '@/lib/prazos-pagamento'
+import { fatorDaLinha } from '@/lib/embalagem-compra'
 import {
   obterVinculoFornecedor,
   preencherItemComProduto,
@@ -141,6 +142,7 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
   const [erroModalCredito, setErroModalCredito] = useState('')
   const [mensagemPainelFornecedor, setMensagemPainelFornecedor] = useState('')
   const [numeroPedido, setNumeroPedido] = useState<number | undefined>()
+  const [descricaoPedido, setDescricaoPedido] = useState('')
   const [portalLiberadoEm, setPortalLiberadoEm] = useState<string | null>(null)
   const [portalBloqueadoEm, setPortalBloqueadoEm] = useState<string | null>(null)
   const [anexosFornecedor, setAnexosFornecedor] = useState<AnexoFornecedor[]>([])
@@ -385,6 +387,7 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
       // Não zerar frete/transportadora no estado: a UI já oculta quando CIF.
       deveAplicarPrazosFornecedorRef.current = false
       setNumeroPedido(p.numero)
+      setDescricaoPedido(p.descricao ?? '')
       setPortalLiberadoEm(p.portalLiberadoEm ?? null)
       setPortalBloqueadoEm(p.portalBloqueadoEm ?? null)
       setAnexosFornecedor(p.anexosFornecedor ?? [])
@@ -429,6 +432,7 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
           valorDesconto: i.valorDesconto != null ? String(i.valorDesconto) : '0',
           outrasDespesas: i.outrasDespesas != null ? String(i.outrasDespesas) : '0',
           previsaoEntrega: formatarDataIso(i.previsaoEntrega),
+          itensPorEmbalagem: i.itensPorEmbalagem,
           total: i.total,
           totalLiquido: i.totalLiquido,
         })),
@@ -693,7 +697,11 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
         if (!item.produtoId) return item
         const produto = produtos.find((p) => p.id === item.produtoId)
         if (!produto) return item
-        return recalcularCodigoUnidadeItem(item, produto, fornecedorId)
+        // O preço digitado é da embalagem do fornecedor de antes: converte para a do novo.
+        const antes = fatorDaLinha(item, produto, f.fornecedorPessoaId, descricaoPedido)
+        const agora = resolverItensPorEmbalagem(produto, fornecedorId)
+        const precoUnitario = antes === agora ? item.precoUnitario : String(Math.round((parseNum(item.precoUnitario) / antes) * agora * 10000) / 10000)
+        return { ...recalcularCodigoUnidadeItem(item, produto, fornecedorId), precoUnitario, itensPorEmbalagem: agora }
       }),
     }))
   }
@@ -747,16 +755,20 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
   }
 
   /** Linha nova do pedido para o produto: unidade e código do vínculo com o fornecedor e preço sugerido. */
-  async function montarItemDoProduto(produto: ProdutoOpcao, dados: { quantidade?: number; precoUnitario?: number; percentualDesconto?: number } = {}): Promise<ItemPedido> {
+  async function montarItemDoProduto(produto: ProdutoOpcao, dados: { quantidade?: number; precoUnitario?: number; percentualDesconto?: number; itensPorEmbalagem?: number; unidade?: string } = {}): Promise<ItemPedido> {
     // (a quantidade em `dados` já vem na unidade do pedido: embalagens do fornecedor)
     const historico = await historicoDoProduto(produto.id)
     const formAtual = formRef.current
     const base = preencherItemComProduto({ ...itemVazio(), previsaoEntrega: '' }, produto, formAtual.fornecedorPessoaId, '', historico)
-    const sugerido = precoSugeridoDeCompra(formAtual.fornecedorPessoaId, produto.precoCusto, historico)
+    // Copiado de outro pedido: quantidade e preço são da embalagem de lá.
+    const itensPorEmbalagem = dados.itensPorEmbalagem ?? resolverItensPorEmbalagem(produto, formAtual.fornecedorPessoaId)
+    const sugerido = precoSugeridoDeCompra(formAtual.fornecedorPessoaId, produto.precoCusto, historico, itensPorEmbalagem)
     const vinculo = obterVinculoFornecedor(produto, formAtual.fornecedorPessoaId)
     const multiplo = Number(vinculo?.multiploEntrada) > 0 ? Number(vinculo?.multiploEntrada) : 1
     return {
       ...base,
+      unidade: dados.itensPorEmbalagem && dados.unidade ? dados.unidade : base.unidade,
+      itensPorEmbalagem,
       quantidade: String(dados.quantidade && dados.quantidade > 0 ? dados.quantidade : multiplo),
       precoUnitario: String(dados.precoUnitario ?? sugerido.valor),
       origemPreco: dados.precoUnitario != null ? '' : sugerido.origem,
@@ -834,7 +846,11 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
           .map((i) => {
             const novo = porProduto.get(i.produtoId)
             if (!novo) return i
-            return origemSemPreco.has(i.produtoId) ? { ...i, quantidade: novo.quantidade } : novo
+            if (!origemSemPreco.has(i.produtoId)) return novo
+            // A linha pode estar em outra embalagem (ou em unidades): converte a quantidade para a dela.
+            const daLinha = fatorDaLinha(i, porId.get(i.produtoId), f.fornecedorPessoaId, descricaoPedido)
+            const unidades = parseNum(novo.quantidade) * (novo.itensPorEmbalagem ?? 1)
+            return { ...i, quantidade: String(Math.ceil(unidades / daLinha - 1e-9)) }
           })
         return { ...f, itens: [...atualizados, ...novos.filter((n) => !presentes.has(n.produtoId))] }
       })
@@ -1033,6 +1049,7 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
           valorDesconto: parseNum(item.valorDesconto) || null,
           outrasDespesas: parseNum(item.outrasDespesas) || null,
           previsaoEntrega: item.previsaoEntrega || null,
+          itensPorEmbalagem: item.itensPorEmbalagem ?? null,
           ordem,
         })),
     }
@@ -1460,6 +1477,7 @@ export function FormularioPedidoCompra({ modo, pedidoId }: Props) {
               <ItensPedidoCompra
                 fornecedorPessoaId={form.fornecedorPessoaId}
                 itens={form.itens}
+                descricaoPedido={descricaoPedido}
                 produtos={produtos}
                 produtosBusca={produtosBusca}
                 carregandoBusca={carregandoBuscaProdutos}

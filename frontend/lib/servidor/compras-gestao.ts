@@ -20,6 +20,7 @@ import {
   type UsoLimite,
 } from '@/lib/compras-gestao'
 import { calcularProposta, mesesAntes, validarParametrosAutomacao, type DadosAutomacao, type ParametrosAutomacao } from '@/lib/compras-automacao'
+import { fatorDaLinha } from '@/lib/embalagem-compra'
 import { produtoDoItem } from '@/lib/servidor/estoque'
 import { colecao, type Banco, type Registro } from '@/lib/servidor/banco-json'
 
@@ -92,6 +93,8 @@ export function completarPedidoCompra(banco: Banco, pedido: Registro): void {
       if (!item.produtoNome) item.produtoNome = produto.nomeCompra || produto.nomeVenda || ''
       if (!item.produtoSku) item.produtoSku = produto.sku ?? null
       if (!item.produtoMarca) item.produtoMarca = produto.marca ?? ''
+      // Fica guardado: mudar a embalagem no cadastro depois não muda o que já foi pedido.
+      item.itensPorEmbalagem = fatorDaLinha(item, produto, pedido.fornecedorPessoaId, pedido.descricao)
     }
     const { bruto, liquido } = totaisDoItem(item)
     item.total = bruto
@@ -237,8 +240,10 @@ export function conferirAprovacaoPedido(banco: Banco, pedido: Registro, ehAdmin:
   const competencia = mesAtualLocal()
   const valor = totalDoPedido(pedido)
 
-  if (config.alcadaAprovacao != null && valor > config.alcadaAprovacao + 0.005 && !ehAdmin) {
-    return { erro: `Pedido de ${formatarMoeda(valor)} passa da alçada de ${formatarMoeda(config.alcadaAprovacao)}: só o Administrador aprova.`, status: 403 }
+  // O crédito do fornecedor abate o que se paga, não o tamanho da compra: a alçada olha o valor cheio.
+  const valorDaCompra = arred(valor + num(pedido.creditoAplicado))
+  if (config.alcadaAprovacao != null && valorDaCompra > config.alcadaAprovacao + 0.005 && !ehAdmin) {
+    return { erro: `Pedido de ${formatarMoeda(valorDaCompra)} passa da alçada de ${formatarMoeda(config.alcadaAprovacao)}: só o Administrador aprova.`, status: 403 }
   }
 
   const outros = pedidosDoMes(banco, competencia, String(pedido.id))
