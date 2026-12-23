@@ -87,4 +87,29 @@ export const CODIGO_DESCONTO_ACIMA = 'DESCONTO_ACIMA_DO_LIMITE'
 
 export type LiberacaoDesconto = { usuario: string; senha: string }
 
-export type DescontoLiberado = { pessoaId: string; nome: string; percentual: number; em: string }
+/**
+ * Liberação gravada no orçamento. Vale para o que foi mostrado a quem liberou: até aquele
+ * percentual, até aquele valor em R$ e para aquele cliente. Mudou para mais (ou trocou o
+ * cliente), pede nova liberação. Liberação antiga, sem valor gravado, não vale mais.
+ */
+export type DescontoLiberado = { pessoaId: string; nome: string; percentual: number; em: string; valor?: number; cliente?: string }
+
+/** Desconto do orçamento em R$ (itens abaixo da tabela + desconto dos itens + desconto geral). */
+export function valorDoDesconto(orcamento: OrcamentoComDesconto): number {
+  const itens = Array.isArray(orcamento.itens) ? (orcamento.itens as ItemComDesconto[]) : []
+  let total = 0
+  for (const item of itens) {
+    const preco = numero(item.precoUnitario)
+    const cheio = Math.max(preco, numero(item.precoTabela))
+    total += numero(item.quantidade) * (cheio - preco * (1 - numero(item.percentualDesconto) / 100))
+  }
+  return arredondar(Math.max(0, total + numero(orcamento.descontoTotal)))
+}
+
+/** A liberação gravada cobre o orçamento como ele está agora? */
+export function liberacaoCobre(liberado: DescontoLiberado | null | undefined, orcamento: OrcamentoComDesconto, cliente: string): boolean {
+  if (!liberado || typeof liberado.valor !== 'number') return false
+  if (passaDoLimite(descontoDoOrcamento(orcamento), liberado.percentual)) return false
+  if (valorDoDesconto(orcamento) > liberado.valor + 0.005) return false
+  return (liberado.cliente ?? '') === cliente
+}

@@ -10,6 +10,8 @@ export default function PaginaOrcamentoCliente({ params }: { params: Promise<{ t
   const { token } = use(params)
   const [dados, setDados] = useState<Dados | null>(null)
   const [falha, setFalha] = useState('')
+  /** Orçamento vencido, encerrado ou que já virou pedido: o cliente lê antes dos preços (sai também no PDF). */
+  const [aviso, setAviso] = useState('')
 
   useEffect(() => {
     let cancelado = false
@@ -18,7 +20,10 @@ export default function PaginaOrcamentoCliente({ params }: { params: Promise<{ t
         const corpo = await r.json().catch(() => ({}))
         if (cancelado) return
         if (!r.ok) setFalha(typeof corpo.mensagem === 'string' ? corpo.mensagem : 'Não foi possível abrir o orçamento.')
-        else setDados(corpo.documento as Dados)
+        else {
+          setDados(corpo.documento as Dados)
+          setAviso(typeof corpo.aviso === 'string' ? corpo.aviso : '')
+        }
       })
       .catch(() => {
         if (!cancelado) setFalha('Não foi possível abrir o orçamento. Verifique a internet e tente de novo.')
@@ -52,6 +57,11 @@ export default function PaginaOrcamentoCliente({ params }: { params: Promise<{ t
       {falha ? (
         <p role="alert" className="mx-auto max-w-[210mm] rounded-md border border-red-300 bg-white p-4 text-red-700">
           {falha}
+        </p>
+      ) : null}
+      {dados && aviso ? (
+        <p role="alert" className="mx-auto mb-3 max-w-[210mm] rounded-md border border-amber-400 bg-amber-50 p-4 text-sm font-semibold text-amber-900">
+          {aviso}
         </p>
       ) : null}
       {dados ? (

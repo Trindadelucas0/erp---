@@ -38,6 +38,8 @@ export type PerfilDoUsuario = {
   bloqueiosEfetivos?: string[]
   /** Limite de desconto do cargo em % (null = sem limite, só o Administrador; cargo em branco vem 0). */
   descontoMaximo?: number | null
+  /** O cargo vê só os próprios orçamentos (o campo "Vendedor" fica travado). */
+  soMeusOrcamentos?: boolean
   /** Primeira tela escolhida no cargo; null = padrão do sistema. Ver lib/tela-inicial. */
   telaInicial?: string | null
   empresas: EmpresaDaSessao[]

@@ -77,6 +77,7 @@ function bancoDeTeste() {
       cliente('c-ok', { linkCartaoAutorizado: true, linkCartaoFinais: ['1234', '5678'] }),
       cliente('c-nao'),
       cliente('c-sem-final', { linkCartaoAutorizado: true, linkCartaoFinais: [] }),
+      cliente('c-doc', { cnpj: '45.723.174/0001-10', linkCartaoAutorizado: true, linkCartaoFinais: ['1234'] }),
     ],
     orcamentos: [
       orcamento('o1', 1, 'c-ok'),
@@ -85,6 +86,8 @@ function bancoDeTeste() {
       orcamento('o4', 4, 'c-sem-final'),
       orcamento('o5', 5, 'c-ok'),
       ...[6, 7, 8, 9, 10].map((n) => orcamento(`o${n}`, n, 'c-ok')),
+      // Como a tela grava: sem o id do cliente, só com o CPF/CNPJ dele.
+      orcamento('o11', 11, 'c-doc', { clienteId: undefined, cnpj: '45.723.174/0001-10' }),
     ],
     pedidosVenda: [],
   }
@@ -368,5 +371,14 @@ describe('receber de outra forma com link em aberto', () => {
     expect((await chamar('POST', '/receber-pagamento/orcamentos/o10/encerrar-link', {}, 'tk-adm')).json).toEqual({ ok: true, cancelado: true })
     expect(linkDoOrcamento('o10').situacao).toBe('cancelada')
     expect((await chamar('POST', '/receber-pagamento/orcamentos/o10/encerrar-link', {}, 'tk-adm')).json).toEqual({ ok: true, cancelado: false })
+  })
+})
+
+describe('orçamento feito na tela', () => {
+  it('sem o id do cliente gravado, o cadastro é achado pelo CPF/CNPJ e o link é gerado', async () => {
+    const r = await gerar('o11')
+    expect(r.mensagem).toBe('')
+    expect(r.status).toBe(201)
+    expect(linkDoOrcamento('o11').clienteId).toBe('c-doc')
   })
 })

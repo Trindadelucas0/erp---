@@ -454,11 +454,12 @@ function ConteudoDaPagina() {
    * Crédito do cliente como forma de pagamento. Cobre o pedido: paga sozinho (o que sobra
    * continua de crédito). Não cobre: vira a primeira parte e o resto vai na forma escolhida.
    */
-  function usarCreditoDoCliente(orc: OrcamentoRecebimento, formaDoResto: FormaPagamentoUi, valorPedido?: number) {
+  function usarCreditoDoCliente(orc: OrcamentoRecebimento, formaDoResto: FormaPagamentoUi, valorPedido?: number, aoAbrir = false) {
     const total = orc.total
     const disponivel = orc.creditoDisponivel ?? 0
     const valor = arred2(Math.min(valorPedido ?? disponivel, disponivel, total))
-    if (!(valor > 0) || trocaBarradaPeloPix()) return
+    // Ao abrir outro orçamento, o Pix que ainda está na memória da tela é do anterior: não trava este.
+    if (!(valor > 0) || (!aoAbrir && trocaBarradaPeloPix())) return
     const resto = arred2(total - valor)
     setErroReceber('')
     if (resto <= 0) {
@@ -577,7 +578,7 @@ function ConteudoDaPagina() {
       setPagaComCredito(false)
       // O vendedor marcou "Usar crédito do cliente" no orçamento: já abre com o crédito.
       if ((orc.creditoUsado ?? 0) > 0 && (orc.creditoDisponivel ?? 0) > 0) {
-        usarCreditoDoCliente(orc, formaPadrao, orc.creditoUsado)
+        usarCreditoDoCliente(orc, formaPadrao, orc.creditoUsado, true)
       }
       setMudouAForma(false)
       aplicarCombinado(orc)
@@ -1304,6 +1305,12 @@ function ConteudoDaPagina() {
                               value={String(parcelasDoCredito ?? 1)}
                               onChange={(e) => setParcelas(Number(e.target.value))}
                             >
+                              {/* Parcelas combinadas que este cartão não tem cadastradas: a tela mostra o que vai ser enviado. */}
+                              {parcelasDoCredito && !opcoesParcelas.some((o) => o.numeroParcelas === parcelasDoCredito) ? (
+                                <option value={String(parcelasDoCredito)}>
+                                  {parcelasDoCredito}x — este cartão não tem taxa cadastrada para {parcelasDoCredito}x: escolha outra parcela ou outro cartão
+                                </option>
+                              ) : null}
                               {/* Só a condição e o custo dela travam parcelas; a bandeira não. */}
                               {opcoesParcelas.map(({ numeroParcelas: n }) => {
                                 const maisCara = !!maisCaraQueNegociado('cartao_credito', n)

@@ -30,7 +30,7 @@ import { Modal } from '@/components/ui/modal'
 import { TituloPagina } from '@/components/ui/titulo-pagina'
 import { Label } from '@/components/ui/label'
 import { classesCampo, classesCampoLista } from '@/components/ui/classes-campo'
-import { usePermissao } from '@/hooks/use-permissao'
+import { useLiberacao, usePermissao } from '@/hooks/use-permissao'
 import { useTelaLarga } from '@/hooks/use-tela-larga'
 import { usePodeReceberNoOrcamento } from '@/components/orcamentos/pix-aguardando'
 import { marcarAcaoAoAbrirOrcamento } from '@/lib/orcamento-acao-ao-abrir'
@@ -130,8 +130,10 @@ function Selo({ tom, children }: { tom: 'urgente' | 'hoje' | 'espera' | 'bom' | 
 function ConteudoDaPagina() {
   const roteador = useRouter()
   const { perfil } = useSessaoDoUsuario()
-  const podeAprovar = usePermissao('vendas:approve')
   const podeCriar = usePermissao('vendas:create')
+  // Fechar pedido: a mesma regra do servidor e do formulário (Criar + a caixa "Fechar pedido" do cargo).
+  const liberadoParaFechar = useLiberacao('orcamentos', 'finalizar')
+  const podeFechar = podeCriar && liberadoParaFechar
   const podeReceberAqui = usePodeReceberNoOrcamento()
   const telaLarga = useTelaLarga()
   const [copiarAberto, setCopiarAberto] = useState(false)
@@ -247,7 +249,8 @@ function ConteudoDaPagina() {
     [orcamentos, vendedorFiltro, aguardandoPorOrcamento, hoje]
   )
 
-  const resumo = useMemo(() => resumoDoMes(linhas.map((l) => l.o), hoje), [linhas, hoje])
+  // Fechado que ainda espera o pagamento não conta como "fechado no mês": é o mesmo critério da lista da etapa.
+  const resumo = useMemo(() => resumoDoMes(linhas.filter((l) => !(l.situacao === 'ganho' && l.aguardando)).map((l) => l.o), hoje), [linhas, hoje])
 
   const porEtapa = useMemo(() => {
     const desde = inicioDoPeriodo(periodo, hoje)
@@ -463,7 +466,7 @@ function ConteudoDaPagina() {
         </Button>
       )
     }
-    if (l.fila?.acao === 'fechar' && podeAprovar) {
+    if (l.fila?.acao === 'fechar' && podeFechar) {
       return (
         <Button type="button" name={`fechar-pedido-${o.numero}`} aria-label={`Fechar pedido do orçamento ${o.numero}`} disabled={ocupado} onClick={() => setConfirmarFinalizar(o.id)}>
           {ocupado ? 'Fechando…' : 'Fechar pedido'}
@@ -572,7 +575,7 @@ function ConteudoDaPagina() {
       aguardando={selecionada.aguardando}
       hoje={hoje}
       mostrarVendedor={variosVendedores}
-      podeFecharPedido={podeAprovar}
+      podeFecharPedido={podeFechar}
       podeReceber={podeReceberAqui}
       ocupado={ocupadoId === selecionada.o.id}
       pedirFocoContato={pedirFocoContato}

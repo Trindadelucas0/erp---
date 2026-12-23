@@ -757,6 +757,12 @@ async function tratarOrcamento(
           erro = 'Explique em poucas palavras o que aconteceu (mínimo 5 letras).'
           return null
         }
+        // Pix ou link na mão do cliente continuaria pagável depois de "não fechou": cancela-se primeiro.
+        erro = travaDoPixNoOrcamento(b, o) || travaDoLinkNoOrcamento(b, o)
+        if (erro) {
+          erro = erro.replace('Para alterar o orçamento, cancele', 'Para marcar como não fechado, cancele')
+          return null
+        }
         crm.perda = { motivo: motivo as NonNullable<CrmOrcamento['perda']>['motivo'], detalhe, em, por: quem }
         crm.proximoContato = null
         crm.interacoes.push({ em, por: quem, texto: `Perdido: ${rotuloMotivo(motivo)} — ${detalhe}`, tipo: 'perda' })
@@ -785,6 +791,8 @@ async function tratarOrcamento(
           o.total = totalDoOrcamento(o as Parameters<typeof totalDoOrcamento>[0])
         }
         precosAlterados = alteracoes
+        // Negociação nova: o desconto acima do limite pede nova liberação.
+        if (!pago) delete o.descontoLiberado
         o.status = 'em_aberto'
         o.validade = validade
         crm.perda = null

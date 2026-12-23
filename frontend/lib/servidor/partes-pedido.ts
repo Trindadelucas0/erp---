@@ -125,6 +125,16 @@ export function dividirPedido(banco: Banco, pedido: Registro, opcoes: { hoje: st
   return partes
 }
 
+/**
+ * Pedido fechado e pago dias depois: o prazo de "A retirar" conta do pagamento, não do
+ * fechamento (o cliente só pode retirar depois de pagar). Vale para o pedido e para as partes.
+ */
+export function renovarPrazoDeRetirada(banco: Banco, pedido: Registro, hoje: string, diasRetirada: number): void {
+  const partes = partesDoPedido(banco, pedido)
+  if (!partes.length) pedido.retirarAte = prazoRetirada(pedido.prazoEntrega, hoje, diasRetirada)
+  for (const parte of partes) parte.retirarAte = prazoRetirada(parte.prazoEntrega, hoje, diasRetirada)
+}
+
 /** O pedido foi pago (ou voltou a orçamento): as partes acompanham. */
 export function espelharNasPartes(banco: Banco, pedido: Registro, campos: Partial<Record<'status' | 'pagamento' | 'cancelamento', unknown>>): void {
   for (const parte of partesDoPedido(banco, pedido)) {

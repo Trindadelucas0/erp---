@@ -32,7 +32,7 @@ import { normalizarTelaInicial } from '@/lib/tela-inicial'
 import { avisoQuantidadeForaDoMultiplo, faltaEnderecoDeEntrega, entregaSemFrete, exigeObservacaoInterna, faltaObservacaoInterna, tipoEntregaDoItem } from '@/lib/orcamento-layout'
 import { ehPedidoDividido } from '@/lib/pedido-dividido'
 import { formaDoTitulo } from '@/lib/contas-a-receber'
-import { acharPedidoDaLogistica, dividirPedido, espelharNasPartes, nomeDoPedido, partesDoPedido, pedidoPaiDe, pedidosDaLogistica, tiposDoOrcamento } from '@/lib/servidor/partes-pedido'
+import { acharPedidoDaLogistica, dividirPedido, espelharNasPartes, nomeDoPedido, partesDoPedido, pedidoPaiDe, pedidosDaLogistica, renovarPrazoDeRetirada, tiposDoOrcamento } from '@/lib/servidor/partes-pedido'
 import { montarDocumentoOrcamento, telefonesParaEnvio } from '@/lib/servidor/orcamento-documento'
 import {
   erroAgendamentoEntrega,
@@ -59,7 +59,7 @@ import { prepararContatoEEndereco } from '@/lib/servidor/contato-endereco-pessoa
 import { ehColecaoDePessoa, gravarPessoaDoRegistro, mensagemDeRepetido, migrarParaPessoaUnica, removerPessoaSemPapel, repetidoNoMesmoPapel } from '@/lib/servidor/pessoa-unica'
 import { clienteJaAprovado, editaClienteAprovado, ehClienteAprovado, ErroClienteAprovado, vigiarClienteAprovado } from '@/lib/servidor/trava-cliente-aprovado'
 import { ehVendedorRestrito, tratarVendasGestao, vendedorDoPedido } from '@/lib/servidor/vendas-gestao'
-import { aplicarCondicaoNoOrcamento, tratarCondicoesPagamento } from '@/lib/servidor/condicoes-pagamento'
+import { aplicarCondicaoNoOrcamento, condicoesPagamento, tratarCondicoesPagamento } from '@/lib/servidor/condicoes-pagamento'
 import { precoNaCondicao } from '@/lib/financeiro/condicoes-pagamento'
 import { gerarNotaDoPedido, tratarNotasFiscais } from '@/lib/servidor/notas-fiscais'
 import { detalheDoPedidoVenda, pedidoSemCusto } from '@/lib/servidor/pedido-venda-detalhe'
@@ -252,6 +252,7 @@ import { montarDashboard } from '@/lib/servidor/dashboard'
 import { ErroIa, interpretarPedido, type AnexoPedido } from '@/lib/servidor/ia-orcamento'
 import { CONFIG_FRETE_PADRAO, validarConfigFrete, type ConfigFrete, type PontoMapa } from '@/lib/frete'
 import { normalizarParametrizacao, validarParametrizacao } from '@/lib/parametrizacao-custos'
+import { validadeAPartirDeHoje } from '@/lib/vendas/reabrir-orcamento'
 import { espelharEnderecoPrincipal, guardarEnderecoDeEntregaNoCliente, pontoSalvoDoCliente } from '@/lib/ponto-entrega'
 import { ErroMapa, buscarEndereco, calcularRota, localizarEndereco, type PartesEndereco } from '@/lib/servidor/mapas'
 
@@ -311,7 +312,8 @@ const COM_NUMERO = new Set(['orcamentos', 'pedidosVenda', 'pedidosCompra'])
 
 /** Campos controlados pelo fluxo (pagamento, nota, saída): o CRUD genérico não grava. */
 const CAMPOS_DE_FLUXO: Record<string, string[]> = {
-  orcamentos: ['status', 'pedidoVenda', 'descontoLiberado', 'tokenCliente', 'numero', 'total', 'combinadoPagamento'],
+  // Validade: o servidor dá a padrão ao criar e só "Reabrir negociação" renova (os preços são conferidos de novo).
+  orcamentos: ['status', 'pedidoVenda', 'descontoLiberado', 'tokenCliente', 'numero', 'total', 'combinadoPagamento', 'validade'],
   pedidosVenda: ['status', 'pagamento', 'notaFiscal', 'saidaEstoque', 'orcamentoId'],
   notasFiscais: ['status', 'numero', 'totais', 'itens'],
   devolucoesVenda: ['itens', 'total', 'notaFiscal'],
@@ -604,7 +606,8 @@ function recusaDaVendaEmAberto(banco: Banco, o: Registro, usuario: Registro, jaP
   if (doOrcamento) return { erro: `Orçamento nº ${o.numero}: ${doOrcamento}`, status: 400 }
   // Desconto: o caixa não decide desconto — vale o limite do vendedor do orçamento
   // (ou de quem recebe, se não houver vendedor), salvo liberação já registrada.
-  if (!montarPerfilPessoa(banco, usuario).ehAdmin) {
+  // Cliente que já pagou (Pix ou link): o desconto foi conferido ao gerar a cobrança; recusar agora deixaria dinheiro sem venda.
+  if (!jaPago && !montarPerfilPessoa(banco, usuario).ehAdmin) {
     const vendedor = colecao(banco, 'funcionarios').find((f) => f.id === o.vendedorId) ?? usuario
     const conferido = conferirDesconto(banco, o, limiteDaPessoa(banco, vendedor), null)
     if ('erro' in conferido) {
@@ -1665,8 +1668,24 @@ async function rotaEspecial(
         }
         const o = colecao(banco, 'orcamentos').find((x) => x.id === String(corpo.orcamentoId ?? ''))
         if (!o) return erro('Orçamento não encontrado.', 404)
+        // Fora do caixa, o vendedor cobra só os próprios orçamentos.
+        if (!perfilDoPix.noCaixa && ehVendedorRestrito(banco, usuario, 'orcamentos') && String(o.vendedorId || o.criadoPor || '') !== usuario.id) {
+          return erro('Este orçamento é de outro vendedor.', 404)
+        }
         const fechado = pedidoAguardandoPagamento(colecao(banco, 'pedidosVenda'), o)
         if ((o.status ?? 'em_aberto') !== 'em_aberto' && !fechado) return erro(`O orçamento nº ${o.numero} já foi recebido ou fechado.`, 409)
+        // As mesmas recusas do recebimento, antes de o cliente pagar: Pix pago que o recebimento recusa deixa dinheiro sem venda.
+        if (peloVendedorNoPix && (Number(o.creditoUsado) || 0) > 0) {
+          return erro('Este orçamento usa crédito do cliente: o recebimento é só no caixa. Encaminhe o cliente ao caixa.', 409)
+        }
+        if (corpo.valor == null) {
+          const doCaixa = regrasDoOrcamento(banco, o)
+          const formasAceitas = Array.isArray(o.formasPagamento) ? (o.formasPagamento as string[]) : []
+          const recusa = recusaFormaNoCaixa(doCaixa.regras, formasAceitas, doCaixa.negociado, doCaixa.custos, 'pix', null)
+          if (recusa) return erro(recusa, 400)
+          const maisCara = recusaFormaMaisCara(doCaixa.regras, doCaixa.negociado, doCaixa.custos, 'pix', null)
+          if (maisCara) return erro(maisCara, 409)
+        }
         if (!fechado) {
           const semValor = semValorParaReceber(o)
           if (semValor) return erro(semValor, 409)
@@ -1766,6 +1785,10 @@ async function rotaEspecial(
         if (!liberadoNoLink) return erro('Seu cargo não tem liberação para receber Pix e cartão no orçamento.', 403)
         const o = colecao(banco, 'orcamentos').find((x) => x.id === String(corpo.orcamentoId ?? ''))
         if (!o) return erro('Orçamento não encontrado.', 404)
+        // Fora do caixa, o vendedor cobra só os próprios orçamentos.
+        if (!quemMexeNoPix(banco, usuario).noCaixa && ehVendedorRestrito(banco, usuario, 'orcamentos') && String(o.vendedorId || o.criadoPor || '') !== usuario.id) {
+          return erro('Este orçamento é de outro vendedor.', 404)
+        }
         const fechado = pedidoAguardandoPagamento(colecao(banco, 'pedidosVenda'), o)
         if ((o.status ?? 'em_aberto') !== 'em_aberto' && !fechado) return erro(`O orçamento nº ${o.numero} já foi recebido ou fechado.`, 409)
         if (!fechado && semValorParaReceber(o)) return erro(semValorParaReceber(o), 409)
@@ -1804,7 +1827,8 @@ async function rotaEspecial(
           if (faltas.length) return erro(`${SEM_ESTOQUE_PARA_COBRAR} ${faltas.join('; ')}.`, 409)
         }
         const r = await gerarLinkCartao(
-          { orcamentoId: String(o.id), numero: String(o.numero), total, clienteId: String(o.clienteId ?? ''), clienteNome: String(o.clienteNome ?? ''), parcelas },
+          // O orçamento guarda o CPF/CNPJ do cliente, não o id: o cadastro é achado por um ou por outro.
+          { orcamentoId: String(o.id), numero: String(o.numero), total, clienteId: String(clienteDoCadastro(banco, o)?.id ?? ''), clienteNome: String(o.clienteNome ?? ''), parcelas },
           { id: String(usuario.id), nome: String(usuario.nome ?? '') }
         )
         // Dois gerando ao mesmo tempo para a última peça: confere de novo com o link já gravado; quem sobrar sem saldo cancela.
@@ -1976,10 +2000,14 @@ async function rotaEspecial(
           const perfilDeQuemRecebe = montarPerfilPessoa(banco, usuario)
           const telasDeQuemRecebe = perfilDeQuemRecebe.paginasPermitidas.map((p) => p.chave)
           // Com a tela do caixa mas sem "Receber pagamento" ligado, também recebe como vendedor.
-          const peloVendedor = corpo.origem === 'vendedor' || !operaCaixa(perfilParaAutorizar(perfilDeQuemRecebe))
+          const noCaixa = operaCaixa(perfilParaAutorizar(perfilDeQuemRecebe))
+          const peloVendedor = corpo.origem === 'vendedor' || !noCaixa
           if (!peloVendedor && voltouDoCaixaPorPrazo(o)) {
+            // O motivo gravado diz se foi o prazo de pagamento ou alguém que cancelou o recebimento.
+            const voltou = o.voltouDoRecebimento as { pedidoNumero?: string; motivo?: string }
+            const motivo = String(voltou.motivo ?? '').trim() || `o pedido nº ${voltou.pedidoNumero ?? ''} voltou a orçamento sem pagamento.`
             return {
-              erro: `O orçamento nº ${o.numero} voltou ao vendedor: o pedido nº ${(o.voltouDoRecebimento as { pedidoNumero?: string }).pedidoNumero ?? ''} passou do prazo sem pagamento. O vendedor precisa fechar de novo para o caixa receber.`,
+              erro: `O orçamento nº ${o.numero} voltou ao vendedor: ${motivo} O vendedor precisa fechar de novo para o caixa receber.`,
               status: 409,
             }
           }
@@ -1989,6 +2017,11 @@ async function rotaEspecial(
               (telasDeQuemRecebe.includes('orcamentos') && !perfilDeQuemRecebe.bloqueiosEfetivos.includes(LIBERACAO_RECEBER_VENDEDOR))
             if (!liberado) {
               return { erro: 'Seu cargo não tem liberação para receber Pix e cartão no orçamento. Encaminhe o cliente ao caixa.', status: 403 }
+            }
+            // Fora do caixa, o vendedor recebe só os próprios orçamentos (a mesma regra de abrir e de listar).
+            // A conclusão de um Pix ou link já pago roda em nome de quem o gerou: não passa por aqui.
+            if (!noCaixa && !corposDeConclusao.has(corpo) && ehVendedorRestrito(banco, usuario, 'orcamentos') && String(o.vendedorId || o.criadoPor || '') !== usuario.id) {
+              return { erro: 'Este orçamento é de outro vendedor.', status: 404 }
             }
             const recusaDoVendedor = recusaRecebimentoDoVendedor({
               forma,
@@ -2008,6 +2041,10 @@ async function rotaEspecial(
           // Forma única: só as formas que o sistema sabe lançar (o dividido confere cada parte).
           if (!dividido && !FORMAS_VALIDAS.includes(forma)) {
             return { erro: 'Escolha a forma de pagamento: dinheiro, Pix, cartão de crédito, cartão de débito ou boleto.', status: 400 }
+          }
+          // Crédito do cliente só entra pelas partes do pagamento, onde o saldo é conferido e baixado.
+          if (!dividido && forma === FORMA_CREDITO_CLIENTE) {
+            return { erro: 'Crédito do cliente: informe o valor usado nas partes do pagamento, para o saldo ser conferido e baixado.', status: 400 }
           }
           // Condição cadastrada: a forma dela ou outra de custo igual ou menor e, no crédito da
           // condição, até o máximo de parcelas.
@@ -2211,6 +2248,8 @@ async function rotaEspecial(
           if (fechado) {
             fechado.pagamento = pagamento
             fechado.status = 'aguardando_separacao'
+            // "A retirar": o prazo conta de hoje, o dia em que o cliente pagou.
+            renovarPrazoDeRetirada(banco, fechado, hojeIso(), normalizarParametrosVendas(banco.parametrosVendas).diasRetirada)
             if (!cartao && !partesConferidas) contasDoRecebimentoDoPedidoFechado(banco, fechado, forma)
             financeiroDaVenda(fechado)
             const depois = notaELogisticaAposPagamento(banco, fechado, usuario, false)
@@ -2406,8 +2445,13 @@ async function rotaEspecial(
         if (vencido) return { erro: vencido, status: 409 }
         const foraDeVenda = erroItensForaDeVenda(banco, orcamento) ?? erroClienteInativo(banco, orcamento)
         if (foraDeVenda) return { erro: foraDeVenda, status: 409 }
-        const conferido = conferirDesconto(banco, orcamento, limiteDaPessoa(banco, usuario), corpo.liberacao)
-        if ('erro' in conferido) return { falhaDesconto: conferido }
+        // Condição de pagamento desativada depois de o orçamento ser gravado: o acréscimo/desconto dela não vale mais.
+        const condicaoDesativada = orcamento.condicaoPagamentoId
+          ? condicoesPagamento(banco).find((c) => c.id === String(orcamento.condicaoPagamentoId) && !c.ativa)
+          : undefined
+        if (condicaoDesativada) {
+          return { erro: `A condição de pagamento “${condicaoDesativada.nome}” foi desativada. Escolha outra condição no orçamento antes de fechar o pedido.`, status: 409 }
+        }
         const semObservacao = semObservacaoInterna(orcamento)
         if (semObservacao) return { erro: semObservacao, status: 400 }
         const foraDoMultiplo = erroQuantidadeForaDoMultiplo(banco, orcamento)
@@ -2433,7 +2477,7 @@ async function rotaEspecial(
         }
         // Como o cliente vai pagar (popup do vendedor): conferido pelas regras do caixa, que já abre preenchido.
         // Sem o campo (integração do agente), o pedido fecha e o caixa pergunta ao cliente, como antes.
-        delete orcamento.combinadoPagamento
+        let combinadoConferido: Extract<ReturnType<typeof conferirCombinado>, { combinado: unknown }>['combinado'] | null = null
         if (corpo.combinado) {
           const doCaixa = regrasDoOrcamento(banco, orcamento)
           const saldo = saldoDeCredito(banco, documentoDoOrcamento(orcamento), doCaixa.aceitaCredito)
@@ -2449,9 +2493,23 @@ async function rotaEspecial(
             // Sem a liberação de usar crédito, vale só o que já estava marcado no orçamento.
             creditoDisponivel: usaCredito ? saldo : Math.min(saldo, Number(orcamento.creditoUsado) || 0),
           })
-          if ('erro' in combinado) return { erro: combinado.erro, status: 409 }
-          orcamento.combinadoPagamento = combinado.combinado
-          orcamento.creditoUsado = combinado.combinado.partes.find((p) => p.forma === FORMA_CREDITO_CLIENTE)?.valor ?? 0
+          if ('erro' in combinado) {
+            // A janela só confirma com a soma igual ao total que ela mostrou: soma diferente = o orçamento mudou depois.
+            const somaNaoBate = /^(Faltam|As formas passam)/.test(combinado.erro)
+            return {
+              erro: somaNaoBate ? `${combinado.erro} O orçamento foi alterado depois que esta janela abriu: feche a janela e clique em Fechar pedido de novo.` : combinado.erro,
+              status: 409,
+            }
+          }
+          combinadoConferido = combinado.combinado
+        }
+        // A liberação de desconto vem por último: quando pede a senha do supervisor, o resto já está conferido.
+        const conferido = conferirDesconto(banco, orcamento, limiteDaPessoa(banco, usuario), corpo.liberacao)
+        if ('erro' in conferido) return { falhaDesconto: conferido }
+        delete orcamento.combinadoPagamento
+        if (combinadoConferido) {
+          orcamento.combinadoPagamento = combinadoConferido
+          orcamento.creditoUsado = combinadoConferido.partes.find((p) => p.forma === FORMA_CREDITO_CLIENTE)?.valor ?? 0
         }
         if (conferido.liberado) orcamento.descontoLiberado = conferido.liberado
         orcamento.status = 'convertido'
@@ -2654,6 +2712,7 @@ async function crud(
         if (recurso.colecao === 'orcamentos') {
           novo.status = novo.status || 'em_aberto'
           novo.data = novo.data ?? hojeIso()
+          novo.validade = validadeAPartirDeHoje(hojeIso(), normalizarParametrizacao(banco.parametrizacaoCustos).validadeOrcamentoDias)
           garantirIdsDosItens(novo)
           marcarPrecoDeTabela(banco, novo, null, hojeIso())
           aplicarCondicaoNoOrcamento(banco, novo)
@@ -2874,6 +2933,8 @@ async function garantirMigracoes() {
 
 /** Corpos montados pelo próprio servidor (a ronda do Pix), para o pagamento registrar que foi concluído sozinho. */
 const corposDoServidor = new WeakSet<object>()
+/** Corpos montados pelo servidor para concluir um Pix ou link já pago (automático ou pelo botão Concluir). */
+const corposDeConclusao = new WeakSet<object>()
 
 // Pix do vendedor: o servidor confere no banco e conclui a venda sozinho, sem depender de tela aberta.
 registrarServicosDoPix({
@@ -2883,6 +2944,7 @@ registrarServicosDoPix({
     if (!quemGerou) return { status: 409, corpo: { mensagem: 'Quem gerou este Pix não está mais cadastrado. O Administrador conclui ou dá baixa.' } }
     const orcamentoId = String(cobranca.orcamentoId)
     const corpo: Record<string, unknown> = { formaPagamento: 'pix', origem: 'vendedor', pixCobrancaId: String(cobranca.id) }
+    corposDeConclusao.add(corpo)
     if (automatico) corposDoServidor.add(corpo)
     const caminho = `receber-pagamento/orcamentos/${orcamentoId}`
     const pedido = new NextRequest(`http://servidor.interno/api/${caminho}`, { method: 'POST' })
@@ -2914,6 +2976,7 @@ registrarServicosDoLink({
       cartaoId: String(link.cartaoId ?? ''),
       linkCartaoId: String(link.id),
     }
+    corposDeConclusao.add(corpo)
     if (automatico) corposDoServidor.add(corpo)
     const caminho = `receber-pagamento/orcamentos/${orcamentoId}`
     const pedido = new NextRequest(`http://servidor.interno/api/${caminho}`, { method: 'POST' })
@@ -3007,7 +3070,17 @@ async function tratarRequisicao(req: NextRequest, contexto: { params: Promise<{ 
     const bancoPublico = await lerBanco()
     const orcamento = colecao(bancoPublico, 'orcamentos').find((o) => o.tokenCliente === token)
     if (!orcamento) return erro('Este link de orçamento não existe ou foi desativado.', 404)
-    return json({ documento: montarDocumentoOrcamento(bancoPublico, orcamento) })
+    // O link continua abrindo, mas o cliente lê quando o orçamento não vale mais.
+    const validadeDoLink = typeof orcamento.validade === 'string' ? orcamento.validade.slice(0, 10) : ''
+    const avisoDoLink =
+      orcamento.status === 'perdido'
+        ? 'Este orçamento foi encerrado e não vale mais. Fale com o vendedor para receber um novo.'
+        : orcamento.status === 'convertido'
+          ? 'Este orçamento já virou pedido. Para uma nova compra, peça outro orçamento ao vendedor.'
+          : /^\d{4}-\d{2}-\d{2}$/.test(validadeDoLink) && validadeDoLink < hojeLocalFinanceiro()
+            ? `Este orçamento venceu em ${validadeDoLink.split('-').reverse().join('/')}. Os preços podem ter mudado: peça ao vendedor para atualizar.`
+            : ''
+    return json({ documento: montarDocumentoOrcamento(bancoPublico, orcamento), aviso: avisoDoLink })
   }
 
   // Painel do cliente (TV da loja): sem login, pelo token do link. Só número e nome curto do pedido.

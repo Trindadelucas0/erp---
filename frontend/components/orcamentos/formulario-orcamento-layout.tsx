@@ -196,9 +196,9 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   const { perfil } = useSessaoDoUsuario()
   const podeEditar = usePermissao('vendas:edit')
   const podeCriar = usePermissao('vendas:create')
-  const podeAprovar = usePermissao('vendas:approve')
-  // Detalhe por tela (cargo): ações e campos que podem estar bloqueados neste orçamento.
-  const podeFecharPedido = useLiberacao('orcamentos', 'finalizar')
+  // Fechar pedido: Criar + a caixa "Fechar pedido" do cargo (a mesma regra do servidor e da lista).
+  const liberadoParaFechar = useLiberacao('orcamentos', 'finalizar')
+  const podeFecharPedido = podeCriar && liberadoParaFechar
   // Receber Pix (QR Code) e cartão (TEF) aqui mesmo: liberação do cargo, começa desligada.
   const liberacaoReceber = useLiberacao('orcamentos', 'receber')
   const podeReceberAqui = podeCriar && liberacaoReceber
@@ -584,10 +584,11 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
 
   useEffect(() => {
     if (orcamentoId || iniciais) return
-    const vendedorId = vendedorIdNovoOrcamento(perfil?.usuario)
+    // Cargo que só trabalha com os próprios orçamentos: nasce no nome da pessoa (o campo fica travado).
+    const vendedorId = vendedorIdNovoOrcamento(perfil?.usuario) || (perfil?.soMeusOrcamentos ? (perfil.usuario?.id ?? '') : '')
     if (!vendedorId) return
     setOrcamento((atual) => (atual.vendedorId ? atual : { ...atual, vendedorId }))
-  }, [orcamentoId, iniciais, perfil?.usuario])
+  }, [orcamentoId, iniciais, perfil?.usuario, perfil?.soMeusOrcamentos])
 
   useEffect(() => {
     if (!orcamentoId || typeof window === 'undefined') return
@@ -975,7 +976,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   }
 
   async function aplicarDesconto(percentual: number, itemIds: string[] | null, liberacao?: LiberacaoDesconto) {
-    if (!podeAprovar) return
+    if (!podeEditar) return
     setOcupado(true)
     try {
       const gravado = await gravar()
@@ -1363,7 +1364,17 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
 
   // Regra: os produtos só entram depois de o cliente ser escolhido (ou digitado, no cliente sem cadastro).
   const faltaCliente = !bloqueado && !orcamento.clienteNome.trim()
-  const fecharDesabilitado = ocupado || bloqueado || !podeGravar || !podeAprovar || !podeFecharPedido
+  const fecharDesabilitado = ocupado || bloqueado || !podeGravar || !podeFecharPedido
+  // Botão desligado pelo acesso: o motivo fica escrito embaixo dele.
+  const motivoNaoFecha = bloqueado
+    ? ''
+    : !podeFecharPedido
+      ? 'Seu cargo não permite fechar pedido (em Pessoas › Cargos, tela Orçamentos: “Criar” e “Fechar pedido”).'
+      : !podeGravar
+        ? 'Seu cargo não permite alterar orçamentos, e o pedido só fecha depois de o orçamento ser salvo.'
+        : ''
+  // Validade vencida: o servidor recusa fechar e receber; a tela avisa antes de a pessoa tentar.
+  const venceuEm = orcamento.status === 'em_aberto' && idGravado && /^\d{4}-\d{2}-\d{2}/.test(orcamento.validade) && orcamento.validade.slice(0, 10) < hojeCivil ? orcamento.validade.slice(0, 10) : ''
   const classeBloco = 'scroll-mt-4 rounded-lg border border-border bg-card p-4 outline-none'
   const tituloBloco = 'text-base font-semibold'
 
@@ -1399,6 +1410,11 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
           <p id="orcamento-datas" className="text-sm text-muted-foreground">
             Criado em {formatarDataCivil(orcamento.data)} · válido até {formatarDataCivil(orcamento.validade)}
           </p>
+          {venceuEm ? (
+            <p id="orcamento-vencido" role="alert" className="basis-full rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive print:hidden">
+              Orçamento vencido em {formatarDataCivil(venceuEm)}: não dá para fechar o pedido nem receber. Reabra-o em Vendas › Orçamentos (botão “Reabrir negociação”); a validade é renovada e os preços são conferidos de novo.
+            </p>
+          ) : null}
           {bloqueado ? null : (
             <p
               id="orcamento-situacao-salvo"
@@ -1588,7 +1604,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                   <Copy className="mr-1 size-4" />
                   Copiar um pedido
                 </Button>
-                <Button type="button" name="aplicar-descontos" variant="outline" size="sm" title="Aplicar descontos" onClick={() => setModalDescontoAberto(true)} disabled={bloqueado || !podeAprovar}>
+                <Button type="button" name="aplicar-descontos" variant="outline" size="sm" title="Aplicar descontos" onClick={() => setModalDescontoAberto(true)} disabled={ocupado || bloqueado || !podeEditar}>
                   <Percent className="mr-1 size-4" />
                   Desconto
                 </Button>
@@ -1811,7 +1827,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
                 <p className="font-medium" role="status">
                   {itensSelecionados.length} {itensSelecionados.length === 1 ? 'item marcado' : 'itens marcados'}:
                 </p>
-                <Button type="button" size="sm" variant="outline" name="desconto-nos-marcados" disabled={bloqueado || !podeAprovar} onClick={() => setModalDescontoAberto(true)}>
+                <Button type="button" size="sm" variant="outline" name="desconto-nos-marcados" disabled={ocupado || bloqueado || !podeEditar} onClick={() => setModalDescontoAberto(true)}>
                   Aplicar desconto
                 </Button>
                 <Button type="button" size="sm" variant="outline" name="entrega-dos-marcados" disabled={bloqueado} onClick={() => setModalEntregaAberto(true)}>
@@ -2406,9 +2422,12 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
               valor={orcamento.vendedorId}
               aoMudar={(valor) => atualizar('vendedorId', valor)}
               opcoes={opcoesVendedor}
-              disabled={bloqueado}
+              disabled={bloqueado || !!perfil?.soMeusOrcamentos}
               placeholder="Selecione"
             />
+            {perfil?.soMeusOrcamentos && !bloqueado ? (
+              <p className="text-xs text-muted-foreground">Seu cargo trabalha só com os próprios orçamentos: o vendedor não pode ser trocado.</p>
+            ) : null}
           </section>
 
           {bloqueado ? null : (
@@ -2447,11 +2466,16 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
               name="fechar-pedido"
               className="w-full sm:w-full"
               onClick={fecharPedido}
-              title={podeFecharPedido ? undefined : 'Seu acesso não permite fechar pedido'}
+              aria-describedby={motivoNaoFecha ? 'motivo-nao-fecha-pedido' : undefined}
               disabled={fecharDesabilitado}
             >
               Fechar pedido
             </BotaoPrimario>
+            {motivoNaoFecha ? (
+              <p id="motivo-nao-fecha-pedido" className="text-xs text-muted-foreground">
+                {motivoNaoFecha}
+              </p>
+            ) : null}
             {podeReceberAqui ? (
               <Button
                 type="button"
@@ -2520,7 +2544,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
             <Button type="button" variant="outline" name="salvar-orcamento-barra" onClick={() => void salvar()} disabled={ocupado || bloqueado || !podeGravar}>
               Salvar orçamento
             </Button>
-            <BotaoPrimario type="button" name="fechar-pedido-barra" onClick={fecharPedido} title={podeFecharPedido ? undefined : 'Seu acesso não permite fechar pedido'} disabled={fecharDesabilitado}>
+            <BotaoPrimario type="button" name="fechar-pedido-barra" onClick={fecharPedido} title={motivoNaoFecha || undefined} disabled={fecharDesabilitado}>
               Fechar pedido
             </BotaoPrimario>
           </div>

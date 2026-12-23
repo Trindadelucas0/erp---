@@ -12,7 +12,9 @@
 import { esperaDePagamentoVencida, normalizarParametrosVendas } from '@/lib/entrega-agendada'
 import { etapaDoPedido } from '@/lib/logistica'
 import { colecao, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { linkEmAbertoDoOrcamento } from '@/lib/servidor/link-cartao'
 import { espelharNasPartes } from '@/lib/servidor/partes-pedido'
+import { pixEmAbertoDoOrcamento } from '@/lib/servidor/pix-cobranca'
 
 const agora = () => new Date().toISOString()
 
@@ -43,12 +45,24 @@ export function semValorParaReceber(orcamento: Registro): string {
   return ''
 }
 
-/** Pedidos fechados, sem nenhum recebimento, com o prazo de espera vencido. */
+/**
+ * O cliente tem na mão um Pix ou link de cartão deste pedido que ainda vale, ou já pagou e o
+ * recebimento não foi concluído. Voltar o pedido agora deixaria o dinheiro no banco sem venda.
+ */
+function temCobrancaComOCliente(banco: Banco, pedido: Registro): boolean {
+  const orcamentoId = String(pedido.orcamentoId ?? '')
+  return !!orcamentoId && !!(pixEmAbertoDoOrcamento(banco, orcamentoId) || linkEmAbertoDoOrcamento(banco, orcamentoId))
+}
+
+/**
+ * Pedidos fechados, sem nenhum recebimento, com o prazo de espera vencido. Com Pix ou link em
+ * aberto (ou pago e não concluído) o pedido espera: volta quando a cobrança vencer ou for cancelada.
+ */
 export function pedidosComEsperaVencida(banco: Banco, agora: Date): Registro[] {
   const horas = normalizarParametrosVendas(banco.parametrosVendas).horasEsperaPagamento
   if (!horas) return []
   return colecao(banco, 'pedidosVenda').filter(
-    (p) => etapaDoPedido(p) === 'aguardando_pagamento' && esperaDePagamentoVencida(p, horas, agora) && !recebeuAlgo(banco, p)
+    (p) => etapaDoPedido(p) === 'aguardando_pagamento' && esperaDePagamentoVencida(p, horas, agora) && !recebeuAlgo(banco, p) && !temCobrancaComOCliente(banco, p)
   )
 }
 

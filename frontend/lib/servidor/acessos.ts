@@ -14,6 +14,7 @@ import { hojeLocal } from '@/lib/logistica'
 import { funcionarioDoCpf } from '@/lib/rh/admissao'
 import { paginasPermitidas } from '@/lib/perfil-design-cliente'
 import { normalizarTelaInicial } from '@/lib/tela-inicial'
+import { escopoDoCargo } from '@/lib/regras-cargo'
 import { acessoParaGravar, converterAcessoAntigo, normalizarPermitidas, type AcessoGravado } from '@/lib/permissoes'
 import { ITENS_DIVIDIDOS } from '@/lib/liberacoes'
 import type { ExcecaoAcesso } from '@/lib/excecoes-acesso'
@@ -519,6 +520,9 @@ export function montarPerfilPessoa(banco: Banco, f: Registro) {
     ehAdmin,
     /** Limite de desconto em % (null = sem limite, só o Administrador; cargo em branco = 0). */
     descontoMaximo: ehAdmin ? null : limiteDoCargo(cargo?.descontoMaximo),
+    /** O cargo vê só os próprios orçamentos: a tela trava o campo "Vendedor" (o servidor já descarta a troca). */
+    soMeusOrcamentos:
+      !ehAdmin && escopoDoCargo((cargo ?? (f.cargo ? { nome: f.cargo } : undefined)) as Parameters<typeof escopoDoCargo>[0], 'orcamentos') === 'meus',
     paginasPermitidas: ehAdmin ? paginasPermitidas : paginasPermitidas.filter((p) => acesso.paginas.includes(p.chave)),
     permissoesEfetivas: ehAdmin ? [] : acesso.permissoes,
     /** Detalhe por tela: itens bloqueados ("tela/item"). Ver lib/liberacoes. */

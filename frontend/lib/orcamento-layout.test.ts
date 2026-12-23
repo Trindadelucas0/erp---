@@ -27,11 +27,12 @@ describe('resumirOrcamento', () => {
     const resumo = resumirOrcamento(EXEMPLO_ORCAMENTO)
 
     expect(resumo.subtotal).toBe(841.49)
-    expect(resumo.descontoTotal).toBe(57.15)
+    // 57,15 de desconto nos itens + 41,24 de desconto geral, como o servidor calcula.
+    expect(resumo.descontoTotal).toBe(98.39)
     expect(resumo.frete).toBe(0)
     expect(resumo.outrasDespesas).toBe(0)
     expect(resumo.totalSt).toBe(0)
-    expect(resumo.total).toBe(784.34)
+    expect(resumo.total).toBe(743.1)
     expect(resumo.qtdItens).toBe(4)
     expect(resumo.qtdTotal).toBe(9)
   })
@@ -45,8 +46,8 @@ describe('resumirOrcamento', () => {
     }
     const resumo = resumirOrcamento(comSt)
     expect(resumo.totalSt).toBe(10.5)
-    expect(resumo.descontoTotal).toBe(57.15)
-    expect(resumo.total).toBe(794.84)
+    expect(resumo.descontoTotal).toBe(98.39)
+    expect(resumo.total).toBe(753.6)
   })
 })
 

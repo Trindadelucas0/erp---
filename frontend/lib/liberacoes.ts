@@ -125,7 +125,7 @@ const META: Record<string, Meta> = {
   orcamentos: {
     modulo: 'vendas',
     acoes: ['create', 'edit', 'delete', 'approve'],
-    rotulosAcao: { approve: 'Aprovar (aplicar desconto e fechar pedido)' },
+    // Desconto vale com "Editar" (até o limite do cargo) e fechar pedido com "Criar" + a caixa "Fechar pedido".
     detalhes: [
       acao('finalizar', 'Fechar pedido', 'Transformar o orçamento em pedido de venda.', 'create'),
       acao('enviar', 'Enviar ao cliente', 'Gerar o link do orçamento para mandar pelo WhatsApp.'),

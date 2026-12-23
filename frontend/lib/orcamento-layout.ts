@@ -330,7 +330,9 @@ export function resumirOrcamento(
     0
   )
   const liquidoCentavos = preenchidos.reduce((soma, item) => soma + centavosLinha(item), 0)
-  const descontoCentavos = subtotalCentavos - liquidoCentavos
+  // Desconto geral em R$ (orçamento antigo ou criado pela integração): o servidor subtrai do total, a tela também.
+  const descontoGeralCentavos = Math.max(0, Math.round((Number(orcamento.descontoTotal) || 0) * 100))
+  const descontoCentavos = subtotalCentavos - liquidoCentavos + descontoGeralCentavos
   const totalStCentavos = preenchidos.reduce(
     (soma, item) => soma + Math.round(item.valorSt * 100),
     0
@@ -347,7 +349,7 @@ export function resumirOrcamento(
     frete: freteCentavos / 100,
     outrasDespesas: outrasCentavos / 100,
     ajusteCondicao: ajusteCentavos / 100,
-    total: (liquidoCentavos + freteCentavos + outrasCentavos + totalStCentavos) / 100,
+    total: (liquidoCentavos - descontoGeralCentavos + freteCentavos + outrasCentavos + totalStCentavos) / 100,
     totalSt: totalStCentavos / 100,
     qtdItens: preenchidos.length,
     qtdTotal,

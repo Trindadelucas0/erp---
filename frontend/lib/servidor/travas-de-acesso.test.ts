@@ -64,6 +64,8 @@ function bancoDeTeste() {
     produtos: [
       { id: 'p1', sku: '000001', nomeVenda: 'Lâmpada', precoVenda: 100, precoCusto: 50, ultimoCustoCompra: 51, ativo: true },
       { id: 'p2', sku: '000002', nomeVenda: 'Sem uso', precoVenda: 10, precoCusto: 5, ativo: true },
+      // Com saldo: o fechamento chega até a conferência do desconto (a última, depois do estoque).
+      { id: 'p3', sku: '000003', nomeVenda: 'Lâmpada com saldo', precoVenda: 100, precoCusto: 50, estoque: 10, ativo: true },
     ],
     contas: [{ id: 'banco1', nome: 'Banco teste', saldoInicial: 1000 }, { id: 'banco2', nome: 'Sem uso' }],
     planosFinanceiros: [{ id: 'pl1', codigo: '2', nome: 'Despesas' }],
@@ -207,7 +209,7 @@ describe('orçamento e pedido de venda (22)', () => {
   })
 
   it('preço abaixo da tabela conta como desconto', async () => {
-    const r = await chamar('vend', 'POST', '/orcamentos', corpo(60, { itens: [{ produtoId: 'p1', descricao: 'Lâmpada', quantidade: 1, precoUnitario: 60, precoTabela: 60 }] }))
+    const r = await chamar('vend', 'POST', '/orcamentos', corpo(60, { itens: [{ produtoId: 'p3', descricao: 'Lâmpada com saldo', quantidade: 1, precoUnitario: 60, precoTabela: 60 }] }))
     expect(achar('orcamentos', r.json.id)!.itens[0].precoTabela).toBe(100)
     const fechar = await chamar('vend', 'POST', `/orcamentos/${r.json.id}/finalizar`, {})
     expect(fechar.status).toBe(403)

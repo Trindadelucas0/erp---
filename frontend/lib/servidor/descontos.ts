@@ -7,14 +7,17 @@ import {
   CODIGO_DESCONTO_ACIMA,
   descontoDoOrcamento,
   formatarPercentual,
+  liberacaoCobre,
   limiteDoCargo,
   passaDoLimite,
   textoDoLimite,
+  valorDoDesconto,
   type DescontoLiberado,
   type OrcamentoComDesconto,
 } from '@/lib/descontos'
 import { encontrarParaLogin, motivoBloqueio, senhaConfere } from '@/lib/servidor/acessos'
 import { colecao, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { documentoDoOrcamento } from '@/lib/servidor/credito-cliente'
 
 function hojeLocal() {
   const d = new Date()
@@ -51,8 +54,10 @@ export function conferirDesconto(
 ): FalhaDesconto | { liberado: DescontoLiberado | null } {
   const percentual = descontoDoOrcamento(orcamento as OrcamentoComDesconto)
   if (!passaDoLimite(percentual, limite)) return { liberado: null }
-  const jaLiberado = orcamento.descontoLiberado as DescontoLiberado | undefined
-  if (jaLiberado && !passaDoLimite(percentual, jaLiberado.percentual)) return { liberado: null }
+  // A liberação vale para o que foi mostrado a quem liberou: mesmo cliente, até aquele percentual e
+  // até aquele valor em R$. Orçamento que cresceu ou mudou de cliente pede a senha de novo.
+  const cliente = clienteDaLiberacao(orcamento)
+  if (liberacaoCobre(orcamento.descontoLiberado as DescontoLiberado | undefined, orcamento as OrcamentoComDesconto, cliente)) return { liberado: null }
 
   const pedido = liberacao as { usuario?: unknown; senha?: unknown } | null | undefined
   const login = String(pedido?.usuario ?? '').trim()
@@ -80,6 +85,18 @@ export function conferirDesconto(
     }
   }
   return {
-    liberado: { pessoaId: String(pessoa.id), nome: String(pessoa.nome ?? ''), percentual, em: new Date().toISOString() },
+    liberado: {
+      pessoaId: String(pessoa.id),
+      nome: String(pessoa.nome ?? ''),
+      percentual,
+      em: new Date().toISOString(),
+      valor: valorDoDesconto(orcamento as OrcamentoComDesconto),
+      cliente,
+    },
   }
+}
+
+/** Quem é o cliente para a liberação: o CPF/CNPJ, ou o nome digitado quando não há cadastro. */
+function clienteDaLiberacao(orcamento: Registro): string {
+  return documentoDoOrcamento(orcamento) || String(orcamento.clienteNome ?? '').trim().toLowerCase()
 }
