@@ -12,6 +12,7 @@ import { colecao, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { destinoDaNota } from '@/lib/servidor/destino-nota'
 import { idDoPedidoDeVenda, pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
 import { ajustesInventarioPendentes, configEnderecos, faltaDestino } from '@/lib/servidor/estoque-enderecos'
+import { recebimentoParado } from '@/lib/servidor/painel-logistica'
 import { planoCiclico } from '@/lib/servidor/wms-operacoes'
 import { ctesParaResolver } from '@/lib/servidor/focus-ctes-recebidos'
 import { notasServicoPendentes } from '@/lib/servidor/notas-servico'
@@ -302,7 +303,7 @@ function logistica(banco: Banco, agora: Date, itens: PendenciaDoServidor[]) {
       urgencia: 'vencido',
       titulo: `Pedido nº ${pedido.numero ?? ''} · ${String(pedido.clienteNome ?? '').trim() || 'Cliente'}`,
       descricao: `${quantidade} item(ns) em falta na separação, aguardando a decisão do supervisor.`,
-      href: '/separacao/indicadores',
+      href: '/painel-logistica#faltas',
       setor: 'logistica',
       telas: ['indicadores-separacao'],
     })
@@ -347,10 +348,10 @@ function logistica(banco: Banco, agora: Date, itens: PendenciaDoServidor[]) {
       tipo: 'ajuste_inventario',
       urgencia: 'hoje',
       titulo: `${ajustes.length} diferença(s) de inventário para decidir`,
-      descricao: 'A contagem deu diferente do sistema: aprove o ajuste do estoque (perda ou sobra) em Saldo por endereço.',
-      href: '/saldos-endereco',
+      descricao: 'A contagem deu diferente do sistema: aprove o ajuste do estoque (perda ou sobra) em Estoque e endereços › Inventário.',
+      href: '/saldos-endereco/inventario',
       setor: 'logistica',
-      telas: ['saldos-endereco', 'indicadores-separacao'],
+      telas: ['saldos-endereco'],
     })
   }
 
@@ -369,10 +370,8 @@ function logistica(banco: Banco, agora: Date, itens: PendenciaDoServidor[]) {
     })
   }
 
-  // Guarda parada: ordem de guarda que ninguém começou há mais de um dia.
-  const paradas = requisicoes.filter(
-    (r) => r.tipoOperacao === 'armazenagem' && REQ_PARADAS.includes(String(r.status)) && agora.getTime() - new Date(String(r.createdAt)).getTime() > 24 * HORA_MS
-  )
+  // Guarda parada além do alerta de Configurações › Logística.
+  const paradas = recebimentoParado(banco, agora).guardas
   if (paradas.length) {
     const maisAntiga = paradas.reduce((m, r) => (String(r.createdAt) < m ? String(r.createdAt) : m), String(paradas[0].createdAt))
     const horas = Math.floor((agora.getTime() - new Date(maisAntiga).getTime()) / HORA_MS)
@@ -415,7 +414,7 @@ function logistica(banco: Banco, agora: Date, itens: PendenciaDoServidor[]) {
       urgencia: semReposicao ? 'hoje' : 'fila',
       titulo: `${abaixo} picking(s) abaixo do mínimo`,
       descricao: semReposicao
-        ? `${semReposicao} sem reposição a caminho: gere as reposições em Saldo por endereço.`
+        ? `${semReposicao} sem reposição a caminho: gere as reposições em Estoque e endereços › Onde está.`
         : 'Todos já têm reposição a caminho: falta executar as ordens.',
       href: semReposicao ? '/saldos-endereco' : '/requisicoes',
       setor: 'logistica',
@@ -430,8 +429,8 @@ function logistica(banco: Banco, agora: Date, itens: PendenciaDoServidor[]) {
       tipo: 'contagem_ciclica',
       urgencia: 'semana',
       titulo: `${vencidas} endereço(s) com contagem cíclica vencida`,
-      descricao: 'Gere as contagens às cegas em Saldo por endereço › Inventário cíclico.',
-      href: '/saldos-endereco',
+      descricao: 'Gere as contagens às cegas em Estoque e endereços › Inventário.',
+      href: '/saldos-endereco/inventario',
       setor: 'logistica',
       telas: ['saldos-endereco'],
     })

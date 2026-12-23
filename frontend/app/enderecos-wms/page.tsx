@@ -15,6 +15,7 @@ import { SelectPadrao } from '@/components/ui/select-padrao'
 import { CampoBuscaLista } from '@/components/compartilhado/campo-busca-lista'
 import { ModalConfirmacao } from '@/components/compartilhado/modal-confirmacao'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
+import { abreParametrosDaLogistica } from '@/lib/filtrar-abas-pagina'
 import { textosContemTodosTermos } from '@/lib/normalizar-busca'
 import {
   completarCodigoNivelWms,
@@ -33,7 +34,7 @@ import {
 import { EXEMPLO_ENDERECO_WMS, FORMATO_ENDERECO_WMS } from '@/lib/endereco-wms'
 import { ArvoreEnderecosWms, type ApartamentoWms } from '@/components/enderecos-wms/arvore-enderecos-wms'
 import { ModalNivelWms, type AtributosEnderecoWms } from '@/components/enderecos-wms/modal-nivel-wms'
-import { AbasEnderecos } from '@/components/estoque/abas-enderecos'
+import { PainelOperacoesWms } from '@/components/estoque/painel-operacoes-wms'
 
 const ATRIBUTOS_VAZIOS: AtributosEnderecoWms = { tipoEndereco: 'armazenagem', zona: '', capacidadePesoKg: '' }
 import {
@@ -467,8 +468,7 @@ function ConteudoEnderecosWms() {
 
   return (
     <div className="min-w-0 space-y-6">
-      <TituloPagina caminho="Logística > Endereços WMS">Endereços WMS</TituloPagina>
-      <AbasEnderecos atual="cadastro" />
+      <TituloPagina>Endereços</TituloPagina>
       <p className="text-sm text-muted-foreground">
         Formato: <span className="font-mono">{FORMATO_ENDERECO_WMS}</span> (ex.:{' '}
         <span className="font-mono">{EXEMPLO_ENDERECO_WMS}</span>) — departamento com 2 dígitos, rua e
@@ -551,6 +551,8 @@ function ConteudoEnderecosWms() {
         )}
       </CardPadrao>
 
+      <EtiquetasDeEndereco />
+
       <ModalNivelWms
         aberto={modalNivel}
         titulo={
@@ -614,4 +616,11 @@ function ConteudoEnderecosWms() {
       />
     </div>
   )
+}
+
+/** As etiquetas pedem a tela Onde está no cargo (é de lá que vêm os códigos e os produtos). */
+function EtiquetasDeEndereco() {
+  const { perfil } = useSessaoDoUsuario()
+  if (!perfil?.ehAdmin && !perfil?.paginasPermitidas.some((p) => p.chave === 'saldos-endereco')) return null
+  return <PainelOperacoesWms partes={abreParametrosDaLogistica(perfil) ? ['etiquetas'] : ['etiquetas', 'caminho']} podeGravar />
 }

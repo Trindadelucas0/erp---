@@ -11,6 +11,7 @@ import { FormEvent, KeyboardEvent, useCallback, useEffect, useMemo, useRef, useS
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
+import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
 import { Button } from '@/components/ui/button'
 import { classesCampo } from '@/components/ui/classes-campo'
 import { clienteHttp } from '@/services/api'
@@ -32,6 +33,7 @@ import { ROTULO_PRIORIDADE, ROTULO_STATUS, ROTULO_TIPO_OPERACAO, type StatusRequ
 import type { MissaoTela } from '@/lib/servidor/missoes-separacao'
 import type { TarefaDoDeposito } from '@/lib/servidor/convocacao'
 import { EVENTO_CONVOCACAO } from '@/components/logistica/aviso-tarefa-critica'
+import { QuadroTarefaLivre, type TarefaLivreDoOperador } from '@/components/logistica/quadro-tarefa-livre'
 import { TELAS_DO_COLETOR } from '@/lib/funcoes-logistica'
 import { aplicarLeituraLocal, projetarMissao, type LeituraPendente } from '@/lib/missao-offline'
 import { convocarPeloApp, manterAppAtivo, EVENTO_LEITURA_COLETOR, avisarPeloApp, type DetalheLeituraColetor } from '@/lib/coletor-app'
@@ -45,6 +47,8 @@ type RespostaMinha = {
   /** Sem separação para a pessoa: a próxima guarda, reposição ou contagem do depósito. */
   proximaTarefa?: TarefaDoDeposito | null
   tarefasNaFila?: number
+  /** Tarefa livre (prioridade baixa): só vem quando não há trabalho operacional. */
+  tarefaLivre?: TarefaLivreDoOperador | null
   /** Contagem de entrada (nota de compra) convocada para a pessoa, ou a que ela já abriu. */
   contagemEntrada?: {
     sessaoAbertaId: string | null
@@ -228,8 +232,13 @@ function ConteudoMissao() {
   const router = useRouter()
   const tarefaAvisada = useRef<string | null>(null)
   const contagemAvisada = useRef<string | null>(null)
-  const [disponivel, setDisponivel] = useState(false)
+  /** A pessoa tocou em "Ficar disponível" neste aparelho. */
+  const [pediuTrabalho, setPediuTrabalho] = useState(false)
   const [dados, setDados] = useState<RespostaMinha | null>(null)
+  // Quem bateu o ponto entra na chamada sozinho: vale o que o servidor diz.
+  const disponivel = pediuTrabalho || !!dados?.disponivel
+  const { perfil } = useSessaoDoUsuario()
+  const veOrdens = !!perfil?.paginasPermitidas.some((p) => p.chave === 'separacao')
   const [erro, setErro] = useState('')
   const [ocupado, setOcupado] = useState<string | null>(null)
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'erro'; texto: string } | null>(null)
@@ -274,13 +283,13 @@ function ConteudoMissao() {
   const telaAcesa = useTelaAcesa(!!dados?.operador)
 
   useEffect(() => {
-    setDisponivel(sessionStorage.getItem(CHAVE_DISPONIVEL) === '1')
+    setPediuTrabalho(sessionStorage.getItem(CHAVE_DISPONIVEL) === '1')
   }, [])
 
   const carregar = useCallback(async () => {
     try {
       const { data } = await clienteHttp.get<RespostaMinha>('/missoes-separacao/minha', {
-        params: { disponivel: disponivel ? 1 : 0 },
+        params: { disponivel: pediuTrabalho ? 1 : 0 },
       })
       // Resposta que saiu do servidor antes de uma leitura já confirmada: fica a missão mais nova.
       const c = confirmadas.current
@@ -291,7 +300,7 @@ function ConteudoMissao() {
     } catch (e) {
       setErro(extrairMensagemApi(e, 'Não foi possível consultar a fila de missões.'))
     }
-  }, [disponivel])
+  }, [pediuTrabalho])
 
   // Fila: consulta a cada poucos segundos (e ao voltar para a tela).
   useEffect(() => {
@@ -345,6 +354,19 @@ function ConteudoMissao() {
     convocarPeloApp('Tarefa crítica do depósito', 'Há uma tarefa urgente para você. Toque para abrir.')
   }, [tarefa, disponivel])
 
+  // Tarefa livre oferecida: avisa uma vez.
+  const tarefaLivre = dados?.tarefaLivre ?? null
+  const livreAvisada = useRef<string | null>(null)
+  const livreOferecida = tarefaLivre?.status === 'oferecida' ? tarefaLivre.id : null
+  useEffect(() => {
+    if (!livreOferecida) livreAvisada.current = null
+    else if (livreAvisada.current !== livreOferecida) {
+      livreAvisada.current = livreOferecida
+      avisarConvocacao(audio.current)
+      convocarPeloApp('Tarefa livre', 'Há uma tarefa para você enquanto não chega pedido. Toque para abrir.')
+    }
+  }, [livreOferecida])
+
   // No app: disponível ou com missão, o aparelho segue acordado para a convocação chegar com a tela apagada.
   const manterAcordado = disponivel || !!missao
   useEffect(() => {
@@ -380,7 +402,8 @@ function ConteudoMissao() {
     try {
       await clienteHttp.post('/missoes-separacao/disponibilidade', { disponivel: ligar })
       sessionStorage.setItem(CHAVE_DISPONIVEL, ligar ? '1' : '0')
-      setDisponivel(ligar)
+      setPediuTrabalho(ligar)
+      setDados((d) => (d ? { ...d, disponivel: ligar } : d))
     } catch (e) {
       setAviso({ tipo: 'erro', texto: extrairMensagemApi(e, 'Não foi possível mudar a disponibilidade.') })
     } finally {
@@ -735,7 +758,7 @@ function ConteudoMissao() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-lg font-bold">Minha missão</h1>
-          <p className="text-sm text-muted-foreground">Separação de pedidos no coletor.</p>
+          <p className="text-sm text-muted-foreground">O sistema manda o próximo trabalho para você.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {dados?.conferenciasPendentes ? (
@@ -743,9 +766,11 @@ function ConteudoMissao() {
               <Link href="/separacao/conferencia">Conferir separações ({dados.conferenciasPendentes})</Link>
             </Button>
           ) : null}
-          <Button asChild variant="outline" size="sm">
-            <Link href="/separacao">Lista de ordens</Link>
-          </Button>
+          {veOrdens ? (
+            <Button asChild variant="outline" size="sm">
+              <Link href="/separacao">Ordens de separação</Link>
+            </Button>
+          ) : null}
         </div>
       </div>
 
@@ -774,6 +799,8 @@ function ConteudoMissao() {
         </p>
       ) : null}
 
+      {tarefaLivre && (!missao || missao.status === 'convocada') ? <QuadroTarefaLivre tarefa={tarefaLivre} agora={agora} aoMudar={() => void carregar()} /> : null}
+
       {/* Disponibilidade */}
       {dados?.operador && (!missao || missao.status === 'convocada') ? (
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border-2 border-border bg-card p-3" aria-live="polite">
@@ -782,7 +809,7 @@ function ConteudoMissao() {
               <>
                 <strong>Você está disponível.</strong>{' '}
                 {missao ? 'Há uma missão para você abaixo.' : `Aguardando missão… ${dados.fila} missão(ões) na fila.`}
-                {!dados.noTurno ? ' Atenção: o ponto mostra você fora do turno; bata o ponto para receber missões.' : ''}
+                {!missao && !dados.noTurno ? ' Atenção: o ponto mostra você fora do turno; bata o ponto para receber missões.' : ''}
               </>
             ) : (
               <>

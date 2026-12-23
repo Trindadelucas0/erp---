@@ -106,7 +106,7 @@ function aplicarEfeitos(banco: Banco, d: DevolucaoVenda, pedido: Registro, usuar
   if ('nota' in nota) d.notaFiscal = { id: nota.nota.id, numero: nota.nota.numero }
   else d.avisoNota = nota.aviso
   // `fisico`: quem levou a mercadoria — o pedido, ou a parte dele (pedido com mais de um tipo de entrega).
-  if (fisico.estoqueBaixado) {
+  if (fisico.estoqueBaixado && !d.estoqueJaVoltou) {
     for (const item of d.itens) {
       movimentar(banco, {
         item,
@@ -211,7 +211,7 @@ export function destinoDaMercadoriaDevolvida(
       : {
           endereco: null,
           regra: 'avaria_sem_area',
-          motivo: `Mercadoria com problema (${rotuloCondicao(condicao)}), mas não há endereço do tipo Avaria cadastrado em Endereços WMS: deixe a mercadoria separada, cadastre o endereço e conclua a guarda depois.`,
+          motivo: `Mercadoria com problema (${rotuloCondicao(condicao)}), mas não há endereço do tipo Avaria cadastrado em Estoque e endereços: deixe a mercadoria separada, cadastre o endereço e conclua a guarda depois.`,
         }
   }
   if (!produto) return { endereco: null, regra: 'nenhum', motivo: 'Produto sem cadastro: escolha o destino na ordem.' }

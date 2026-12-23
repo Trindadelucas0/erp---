@@ -28,8 +28,10 @@ describe('GRUPOS_DO_MENU', () => {
       'separacao',
       'indicadores-separacao',
       'entregas',
+      'minhas-entregas',
       'totem-retirada',
       'confirmar-devolucao',
+      'guardar-mercadorias',
     ])
   })
 
@@ -80,34 +82,35 @@ describe('montarEntradasDoMenu', () => {
     ])
   })
 
-  it('tira do menu a tela que abre por dentro de outra, mas só para quem tem a principal', () => {
+  it('a área abre na primeira aba que a pessoa tem', () => {
+    const entradas = (lista: PaginaDoSistema[]) => montarEntradasDoMenu(lista).flatMap((e) => (e.tipo === 'grupo' ? e.filhos : [e.pagina]))
     const saldos = { chave: 'saldos-endereco', caminho: '/saldos-endereco', rotulo: 'Saldo por endereço' }
-    const indicadores = { chave: 'indicadores-separacao', caminho: '/separacao/indicadores', rotulo: 'Indicadores da separação' }
-    const chaves = (lista: PaginaDoSistema[]) =>
-      montarEntradasDoMenu(lista).flatMap((e) => (e.tipo === 'grupo' ? e.filhos.map((f) => f.chave) : [e.pagina.chave]))
-    expect(chaves([...paginas, saldos, indicadores])).not.toContain('enderecos-wms')
-    // Sem a tela principal, a de dentro continua no menu.
-    expect(chaves(paginas)).toContain('enderecos-wms')
+    expect(entradas([...paginas, saldos]).find((p) => p.chave === 'area-estoque')?.caminho).toBe('/saldos-endereco')
+    expect(entradas(paginas).find((p) => p.chave === 'area-estoque')?.caminho).toBe('/enderecos-wms')
   })
 
-  it('os Indicadores da separação têm item próprio no menu, logo depois da Separação de pedidos', () => {
-    const separacao = { chave: 'separacao', caminho: '/separacao', rotulo: 'Separação de pedidos' }
+  it('os Indicadores têm item próprio, e na tela deles o Painel não fica aceso', () => {
     const indicadores = { chave: 'indicadores-separacao', caminho: '/separacao/indicadores', rotulo: 'Indicadores da separação' }
-    const chaves = (lista: PaginaDoSistema[]) =>
-      montarEntradasDoMenu(lista).flatMap((e) => (e.tipo === 'grupo' ? e.filhos.map((f) => f.chave) : [e.pagina.chave]))
-    const comAsDuas = chaves([indicadores, separacao])
-    expect(comAsDuas.indexOf('indicadores-separacao')).toBe(comAsDuas.indexOf('separacao') + 1)
-    expect(chaves([indicadores])).toContain('indicadores-separacao')
-    // Na tela dos indicadores só o item dela fica aceso.
-    expect(paginaEstaAtiva('/separacao/indicadores', indicadores)).toBe(true)
-    expect(paginaEstaAtiva('/separacao/indicadores', separacao)).toBe(false)
-    expect(paginaEstaAtiva('/separacao/conferencia', separacao)).toBe(true)
+    const filhos = montarEntradasDoMenu([indicadores]).flatMap((e) => (e.tipo === 'grupo' ? e.filhos : [e.pagina]))
+    expect(filhos.map((p) => p.chave)).toEqual(['area-painel', 'area-indicadores'])
+    const [painel, area] = filhos
+    expect(paginaEstaAtiva('/separacao/indicadores', area)).toBe(true)
+    expect(paginaEstaAtiva('/separacao/indicadores', painel)).toBe(false)
+    expect(paginaEstaAtiva('/separacao/conferencia', painel)).toBe(true)
+    expect(paginaEstaAtiva('/separacao/carregamento', painel)).toBe(false)
   })
 
   it('as telas de entrada de notas ficam no menu e o Recebimento de compras não existe mais', () => {
     const chaves = montarEntradasDoMenu(paginas).flatMap((e) => (e.tipo === 'grupo' ? e.filhos.map((f) => f.chave) : [e.pagina.chave]))
-    for (const tela of ['entrada-notas', 'contagens', 'auditoria-entradas']) expect(chaves).toContain(tela)
+    for (const tela of ['entrada-notas', 'area-recebimento', 'auditoria-entradas']) expect(chaves).toContain(tela)
     expect(GRUPOS_DO_MENU.flatMap((g) => g.chaves)).not.toContain('recebimento-compras')
+  })
+
+  it('o totem só sai do menu de quem abre Configurações › Logística › Aparelhos', () => {
+    const totem = { chave: 'totem-retirada', caminho: '/totem-retirada', rotulo: 'Totem' }
+    const chaves = (abre: boolean) => montarEntradasDoMenu([totem, { chave: 'contas', caminho: '/contas', rotulo: 'Contas' }], abre).flatMap((e) => (e.tipo === 'grupo' ? e.filhos.map((f) => f.chave) : [e.pagina.chave]))
+    expect(chaves(false)).toContain('totem-retirada')
+    expect(chaves(true)).not.toContain('totem-retirada')
   })
 
   it('não cria Configurações sem autorização para Contas', () => {
@@ -130,23 +133,15 @@ describe('montarEntradasDoMenu', () => {
       'auditoria-entradas',
     ])
     expect(logistica.rotulo).toBe('Logística')
-    // Minha missão tem item próprio; Guardar mercadorias saiu do menu (a guarda chega pela Minha missão).
-    expect(logistica.filhos.map((filho) => filho.chave)).toEqual([
-      'minha-missao',
-      'contagens',
-      'estoque',
-      'enderecos-wms',
-      'requisicoes',
-      'separacao',
-    ])
-    expect(logistica.filhos[0]).toMatchObject({ caminho: '/separacao/missao', rotulo: 'Minha missão' })
+    expect(logistica.filhos.map((filho) => filho.chave)).toEqual(['area-painel', 'minha-missao', 'area-recebimento', 'area-estoque'])
+    expect(logistica.filhos[1]).toMatchObject({ caminho: '/separacao/missao', rotulo: 'Minha missão' })
   })
 
   it('Minha missão aparece para quem só tem a guarda, e não aparece sem tela do coletor', () => {
     const chaves = (lista: PaginaDoSistema[]) =>
       montarEntradasDoMenu(lista).flatMap((e) => (e.tipo === 'grupo' ? e.filhos.map((f) => f.chave) : [e.pagina.chave]))
     expect(chaves([{ chave: 'guardar-mercadorias', caminho: '/guardar-mercadorias', rotulo: 'Guardar mercadorias' }])).toEqual(['minha-missao'])
-    expect(chaves([{ chave: 'estoque', caminho: '/estoque', rotulo: 'Estoque' }])).toEqual(['estoque'])
-    expect(paginaEstaAtiva('/separacao/missao', { chave: 'separacao', caminho: '/separacao', rotulo: 'Separação de pedidos' })).toBe(false)
+    expect(chaves([{ chave: 'estoque', caminho: '/estoque', rotulo: 'Estoque' }])).toEqual(['area-estoque'])
+    expect(paginaEstaAtiva('/separacao/missao', { chave: 'area-painel', caminho: '/painel-logistica', rotulo: 'Painel' })).toBe(false)
   })
 })

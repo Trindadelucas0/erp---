@@ -184,8 +184,9 @@ export function definirSaldo(banco: Banco, produtoId: string, endereco: string, 
  * De onde separar `quantidade` do produto: endereços com saldo livre, picking antes de pulmão,
  * na ordem do caminho. O que não couber vai sem endereço (endereco null) ou, para produto sem
  * controle por endereço, no primeiro endereço do cadastro.
+ * `encomenda`: a mercadoria pode ter ido do recebimento direto para a expedição, e sai de lá primeiro.
  */
-export function alocarSeparacao(banco: Banco, produto: Registro | undefined, quantidade: number): { endereco: string | null; quantidade: number; semSaldo: boolean }[] {
+export function alocarSeparacao(banco: Banco, produto: Registro | undefined, quantidade: number, encomenda = false): { endereco: string | null; quantidade: number; semSaldo: boolean }[] {
   const config = configEnderecos(produto)
   if (!produto || !controlaEndereco(banco, String(produto.id))) {
     return [{ endereco: config[0]?.endereco ?? null, quantidade, semSaldo: false }]
@@ -195,18 +196,19 @@ export function alocarSeparacao(banco: Banco, produto: Registro | undefined, qua
   const noCaminho = comparadorDoCaminho(banco)
   const areas = areasEspeciais(banco)
   const foraDeUso = enderecosForaDeUso(banco)
+  const naExpedicao = (endereco: string) => encomenda && areas.get(normalizarCodigo(endereco)) === 'expedicao'
   const candidatos = saldosDoProdutoPorEndereco(banco, produtoId)
     // Endereço com falta na separação fica bloqueado até ser contado.
     // Área especial (recebimento, avaria, quarentena, expedição) não é lugar de separar.
     // Endereço bloqueado ou inativo em Endereços WMS também não.
-    .filter((s) => !s.bloqueadoAteContagem && !areas.has(normalizarCodigo(s.endereco)) && !foraDeUso.has(normalizarCodigo(s.endereco)))
+    .filter((s) => !s.bloqueadoAteContagem && (!areas.has(normalizarCodigo(s.endereco)) || naExpedicao(String(s.endereco))) && !foraDeUso.has(normalizarCodigo(s.endereco)))
     .map((s) => ({
       endereco: String(s.endereco),
       livre: arredQtd((Number(s.quantidade) || 0) - reservadoNoEndereco(banco, produtoId, String(s.endereco))),
       tipo: tipoDe(String(s.endereco)),
     }))
     .filter((c) => c.livre > 0)
-    .sort((a, b) => (a.tipo === b.tipo ? 0 : a.tipo === 'picking' ? -1 : 1) || noCaminho(a.endereco, b.endereco))
+    .sort((a, b) => Number(naExpedicao(b.endereco)) - Number(naExpedicao(a.endereco)) || (a.tipo === b.tipo ? 0 : a.tipo === 'picking' ? -1 : 1) || noCaminho(a.endereco, b.endereco))
   const partes: { endereco: string | null; quantidade: number; semSaldo: boolean }[] = []
   let falta = quantidade
   for (const c of candidatos) {
@@ -644,7 +646,7 @@ export function tratarEstoqueEnderecos(
     const endereco = String(corpo.endereco ?? '').trim().toUpperCase()
     if (!endereco) throw new ErroEndereco('Informe o endereço.')
     if (!enderecoValido(banco, produto, endereco)) {
-      throw new ErroEndereco(`O endereço ${endereco} não existe em Endereços WMS nem no cadastro do produto.`)
+      throw new ErroEndereco(`O endereço ${endereco} não existe em Estoque e endereços nem no cadastro do produto.`)
     }
     const quantidade = numeroRecebido(corpo.quantidade)
     if (!Number.isFinite(quantidade) || quantidade < 0) throw new ErroEndereco('Informe a quantidade contada (zero ou mais).')

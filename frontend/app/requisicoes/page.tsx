@@ -30,6 +30,7 @@ import {
   type ListaRequisicoes,
   type RequisicaoWms,
 } from '@/lib/requisicoes-wms'
+import { ModalMudarTarefa } from '@/components/requisicoes-wms/modal-mudar-tarefa'
 import { cn } from '@/lib/utils'
 
 function ConteudoLista() {
@@ -46,6 +47,10 @@ function ConteudoLista() {
   const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState('')
   const [pagina, setPagina] = useState(1)
+  const podeMudar = usePermissao('estoque:edit')
+  const [mudando, setMudando] = useState<RequisicaoWms | null>(null)
+  const [operadores, setOperadores] = useState<{ id: string; name: string }[]>([])
+  const [mensagem, setMensagem] = useState('')
   const [porPagina, setPorPagina] = useState<ItensPorPagina>(50)
   const ultimaConsulta = useRef(0)
   /** Mudou o filtro: volta para a primeira página. */
@@ -80,7 +85,7 @@ function ConteudoLista() {
       setResumo(data.resumoPorStatus ?? {})
     } catch (e) {
       if (vez !== ultimaConsulta.current) return
-      setErro(extrairMensagemApi(e, 'Não foi possível carregar as requisições.'))
+      setErro(extrairMensagemApi(e, 'Não foi possível carregar as tarefas.'))
       setItens([])
       setTotal(0)
     } finally {
@@ -91,6 +96,13 @@ function ConteudoLista() {
   useEffect(() => {
     void carregar()
   }, [carregar])
+
+  useEffect(() => {
+    clienteHttp
+      .get<{ operadores: { id: string; name: string }[] }>('/requisicoes/operadores')
+      .then(({ data }) => setOperadores(data.operadores ?? []))
+      .catch(() => setOperadores([]))
+  }, [])
 
   const cards = [
     { chave: '_total', rotulo: 'Total', valor: resumo._total ?? total },
@@ -104,26 +116,26 @@ function ConteudoLista() {
   return (
     <div className="space-y-4">
       <TituloPagina
-        subtitulo="Painel do depósito: acompanhe todas as ordens, crie tarefa manual e mude a prioridade. O operador recebe o trabalho pela tela Minha missão."
+        subtitulo="O sistema entrega cada tarefa a uma pessoa. Aqui dá para acompanhar, passar para outra ou mudar a urgência."
         aoLadoDoTitulo={
           podeCriar ? (
             <BotaoPrimario asChild>
               <Link href="/requisicoes/nova">
                 <Plus className="mr-1 size-4" />
-                Nova requisição
+                Criar tarefa de estoque
               </Link>
             </BotaoPrimario>
           ) : undefined
         }
       >
-        Requisições
+        Todas as tarefas
       </TituloPagina>
 
-      <p className="text-sm">
-        <Link href="/separacao/missao" className="font-medium text-primary underline">
-          Vai executar uma tarefa? Abra a Minha missão
-        </Link>
-      </p>
+      {mensagem ? (
+        <p role="status" className="rounded-md border-2 border-emerald-600 bg-emerald-600/10 px-3 py-2 text-sm font-medium">
+          {mensagem}
+        </p>
+      ) : null}
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
         {cards.map((c) => (
@@ -135,8 +147,8 @@ function ConteudoLista() {
       </div>
 
       <CardPadrao
-        titulo="Ordens do depósito"
-        descricao="Prioridade crítica primeiro. Para passar uma tarefa na frente, abra a ordem e mude a prioridade para Crítica: o sistema entrega antes e, sem ninguém livre, pede a interrupção (Configurações › Logística › Distribuição do trabalho)."
+        titulo="Tarefas do depósito"
+        descricao="A mais urgente vem primeiro. A tarefa crítica passa na frente e, sem ninguém livre, o sistema pede a interrupção do trabalho de alguém."
       >
         <div className="mb-4 flex flex-wrap items-end gap-3">
           <div className="min-w-[12rem] flex-1">
@@ -154,9 +166,11 @@ function ConteudoLista() {
             aoMudar={filtrar(setTipo)}
             opcoes={[
               { value: '', label: 'Todos' },
+              { value: 'separacao', label: ROTULO_TIPO_OPERACAO.separacao },
               ...OPCOES_TIPO_OPERACAO,
               { value: 'contagem_entrada', label: ROTULO_TIPO_OPERACAO.contagem_entrada },
               { value: 'armazenagem', label: ROTULO_TIPO_OPERACAO.armazenagem },
+              { value: 'limpeza', label: ROTULO_TIPO_OPERACAO.limpeza },
             ]}
           />
           <SelectPadrao
@@ -179,7 +193,7 @@ function ConteudoLista() {
               aria-pressed={fila === 'todas'}
               onClick={() => filtrar(setFila)('todas')}
             >
-              Todas as ordens
+              Todas
             </Button>
             <Button
               type="button"
@@ -202,7 +216,7 @@ function ConteudoLista() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[52rem] text-sm">
+            <table className="w-full min-w-[60rem] text-sm">
               <thead>
                 <tr className="border-b border-border text-left text-muted-foreground">
                   <th className="px-2 py-2">Nº</th>
@@ -213,15 +227,16 @@ function ConteudoLista() {
                   <th className="px-2 py-2">Qtd</th>
                   <th className="px-2 py-2">Responsável</th>
                   <th className="px-2 py-2">Status</th>
+                  <th className="px-2 py-2">Ação</th>
                 </tr>
               </thead>
               <tbody>
                 {carregando ? (
-                  <LinhasSkeletonTabela linhas={5} colunas={8} />
+                  <LinhasSkeletonTabela linhas={5} colunas={9} />
                 ) : itens.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-2 py-8 text-center text-muted-foreground">
-                      Nenhuma requisição nesta fila.
+                    <td colSpan={9} className="px-2 py-8 text-center text-muted-foreground">
+                      Nenhuma tarefa aqui agora.
                     </td>
                   </tr>
                 ) : (
@@ -246,6 +261,13 @@ function ConteudoLista() {
                       <td className="px-2 py-2">
                         <BadgeStatusRequisicao status={item.status} />
                       </td>
+                      <td className="px-2 py-2">
+                        {podeMudar && !['concluida', 'cancelada'].includes(item.status) ? (
+                          <Button type="button" size="sm" variant="outline" aria-label={`Passar ou mudar a urgência da tarefa ${item.numero}`} onClick={() => setMudando(item)}>
+                            Passar ou mudar urgência
+                          </Button>
+                        ) : null}
+                      </td>
                     </tr>
                   ))
                 )}
@@ -255,6 +277,19 @@ function ConteudoLista() {
           </div>
         )}
       </CardPadrao>
+      {mudando ? (
+        <ModalMudarTarefa
+          key={mudando.id}
+          item={mudando}
+          operadores={operadores}
+          aoFechar={() => setMudando(null)}
+          aoSalvar={(texto) => {
+            setMudando(null)
+            setMensagem(texto)
+            void carregar()
+          }}
+        />
+      ) : null}
     </div>
   )
 }

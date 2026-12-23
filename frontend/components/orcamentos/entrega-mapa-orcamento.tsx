@@ -187,9 +187,9 @@ export function EntregaMapaOrcamento({
   const semCapacidade = veiculo ? faltaCapacidade(veiculo, quantidade, pesoKg) : ''
   const ehSugestao = !!sugestao && sugestao.veiculo.id === veiculoId && sugestao.quantidade === quantidade
   const faltaConfig = Object.keys(validarConfigFrete(config)).length
-    ? 'Preencha os custos em Configurações › Logística › Frete.'
+    ? 'Preencha os custos em Configurações › Logística › Veículos e frete.'
     : !config.origem
-      ? 'Marque o ponto de saída dos veículos em Configurações › Logística › Frete.'
+      ? 'Marque o ponto de saída dos veículos em Configurações › Logística › Veículos e frete.'
       : ''
   const faltaVeiculo = pendenciaVeiculo(veiculo)
 

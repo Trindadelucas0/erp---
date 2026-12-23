@@ -128,7 +128,7 @@ export function ImportarLinhasDf({ config, aoMudar }: { config: ConfigValeTransp
       <p className="text-xs text-muted-foreground">
         {config.localEmpresa
           ? `Usando o local salvo aqui: ${coordenadas(config.localEmpresa)}.`
-          : 'Sem local salvo aqui: usa o ponto de saída do frete (Configurações › Logística › Frete).'}{' '}
+          : 'Sem local salvo aqui: usa o ponto de saída do frete (Configurações › Logística › Veículos e frete).'}{' '}
         No Google Maps, clique com o botão direito no local e clique nos números para copiar.
       </p>
 

@@ -127,6 +127,8 @@ export type DevolucaoVenda = {
   /** Requisições de guardar geradas na baixa. */
   requisicoesGuardar?: number[]
   motivoCancelamento?: string | null
+  /** A entrega voltou com estes itens antes da baixa: o estoque já entrou de volta. */
+  estoqueJaVoltou?: boolean
   /** Histórico: solicitação, bipagens, conferências, baixa, guarda. */
   log?: EventoDevolucao[]
   pedidoId: string

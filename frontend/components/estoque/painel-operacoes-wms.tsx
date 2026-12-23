@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Logística › Saldo por endereço — painel de operações do WMS:
+ * Operações do WMS, usadas por partes em Onde está, Endereços, Inventário, Indicadores e nos parâmetros:
  *  - indicadores (acurácia do inventário, ocupação, sem endereço, guarda, entregas no prazo);
  *  - reposição preventiva (cria as reposições que faltam);
  *  - inventário cíclico por curva ABC (prazos por classe e geração das contagens às cegas);
@@ -31,7 +31,11 @@ const CAMPOS_CICLICO: { campo: keyof ParametrosCiclico; rotulo: string; ajuda: s
 ]
 
 const pct = (v: number | null) => (v == null ? 'sem dados' : `${v.toLocaleString('pt-BR')}%`)
-export function PainelOperacoesWms({ podeGravar, aoMudar }: { podeGravar: boolean; aoMudar: () => void }) {
+export type ParteWms = 'indicadores' | 'reposicao' | 'etiquetas' | 'caminho' | 'prazos' | 'plano'
+
+export function PainelOperacoesWms({ partes, podeGravar, aoMudar }: { partes: readonly ParteWms[]; podeGravar: boolean; aoMudar?: () => void }) {
+  const lista = partes.join(',')
+  const mostra = (p: ParteWms) => partes.includes(p)
   const [indicadores, setIndicadores] = useState<IndicadoresWms | null>(null)
   const [parametros, setParametros] = useState<Record<keyof ParametrosCiclico, string>>({ diasA: '', diasB: '', diasC: '', porVez: '' })
   const [plano, setPlano] = useState<LinhaCiclico[]>([])
@@ -48,28 +52,33 @@ export function PainelOperacoesWms({ podeGravar, aoMudar }: { podeGravar: boolea
   const [copias, setCopias] = useState('1')
 
   const carregar = useCallback(async () => {
+    const usa = (...ps: ParteWms[]) => ps.some((p) => lista.split(',').includes(p))
     try {
       const [i, c, e, rota] = await Promise.all([
-        clienteHttp.get<{ indicadores: IndicadoresWms }>('/estoque-enderecos/indicadores'),
-        clienteHttp.get<{ parametros: ParametrosCiclico; plano: LinhaCiclico[]; resumo: { enderecos: number; vencidos: number; emContagem: number } }>(
+        usa('indicadores') ? clienteHttp.get<{ indicadores: IndicadoresWms }>('/estoque-enderecos/indicadores') : null,
+        usa('prazos', 'plano') ? clienteHttp.get<{ parametros: ParametrosCiclico; plano: LinhaCiclico[]; resumo: { enderecos: number; vencidos: number; emContagem: number } }>(
           '/estoque-enderecos/inventario-ciclico'
-        ),
-        clienteHttp.get<{ enderecos: string[]; produtos: ProdutoEtiqueta[] }>('/estoque-enderecos/etiquetas'),
-        clienteHttp.get<Caminho>('/estoque-enderecos/caminho'),
+        ) : null,
+        usa('etiquetas') ? clienteHttp.get<{ enderecos: string[]; produtos: ProdutoEtiqueta[] }>('/estoque-enderecos/etiquetas') : null,
+        usa('caminho') ? clienteHttp.get<Caminho>('/estoque-enderecos/caminho') : null,
       ])
-      setCaminho(rota.data)
-      setIndicadores(i.data.indicadores)
-      const p = c.data.parametros
-      setParametros({ diasA: String(p.diasA), diasB: String(p.diasB), diasC: String(p.diasC), porVez: String(p.porVez) })
-      setPlano(c.data.plano)
-      setResumo(c.data.resumo)
-      setEnderecos(e.data.enderecos)
-      setProdutos(e.data.produtos)
+      if (rota) setCaminho(rota.data)
+      if (i) setIndicadores(i.data.indicadores)
+      if (c) {
+        const p = c.data.parametros
+        setParametros({ diasA: String(p.diasA), diasB: String(p.diasB), diasC: String(p.diasC), porVez: String(p.porVez) })
+        setPlano(c.data.plano)
+        setResumo(c.data.resumo)
+      }
+      if (e) {
+        setEnderecos(e.data.enderecos)
+        setProdutos(e.data.produtos)
+      }
       setErro('')
     } catch (falha) {
       setErro(extrairMensagemApi(falha, 'Não foi possível carregar o painel do WMS.'))
     }
-  }, [])
+  }, [lista])
 
   useEffect(() => {
     void carregar()
@@ -82,7 +91,7 @@ export function PainelOperacoesWms({ podeGravar, aoMudar }: { podeGravar: boolea
       const texto = await acao()
       setAviso({ tipo: 'ok', texto })
       await carregar()
-      aoMudar()
+      aoMudar?.()
     } catch (falha) {
       setAviso({ tipo: 'erro', texto: extrairMensagemApi(falha, 'Não foi possível concluir a ação.') })
     } finally {
@@ -96,7 +105,7 @@ export function PainelOperacoesWms({ podeGravar, aoMudar }: { podeGravar: boolea
     void executar(async () => {
       const { data } = await clienteHttp.post<{ requisicoes: OrdemCriada[] }>('/estoque-enderecos/repor')
       return data.requisicoes.length
-        ? `${data.requisicoes.length} reposição(ões) criada(s): ${listar(data.requisicoes)}. Estão em Logística › Requisições.`
+        ? `${data.requisicoes.length} reposição(ões) criada(s): ${listar(data.requisicoes)}. Estão em Painel › Todas as tarefas.`
         : 'Nenhuma reposição necessária: os pickings cobrem o mínimo e os pedidos da fila.'
     })
   }
@@ -120,7 +129,7 @@ export function PainelOperacoesWms({ podeGravar, aoMudar }: { podeGravar: boolea
     void executar(async () => {
       const { data } = await clienteHttp.post<{ requisicoes: OrdemCriada[] }>('/estoque-enderecos/inventario-ciclico', {})
       return data.requisicoes.length
-        ? `${data.requisicoes.length} contagem(ns) às cegas criada(s): ${listar(data.requisicoes)}. Estão em Logística › Requisições.`
+        ? `${data.requisicoes.length} contagem(ns) às cegas criada(s): ${listar(data.requisicoes)}. Estão em Painel › Todas as tarefas.`
         : 'Nenhum endereço com contagem vencida sem ordem aberta.'
     })
   }
@@ -146,7 +155,7 @@ export function PainelOperacoesWms({ podeGravar, aoMudar }: { podeGravar: boolea
   function imprimirEnderecos() {
     abrirImpressao(
       enderecosFiltrados.slice(0, 500).map((codigo) => ({ codigo, titulo: 'ENDEREÇO', detalhe: '' })),
-      'Nenhum endereço com esse início. Cadastre em Endereços WMS.'
+      'Nenhum endereço com esse início. Cadastre em Estoque e endereços › Endereços.'
     )
   }
 
@@ -230,7 +239,8 @@ export function PainelOperacoesWms({ podeGravar, aoMudar }: { podeGravar: boolea
         </p>
       ) : null}
 
-      <section aria-labelledby="titulo-indicadores-wms" className="space-y-2">
+      {mostra('indicadores') ? (
+<section aria-labelledby="titulo-indicadores-wms" className="space-y-2">
         <h2 id="titulo-indicadores-wms" className="font-semibold">
           Indicadores do depósito
         </h2>
@@ -248,6 +258,7 @@ export function PainelOperacoesWms({ podeGravar, aoMudar }: { podeGravar: boolea
           ))}
         </dl>
       </section>
+) : null}
 
       {aviso ? (
         <p role={aviso.tipo === 'erro' ? 'alert' : 'status'} className={cn('text-sm', aviso.tipo === 'erro' ? 'text-destructive' : 'text-emerald-700')}>
@@ -255,8 +266,9 @@ export function PainelOperacoesWms({ podeGravar, aoMudar }: { podeGravar: boolea
         </p>
       ) : null}
 
-      <div className="grid items-start gap-4 lg:grid-cols-2">
-        <section aria-labelledby="titulo-reposicao" className="space-y-2 rounded-lg border-2 border-border bg-card p-4">
+      <div className={cn('grid items-start gap-4 lg:grid-cols-2', !mostra('reposicao') && !mostra('etiquetas') && 'hidden')}>
+        {mostra('reposicao') ? (
+<section aria-labelledby="titulo-reposicao" className="space-y-2 rounded-lg border-2 border-border bg-card p-4">
           <h2 id="titulo-reposicao" className="font-semibold">
             Reposição do picking
           </h2>
@@ -268,8 +280,10 @@ export function PainelOperacoesWms({ podeGravar, aoMudar }: { podeGravar: boolea
             Criar reposições que faltam
           </Button>
         </section>
+) : null}
 
-        <section aria-labelledby="titulo-etiquetas" className="space-y-3 rounded-lg border-2 border-border bg-card p-4">
+        {mostra('etiquetas') ? (
+<section aria-labelledby="titulo-etiquetas" className="space-y-3 rounded-lg border-2 border-border bg-card p-4">
           <h2 id="titulo-etiquetas" className="font-semibold">
             Etiquetas com código de barras
           </h2>
@@ -325,14 +339,16 @@ export function PainelOperacoesWms({ podeGravar, aoMudar }: { podeGravar: boolea
             </p>
           ) : null}
         </section>
+) : null}
       </div>
 
-      <section aria-labelledby="titulo-caminho" className="space-y-2 rounded-lg border-2 border-border bg-card p-4">
+      {mostra('caminho') ? (
+<section aria-labelledby="titulo-caminho" className="space-y-2 rounded-lg border-2 border-border bg-card p-4">
         <h2 id="titulo-caminho" className="font-semibold">
           Caminho da separação
         </h2>
         <p className="text-sm text-muted-foreground">
-          A missão de separação segue a ordem dos endereços em Cadastro de endereços (arraste as ruas e os prédios para a ordem em
+          A missão de separação segue a ordem dos endereços em Estoque e endereços › Endereços (arraste as ruas e os prédios para a ordem em
           que a pessoa anda). Em serpentina, as ruas alternam o sentido: sobe uma, desce a outra, sem voltar vazio.
         </p>
         <div className="flex items-center gap-2">
@@ -358,18 +374,16 @@ export function PainelOperacoesWms({ podeGravar, aoMudar }: { podeGravar: boolea
           <p className="text-sm text-muted-foreground">Nenhum endereço cadastrado ainda.</p>
         )}
       </section>
+) : null}
 
-      <section aria-labelledby="titulo-ciclico" className="space-y-3 rounded-lg border-2 border-border bg-card p-4">
-        <div>
-          <h2 id="titulo-ciclico" className="font-semibold">
-            Inventário cíclico (curva ABC)
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Cada endereço é contado de tempos em tempos, conforme o giro do produto. A contagem é às cegas: quem conta não vê o
-            saldo do sistema.
-            {resumo ? ` ${resumo.enderecos} endereço(s) com saldo · ${resumo.vencidos} vencido(s) · ${resumo.emContagem} em contagem.` : ''}
-          </p>
-        </div>
+      {mostra('prazos') ? (
+        <section aria-labelledby="titulo-prazos-contagem" className="space-y-3 rounded-lg border-2 border-border bg-card p-4">
+          <div>
+            <h2 id="titulo-prazos-contagem" className="font-semibold">
+              De quanto em quanto tempo contar cada endereço
+            </h2>
+            <p className="text-sm text-muted-foreground">O prazo segue o giro do produto (curva ABC, pelo valor que saiu em 90 dias).</p>
+          </div>
         <form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:items-end" onSubmit={salvarParametros}>
           {CAMPOS_CICLICO.map(({ campo, rotulo, ajuda }) => (
             <div key={campo} className="space-y-1">
@@ -395,11 +409,28 @@ export function PainelOperacoesWms({ podeGravar, aoMudar }: { podeGravar: boolea
             <Button type="submit" variant="outline" disabled={ocupado || !podeGravar}>
               Salvar prazos
             </Button>
-            <Button type="button" disabled={ocupado || !podeGravar} onClick={gerarContagens}>
-              Gerar contagens dos endereços vencidos
-            </Button>
           </div>
         </form>
+        </section>
+      ) : null}
+
+      {mostra('plano') ? (
+        <section aria-labelledby="titulo-ciclico" className="space-y-3 rounded-lg border-2 border-border bg-card p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 id="titulo-ciclico" className="font-semibold">
+                Contagens por giro
+              </h2>
+              {resumo ? (
+                <p className="text-sm text-muted-foreground">
+                  {resumo.enderecos} endereço(s) com saldo, {resumo.vencidos} vencido(s), {resumo.emContagem} em contagem.
+                </p>
+              ) : null}
+            </div>
+            <Button type="button" disabled={ocupado || !podeGravar} onClick={gerarContagens}>
+              Gerar agora as contagens vencidas
+            </Button>
+          </div>
         {plano.length ? (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[44rem] text-sm">
@@ -442,7 +473,8 @@ export function PainelOperacoesWms({ podeGravar, aoMudar }: { podeGravar: boolea
         ) : (
           <p className="text-sm text-muted-foreground">Nenhum endereço com saldo lançado ainda.</p>
         )}
-      </section>
+        </section>
+      ) : null}
     </div>
   )
 }

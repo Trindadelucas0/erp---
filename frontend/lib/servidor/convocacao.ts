@@ -27,13 +27,15 @@ import {
   notasAguardandoContagem,
   porNaFilaDaContagem,
 } from '@/lib/servidor/entrada-notas'
+import { atualizarChamadas, ocupadosComChamada } from '@/lib/servidor/chamadas-logistica'
 import { faltaDestino } from '@/lib/servidor/estoque-enderecos'
 import { atividadesDaPessoa, podeContarEntrada } from '@/lib/servidor/funcoes-logistica'
 import { ErroLogistica, eventoRequisicao, situacaoDosColaboradores } from '@/lib/servidor/logistica'
 import {
+  conferenciaParada,
   devolverMissaoSemRecusa,
+  entraNaChamada,
   entregarMissao,
-  estaPresente,
   manterMissoes,
   metasDe,
   missaoNaFilaDesde,
@@ -41,6 +43,7 @@ import {
   recusouHaPouco,
   temSinalRecente,
 } from '@/lib/servidor/missoes-separacao'
+import { distribuirTarefasLivres, ocupadosComTarefaLivre } from '@/lib/servidor/tarefas-livres'
 
 type Resposta = { corpo: unknown; status?: number }
 
@@ -135,10 +138,15 @@ type Pessoa = { id: string; nome: string }
 /** O trabalho que a pessoa está fazendo agora (o que uma interrupção pausaria). */
 type TrabalhoAtual = { atividade: AtividadeLogistica; prioridade: number; descricao: string; missao?: MissaoRegistro; requisicao?: Registro; contando?: boolean }
 
-function trabalhoAtualDe(banco: Banco, pessoaId: string): TrabalhoAtual | null {
+const conferindo = (banco: Banco, pessoaId: string, agora: Date) =>
+  missoes(banco).find((m) => m.status === 'concluida' && m.conferencia?.status === 'em_andamento' && m.conferencia.conferenteId === pessoaId && !conferenciaParada(m, agora))
+
+export function trabalhoAtualDe(banco: Banco, pessoaId: string, agora = new Date()): TrabalhoAtual | null {
   const m = missoes(banco).find((x) => x.responsavelId === pessoaId && (x.status === 'em_execucao' || x.status === 'convocada'))
   if (m) return { atividade: 'separacao', prioridade: Number(m.prioridade) || 3, descricao: `missão de separação nº ${m.numero}`, missao: m }
   if (contagemAbertaDe(banco, pessoaId)) return { atividade: 'contagem_entrada', prioridade: 3, descricao: 'contagem de entrada', contando: true }
+  const conferida = conferindo(banco, pessoaId, agora)
+  if (conferida) return { atividade: 'conferencia', prioridade: 3, descricao: `conferência da separação nº ${conferida.numero}`, contando: true }
   const r = colecao(banco, 'requisicoes').find(
     (x) => x.responsavelId === pessoaId && ATIVIDADES_DO_DEPOSITO.includes(String(x.tipoOperacao) as AtividadeLogistica) && ['em_execucao', 'atribuida'].includes(String(x.status))
   )
@@ -248,7 +256,7 @@ export function atenderInterrupcao(banco: Banco, usuario: Registro, agora = new 
   }
   const motivo = `Tarefa crítica: ${t.descricao}`
   const atual = trabalhoAtualDe(banco, pessoa.id)
-  if (atual?.contando) throw new ErroLogistica('Termine a contagem de entrada antes de atender a tarefa crítica.', 409)
+  if (atual?.contando) throw new ErroLogistica(`Termine a ${atual.descricao} antes de atender a tarefa crítica.`, 409)
   if (atual?.missao) {
     if (atual.missao.status === 'convocada') devolverMissaoSemRecusa(banco, atual.missao, motivo, agora)
     else pausarMissaoPeloSistema(banco, atual.missao, motivo, pedido.id as string, agora)
@@ -279,13 +287,16 @@ export function atenderInterrupcao(banco: Banco, usuario: Registro, agora = new 
 export function convocarEquipe(banco: Banco, agora = new Date()): { missoes: number; contagens: number } {
   const t0 = agora.getTime()
   manterMissoes(banco, agora)
+  atualizarChamadas(banco, agora)
   const regras = regrasConvocacaoDe(banco)
   const fila = filaDeTrabalho(banco, agora)
   const comMissao = new Set(missoes(banco).filter((m) => MISSAO_COM_OPERADOR.includes(m.status)).map((m) => String(m.responsavelId ?? '')))
   const noTurno = situacaoDosColaboradores(banco, ATIVIDADES_DO_COLETOR).filter((c) => c.noTurno)
-  const presentes = noTurno.filter((c) => estaPresente(c.id, t0))
+  const presentes = noTurno.filter((c) => entraNaChamada(banco, c.id, agora))
+  const emChamada = ocupadosComChamada(banco)
+  const emTarefaLivre = ocupadosComTarefaLivre(banco)
   const livres = presentes
-    .filter((c) => c.livre && !comMissao.has(c.id) && !contagemAbertaDe(banco, c.id))
+    .filter((c) => c.livre && !comMissao.has(c.id) && !contagemAbertaDe(banco, c.id) && !emChamada.has(c.id) && !emTarefaLivre.has(c.id) && !conferindo(banco, c.id, agora))
     .sort((a, b) => ultimoTermino(banco, a.id).localeCompare(ultimoTermino(banco, b.id)))
   const semTrabalho = new Set(livres.map((c) => c.id))
   // Nota convocada e não começada: se a pessoa saiu do coletor ou pegou outro trabalho, volta à fila.
@@ -317,6 +328,23 @@ export function convocarEquipe(banco: Banco, agora = new Date()): { missoes: num
   }
   const sobrou = fila.filter((t) => !tomados.has(t) && !(t.missao && absorvidas.has(t.missao.id)))
   pedirInterrupcoes(banco, sobrou, noTurno.filter((c) => temSinalRecente(c.id, t0)), semTrabalho, regras, agora)
+
+  // Sem trabalho operacional para ninguém: hora das tarefas livres.
+  const temOferta = (id: string) => candidatosDe(banco, id, sobrou, regras, agora).length > 0
+  const parados = livres.filter((c) => semTrabalho.has(c.id) && !temOferta(c.id))
+  const semNada = new Set(parados.map((c) => c.id))
+  const comNota = new Set(fila.map((t) => t.nota?.contagemResponsavelId).filter(Boolean))
+  const trabalhando = noTurno.filter((c) => trabalhoAtualDe(banco, c.id, agora) || emChamada.has(c.id) || comNota.has(c.id) || (semTrabalho.has(c.id) && !semNada.has(c.id)))
+  distribuirTarefasLivres(
+    banco,
+    {
+      livres: parados,
+      ocupados: new Set(trabalhando.map((c) => c.id)),
+      todosLivres: !trabalhando.length,
+      filaVazia: !noTurno.some((c) => temOferta(c.id)),
+    },
+    agora
+  )
   return { missoes: nMissoes, contagens: nContagens }
 }
 

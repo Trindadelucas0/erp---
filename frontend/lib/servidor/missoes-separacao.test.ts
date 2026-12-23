@@ -66,7 +66,7 @@ describe('Missões de separação (convocação ativa)', () => {
     marcarPresenca('f1', T0.getTime())
     expect(convocarEquipe(b, T0).missoes).toBe(1)
     const m = missoesDe(b)[0]
-    expect(m).toMatchObject({ status: 'convocada', responsavelId: 'f1', prazoAceiteEm: mais(90).toISOString() })
+    expect(m).toMatchObject({ status: 'convocada', responsavelId: 'f1', prazoAceiteEm: mais(60).toISOString() })
     expect((b.requisicoes as Registro[]).every((r) => r.status === 'atribuida' && r.responsavelId === 'f1')).toBe(true)
   })
 

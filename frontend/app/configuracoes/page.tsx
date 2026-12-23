@@ -1,6 +1,7 @@
 'use client'
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
 import { clienteHttp } from '@/services/api'
@@ -9,7 +10,7 @@ import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { useAtalhos } from '@/components/compartilhado/provedor-de-atalhos'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
 import { usePermissao } from '@/hooks/use-permissao'
-import { usuarioTemAbaConfig } from '@/lib/filtrar-abas-pagina'
+import { abreParametrosDaLogistica, usuarioTemAbaConfig } from '@/lib/filtrar-abas-pagina'
 import { PortaoAssinaturaComSenha } from '@/components/compartilhado/portao-assinatura-com-senha'
 import { PainelConfiguracaoZapsign } from '@/components/assinatura-zapsign/painel-configuracao-zapsign'
 import { ListaDocumentosZapsign } from '@/components/assinatura-zapsign/lista-documentos-zapsign'
@@ -29,6 +30,11 @@ import { PainelCompras, type SecaoCompras } from '@/components/configuracoes/pai
 import { PainelTiposVeiculo } from '@/components/configuracoes/painel-tipos-veiculo'
 import { PainelFrete } from '@/components/configuracoes/painel-frete'
 import { PainelDistribuicaoTrabalho } from '@/components/configuracoes/painel-distribuicao-trabalho'
+import { PainelParametrosLogistica } from '@/components/configuracoes/painel-parametros-logistica'
+import { PainelMetasSeparacao } from '@/components/configuracoes/painel-metas-separacao'
+import { PainelVeiculos } from '@/components/configuracoes/painel-veiculos'
+import { PainelAparelhos } from '@/components/configuracoes/painel-aparelhos'
+import { PainelOperacoesWms } from '@/components/estoque/painel-operacoes-wms'
 import { ConteudoDaPaginaCfops } from '@/app/cfops/conteudo-pagina-cfops'
 import { ConteudoDaPaginaPlanosFinanceiros } from '@/app/planos-financeiros/conteudo-pagina-planos-financeiros'
 import { ConteudoContas } from '@/app/contas/conteudo-contas'
@@ -63,7 +69,7 @@ type SecaoGeral = 'atalhos'
 type SecaoFiscal = 'cfop' | 'regras' | 'ncm'
 type SecaoIntegracoes = 'assinatura' | 'buscador' | 'boleto' | 'tef' | 'linkcartao' | 'claude' | 'homologacao'
 type SecaoFinanceiro = 'planos' | 'recorrencia' | 'adquirentes' | 'cartoes' | 'condicoes' | 'contas'
-type SecaoLogistica = 'unidades' | 'veiculos' | 'frete' | 'funcoes'
+type SecaoLogistica = 'pedidos' | 'recebimento' | 'separacao' | 'funcoes' | 'inventario' | 'veiculos' | 'aparelhos' | 'unidades'
 // A comissão de vendas fica em Pessoas › Salários › aba "Comissão de vendas" (cadastro único).
 type SecaoVendas = 'parametrizacao' | 'metas' | 'promocoes' | 'parametros'
 
@@ -115,10 +121,14 @@ const ABAS_INTEGRACOES = [
 ]
 
 const ABAS_LOGISTICA = [
+  { id: 'pedidos', rotulo: 'Pedidos e entregas' },
+  { id: 'recebimento', rotulo: 'Recebimento e guarda' },
+  { id: 'separacao', rotulo: 'Separação e conferência' },
+  { id: 'funcoes', rotulo: 'Quem o sistema chama' },
+  { id: 'inventario', rotulo: 'Estoque e inventário' },
+  { id: 'veiculos', rotulo: 'Veículos e frete' },
+  { id: 'aparelhos', rotulo: 'Aparelhos' },
   { id: 'unidades', rotulo: 'Unidades de medida' },
-  { id: 'veiculos', rotulo: 'Tipos de Veículos' },
-  { id: 'frete', rotulo: 'Frete' },
-  { id: 'funcoes', rotulo: 'Distribuição do trabalho' },
 ]
 
 function SecaoAssinaturaDigital() {
@@ -436,9 +446,9 @@ function ConteudoDaPaginaDeConfiguracoes() {
   const podeFrete =
     temAcessoConfiguracoes &&
     (ehAdmin || podeConfig) && usuarioTemAbaConfig(perfil, 'logistica:frete')
-  const podeFuncoesLogistica =
-    temAcessoConfiguracoes &&
-    (ehAdmin || podeConfig) && usuarioTemAbaConfig(perfil, 'logistica:funcoes')
+  const podeFuncoesLogistica = abreParametrosDaLogistica(perfil)
+  const [versaoTipos, setVersaoTipos] = useState(0)
+  const temTela = (chave: string) => ehAdmin || !!perfil?.paginasPermitidas.some((p) => p.chave === chave)
   const podeLogistica = podeUnidades || podeTiposVeiculo || podeFrete || podeFuncoesLogistica
   const podeFinanceiroConfiguracoes =
     temAcessoConfiguracoes && (ehAdmin || podeFinanceiro) &&
@@ -584,21 +594,15 @@ function ConteudoDaPaginaDeConfiguracoes() {
   const secoesLogistica = useMemo(() => {
     return ABAS_LOGISTICA.filter((s) => {
       if (s.id === 'unidades') return podeUnidades
-      if (s.id === 'veiculos') return podeTiposVeiculo
-      if (s.id === 'frete') return podeFrete
-      if (s.id === 'funcoes') return podeFuncoesLogistica
-      return false
+      if (s.id === 'veiculos') return podeTiposVeiculo || podeFrete
+      return podeFuncoesLogistica
     })
   }, [podeUnidades, podeTiposVeiculo, podeFrete, podeFuncoesLogistica])
 
   const secaoLogistica: SecaoLogistica = useMemo(() => {
-    if (
-      abaAtiva === 'logistica' &&
-      secaoParam &&
-      secoesLogistica.some((s) => s.id === secaoParam)
-    ) {
-      return secaoParam as SecaoLogistica
-    }
+    // Endereço antigo: o frete agora fica junto com os veículos.
+    const pedida = secaoParam === 'frete' ? 'veiculos' : secaoParam
+    if (abaAtiva === 'logistica' && pedida && secoesLogistica.some((s) => s.id === pedida)) return pedida as SecaoLogistica
     return (secoesLogistica[0]?.id as SecaoLogistica) ?? 'unidades'
   }, [abaAtiva, secaoParam, secoesLogistica])
 
@@ -719,13 +723,50 @@ function ConteudoDaPaginaDeConfiguracoes() {
             />
           )}
           {secaoLogistica === 'unidades' && podeUnidades && <PainelUnidadesMedida />}
-          {secaoLogistica === 'veiculos' && podeTiposVeiculo && (
-            <PainelTiposVeiculo podeAlterar={podeTiposVeiculo} />
+          {secaoLogistica === 'veiculos' && (podeTiposVeiculo || podeFrete) && (
+            <>
+              {podeTiposVeiculo && <PainelVeiculos podeAlterar={ehAdmin || podeEditarConfiguracoes} versao={versaoTipos} />}
+              {podeTiposVeiculo && <PainelTiposVeiculo podeAlterar={podeTiposVeiculo} aoMudar={() => setVersaoTipos((v) => v + 1)} />}
+              {podeFrete && <PainelFrete podeAlterar={podeFrete} />}
+            </>
           )}
-          {secaoLogistica === 'frete' && podeFrete && <PainelFrete podeAlterar={podeFrete} />}
+          {secaoLogistica === 'pedidos' && podeFuncoesLogistica && (
+            <>
+              <PainelParametrosLogistica key="pedidos" secao="pedidos" podeAlterar={ehAdmin || podeEditarConfiguracoes} />
+              <p className="text-sm">
+                O prazo para o cliente retirar fica em{' '}
+                {podeParametrosVendas ? (
+                  <Link href="/configuracoes?aba=vendas&secao=parametros" className="font-medium text-primary underline">
+                    Vendas › Parâmetros de vendas
+                  </Link>
+                ) : (
+                  'Vendas › Parâmetros de vendas'
+                )}
+                .
+              </p>
+            </>
+          )}
+          {secaoLogistica === 'recebimento' && podeFuncoesLogistica && <PainelParametrosLogistica key="recebimento" secao="recebimento" podeAlterar={ehAdmin || podeEditarConfiguracoes} />}
+          {secaoLogistica === 'separacao' && podeFuncoesLogistica && (
+            <>
+              {temTela('indicadores-separacao') ? <PainelMetasSeparacao podeAlterar={ehAdmin || podeEditarConfiguracoes} /> : <p className="text-sm text-muted-foreground">As metas da separação aparecem para quem tem a tela Painel da logística no cargo.</p>}
+              {temTela('saldos-endereco') && <PainelOperacoesWms partes={['caminho']} podeGravar={ehAdmin || podeEditarConfiguracoes} />}
+            </>
+          )}
           {secaoLogistica === 'funcoes' && podeFuncoesLogistica && (
-            <PainelDistribuicaoTrabalho podeAlterar={ehAdmin || podeEditarConfiguracoes} />
+            <>
+              <PainelParametrosLogistica key="chamada" secao="chamada" podeAlterar={ehAdmin || podeEditarConfiguracoes} />
+              <PainelParametrosLogistica key="livres" secao="livres" podeAlterar={ehAdmin || podeEditarConfiguracoes} />
+              <PainelDistribuicaoTrabalho podeAlterar={ehAdmin || podeEditarConfiguracoes} />
+            </>
           )}
+          {secaoLogistica === 'inventario' && podeFuncoesLogistica && (
+            <>
+              <PainelParametrosLogistica key="contagens" secao="contagens" podeAlterar={ehAdmin || podeEditarConfiguracoes} />
+              {temTela('saldos-endereco') && <PainelOperacoesWms partes={['prazos']} podeGravar={ehAdmin || podeEditarConfiguracoes} />}
+            </>
+          )}
+          {secaoLogistica === 'aparelhos' && podeFuncoesLogistica && <PainelAparelhos />}
         </div>
       )}
 

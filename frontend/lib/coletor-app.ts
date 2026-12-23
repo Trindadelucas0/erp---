@@ -137,6 +137,8 @@ const PREFIXOS_DO_COLETOR = [
   '/estrutura-wms',
   '/saldos-endereco',
   '/entregas',
+  '/minhas-entregas',
+  '/painel-logistica',
   '/totem-retirada',
   '/confirmar-devolucao',
 ] as const

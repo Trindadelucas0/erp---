@@ -166,7 +166,7 @@ export function sugerirEnderecoGuarda(banco: Banco, produto: Registro, quantidad
     endereco: null,
     cabe: null,
     regra: 'nenhum',
-    motivo: `Não há endereço livre para ${quantidade} de ${produto.nomeVenda ?? 'produto'}: cadastre endereços em Endereços WMS ou escolha o destino na ordem.`,
+    motivo: `Não há endereço livre para ${quantidade} de ${produto.nomeVenda ?? 'produto'}: cadastre endereços em Estoque e endereços ou escolha o destino na ordem.`,
   }
 }
 
@@ -223,7 +223,7 @@ export function gerarGuarda(banco: Banco, produto: Registro, quantidade: number,
 
 export type ClasseAbc = 'A' | 'B' | 'C'
 export type ParametrosCiclico = { diasA: number; diasB: number; diasC: number; porVez: number }
-export const CICLICO_PADRAO: ParametrosCiclico = { diasA: 30, diasB: 90, diasC: 180, porVez: 10 }
+export const CICLICO_PADRAO: ParametrosCiclico = { diasA: 30, diasB: 60, diasC: 90, porVez: 10 }
 const JANELA_ABC_DIAS = 90
 
 export function parametrosCiclico(banco: Banco): ParametrosCiclico {
@@ -249,7 +249,8 @@ export function curvaAbc(banco: Banco, agora = new Date()): Map<string, ClasseAb
   const valor = new Map<string, number>()
   for (const m of colecao(banco, 'movimentosEstoque')) {
     if (m.tipoMovimento !== 'venda' || String(m.data ?? '') < desde) continue
-    const qtd = Math.abs(Number(m.quantidade) || 0)
+    // Saída é negativa; a entrega que voltou é positiva e desconta.
+    const qtd = -(Number(m.quantidade) || 0)
     // Sem custo cadastrado, a quantidade ainda ordena o giro.
     const custo = Number(m.precoCusto) > 0 ? Number(m.precoCusto) : 1
     valor.set(String(m.produtoId), (valor.get(String(m.produtoId)) ?? 0) + qtd * custo)
@@ -455,6 +456,15 @@ export function tratarOperacoesWms(
     if (informada > pendente + 1e-9) throw new ErroEndereco(`Só há ${pendente} sem endereço para guardar.`, 409)
     const criadas = gerarGuarda(banco, produto, informada, 'mercadoria sem endereço')
     return { corpo: { requisicoes: criadas.map(paraLista) }, status: 201 }
+  }
+
+  // Pedido do supervisor: a contagem é às cegas e o sistema chama quem conta.
+  if (rota === 'contar' && metodo === 'POST') {
+    const produto = colecao(banco, 'produtos').find((p) => p.id === corpo.produtoId)
+    const endereco = String(corpo.endereco ?? '').trim().toUpperCase()
+    if (!produto || !endereco) throw new ErroEndereco('Escolha o produto e o endereço.', 404)
+    if (!linhaDoProduto(banco, produto).enderecos.some((e) => normalizarCodigo(e.endereco) === normalizarCodigo(endereco))) throw new ErroEndereco(`O produto não está no endereço ${endereco}.`, 404)
+    return { corpo: { requisicao: paraLista(criarInventarioEndereco(banco, String(produto.id), endereco, 'Contagem pedida em Onde está.')) }, status: 201 }
   }
 
   if (rota === 'repor' && metodo === 'POST') {

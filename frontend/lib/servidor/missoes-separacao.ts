@@ -26,6 +26,7 @@ import {
   metaDaMissaoSeg,
   prioridadeEfetiva,
   tempoLiquidoSeg,
+  precisaConferir,
   validarMetas,
   type ConferenciaMissao,
   type MetasSeparacao,
@@ -33,7 +34,7 @@ import {
   type PedidoDaMissao,
   type StatusMissao,
 } from '@/lib/missoes-separacao'
-import { hojeLocal, lerCodigoProduto, normalizarCodigo } from '@/lib/logistica'
+import { estaNoTurno, hojeLocal, lerCodigoProduto, modalidadeDoPedido, normalizarCodigo } from '@/lib/logistica'
 import { LEITURAS_LEMBRADAS, LEITURAS_NA_TELA, codigosAceitosDoProduto } from '@/lib/missao-offline'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { acharPedidoDaLogistica, pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
@@ -52,6 +53,8 @@ import { atenderInterrupcao, convocarEquipe, interrupcaoPendenteDe, proximaTaref
 import { contagemConvocadaPara } from '@/lib/servidor/entrada-notas'
 import { bloquearAteContagem, criarInventarioEndereco, enderecoControlado, moverSaldo } from '@/lib/servidor/estoque-enderecos'
 import { itensQueSaem } from '@/lib/servidor/estoque'
+import { parametrosLogisticaDe } from '@/lib/servidor/parametros-logistica'
+import { minhaTarefaLivre } from '@/lib/servidor/tarefas-livres'
 import { numeroRecebido } from '@/lib/numero-brasileiro'
 
 type Resposta = { corpo: unknown; status?: number }
@@ -65,7 +68,32 @@ const presenca: Map<string, number> = ((globalThis as { __presencaSeparacao?: Ma
 /** Último contato do coletor de cada pessoa (mesmo depois de sair da presença). */
 const sinais: Map<string, number> = ((globalThis as { __sinaisSeparacao?: Map<string, number> }).__sinaisSeparacao ??= new Map())
 
+/** Quem tocou em "Ficar indisponível", com quantas batidas de ponto tinha: bater o ponto de novo desfaz. */
+const indisponiveis: Map<string, number> = ((globalThis as { __indisponiveisSeparacao?: Map<string, number> }).__indisponiveisSeparacao ??= new Map())
+
+function batidasDeHoje(banco: Banco, pessoaId: string, agora = new Date()): string[] {
+  const hoje = hojeLocal(agora)
+  const registro = colecao(banco, 'registrosPonto').find((r) => r.data === hoje && r.funcionarioId === pessoaId)
+  return Array.isArray(registro?.batidas) ? (registro.batidas as string[]) : []
+}
+
+export function ficouIndisponivel(banco: Banco, pessoaId: string): boolean {
+  const batidas = indisponiveis.get(pessoaId)
+  return batidas != null && batidas === batidasDeHoje(banco, pessoaId).length
+}
+
+/**
+ * A pessoa entra na chamada? Quem tocou em "Ficar disponível", ou (conforme o parâmetro) quem bateu o
+ * ponto e está com o sistema aberto: aí o sistema chama sem ela pedir.
+ */
+export function entraNaChamada(banco: Banco, pessoaId: string, agora = new Date()): boolean {
+  if (estaPresente(pessoaId, agora.getTime())) return true
+  if (parametrosLogisticaDe(banco).entradaNaChamada !== 'ponto' || !temSinalRecente(pessoaId, agora.getTime())) return false
+  return estaNoTurno(batidasDeHoje(banco, pessoaId, agora)) && !ficouIndisponivel(banco, pessoaId)
+}
+
 export function marcarPresenca(pessoaId: string, agora = Date.now()) {
+  indisponiveis.delete(pessoaId)
   presenca.set(pessoaId, agora)
   sinais.set(pessoaId, agora)
 }
@@ -298,12 +326,11 @@ function devolverAFila(banco: Banco, m: MissaoRegistro, motivo: string, automati
 }
 
 function convocar(banco: Banco, m: MissaoRegistro, pessoa: { id: string; nome: string }, agora: Date) {
-  const metas = metasDe(banco)
   m.status = 'convocada'
   m.responsavelId = pessoa.id
   m.responsavelNome = pessoa.nome
   m.convocadaEm = agoraIso(agora)
-  m.prazoAceiteEm = new Date(agora.getTime() + metas.prazoAceiteSeg * 1000).toISOString()
+  m.prazoAceiteEm = new Date(agora.getTime() + parametrosLogisticaDe(banco).prazoAceitarSeg * 1000).toISOString()
   m.updatedAt = m.convocadaEm
   for (const r of itensDa(banco, m)) {
     if (!['pendente', 'disponivel', 'atribuida'].includes(String(r.status))) continue
@@ -591,6 +618,13 @@ function lerArea(metas: MetasSeparacao, valor: unknown): string | null {
   return area || null
 }
 
+/** Começou a conferir e largou: outra pessoa pode assumir, do zero. */
+const CONFERENCIA_PARADA_MS = 30 * 60_000
+export function conferenciaParada(m: MissaoRegistro, agora: Date): boolean {
+  const c = m.conferencia
+  return m.status === 'concluida' && c?.status === 'em_andamento' && agora.getTime() - new Date(String(c.atualizadaEm ?? c.iniciadaEm)).getTime() > CONFERENCIA_PARADA_MS
+}
+
 function novaConferencia(): ConferenciaMissao {
   return { status: 'pendente', conferenteId: null, conferenteNome: null, iniciadaEm: null, finalizadaEm: null, contado: {}, divergencias: [], liberacao: null }
 }
@@ -792,7 +826,8 @@ function acaoDaMissao(banco: Banco, m: MissaoRegistro, acao: string, corpo: Reco
           caixa: pedidosDa(m).length > 1 ? p.letra : null,
         }
       }
-      if (metas.exigirConferencia) m.conferencia = novaConferencia()
+      const daMissao = pedidosDa(m).flatMap((p) => acharPedidoDaLogistica(banco, p.id) ?? [])
+      if (precisaConferir(metas, daMissao.map((p) => ({ entrega: modalidadeDoPedido(p.prazoEntrega) === 'entregar', total: Number(p.total) || 0 })))) m.conferencia = novaConferencia()
       else liberarPedidos(banco, m, usuario)
       const resumo = missaoParaTela(banco, m, agora)
       convocarEquipe(banco, agora)
@@ -999,12 +1034,15 @@ function acaoDaConferencia(banco: Banco, m: MissaoRegistro, acao: string, corpo:
   switch (acao) {
     case 'conferencia-iniciar': {
       if (exigirOutroConferente(banco, m, usuario)) c.conferidaPorQuemSeparou = { motivo: MOTIVO_CONFERE_SOZINHO, em: iso }
-      if (c.status === 'em_andamento' && !souConferente) throw new ErroLogistica(`${c.conferenteNome} já está conferindo.`, 409)
+      const assumiu = c.status === 'em_andamento' && !souConferente && conferenciaParada(m, agora)
+      if (assumiu) Object.assign(c, { contado: {}, iniciadaEm: iso })
+      else if (c.status === 'em_andamento' && !souConferente) throw new ErroLogistica(`${c.conferenteNome} já está conferindo.`, 409)
       if (!['pendente', 'em_andamento'].includes(c.status)) throw new ErroLogistica('Use "Recontar" para conferir de novo.', 409)
       c.status = 'em_andamento'
       c.conferenteId = String(usuario.id)
       c.conferenteNome = String(usuario.nome ?? '')
       c.iniciadaEm = c.iniciadaEm ?? iso
+      c.atualizadaEm = iso
       break
     }
     case 'conferencia-bipar': {
@@ -1028,6 +1066,7 @@ function acaoDaConferencia(banco: Banco, m: MissaoRegistro, acao: string, corpo:
         if (!Number.isFinite(vezes) || vezes <= 0) throw new ErroLogistica('Quantidade da leitura inválida.')
       }
       c.contado = { ...c.contado, [achado.produtoId]: arredQtd((c.contado[achado.produtoId] ?? 0) + achado.fator * vezes) }
+      c.atualizadaEm = iso
       break
     }
     case 'conferencia-finalizar': {
@@ -1050,6 +1089,7 @@ function acaoDaConferencia(banco: Banco, m: MissaoRegistro, acao: string, corpo:
       c.status = 'em_andamento'
       c.conferenteId = String(usuario.id)
       c.conferenteNome = String(usuario.nome ?? '')
+      c.atualizadaEm = iso
       c.contado = {}
       c.divergencias = []
       c.finalizadaEm = null
@@ -1150,7 +1190,8 @@ export function tratarMissoesSeparacao(
         missaoPausada: cedeu && minha ? { numero: minha.numero, motivo: minha.pausas.find((p) => !p.fim)?.motivo ?? null } : null,
         operador: !!euOperador,
         noTurno: euOperador?.noTurno ?? false,
-        disponivel: estaPresente(usuarioId, agora.getTime()),
+        disponivel: entraNaChamada(banco, usuarioId, agora),
+        tarefaLivre: minhaTarefaLivre(banco, usuarioId, agora),
         missao: m ? missaoParaTela(banco, m, agora) : null,
         fila: lista.filter((x) => x.status === 'aguardando').length,
         conferenciasPendentes: lista.filter((x) => x.status === 'concluida' && x.conferencia && ['pendente', 'divergente'].includes(x.conferencia.status) && x.responsavelId !== usuarioId).length,
@@ -1182,19 +1223,22 @@ export function tratarMissoesSeparacao(
       convocarEquipe(banco, agora)
     } else {
       tirarPresenca(usuarioId)
+      indisponiveis.set(usuarioId, batidasDeHoje(banco, usuarioId, agora).length)
       const m = minhaMissao(banco, usuarioId)
       if (m?.status === 'convocada') devolverAFila(banco, m, 'Ficou indisponível.', true, agora, usuario)
       convocarEquipe(banco, agora)
     }
     const m = minhaMissao(banco, usuarioId)
-    return { corpo: { disponivel: estaPresente(usuarioId, agora.getTime()), missao: m ? missaoParaTela(banco, m, agora) : null } }
+    return { corpo: { disponivel: entraNaChamada(banco, usuarioId, agora), missao: m ? missaoParaTela(banco, m, agora) : null } }
   }
 
   if (id === 'metas') {
     if (metodo === 'GET') return { corpo: { metas: metasParaTela(banco, podeSupervisionar) } }
     if (metodo !== 'PUT' && metodo !== 'PATCH') throw new ErroLogistica('Ação não suportada.', 405)
     if (!podeSupervisionar) throw new ErroLogistica('Só o supervisor da separação muda as metas.', 403)
-    const r = validarMetas({ ...metasDe(banco), ...(corpo as Partial<MetasSeparacao>) })
+    const novas = corpo as Partial<MetasSeparacao>
+    const soExige = typeof novas.exigirConferencia === 'boolean' && novas.conferencia === undefined
+    const r = validarMetas({ ...metasDe(banco), ...novas, ...(soExige ? { conferencia: novas.exigirConferencia ? 'todos' : 'desligada' } : {}) })
     if ('erro' in r) throw new ErroLogistica(r.erro)
     banco.metasSeparacao = r.metas
     return { corpo: { metas: r.metas } }
@@ -1288,7 +1332,7 @@ export function tratarMissoesSeparacao(
   if (metodo === 'POST' && id && acao) {
     const m = acharMissao(banco, id)
     if (ACOES_SUPERVISOR.includes(acao)) {
-      if (!podeSupervisionar) throw new ErroLogistica('Só o supervisor da separação faz isso (tela Indicadores da separação).', 403)
+      if (!podeSupervisionar) throw new ErroLogistica('Só o supervisor da separação faz isso (tela Painel da logística).', 403)
       return acaoDoSupervisor(banco, m, acao, corpo, usuario, agora)
     }
     if (acao.startsWith('conferencia-')) return acaoDaConferencia(banco, m, acao, corpo, usuario, agora)

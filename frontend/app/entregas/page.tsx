@@ -1,115 +1,128 @@
 'use client'
 
 /**
- * Logística › Entregas e retiradas.
- *  - Entregas: agenda por data e horário. No dia agendado a separação sai sozinha para a
- *    equipe; separado → "Saiu para entrega" (baixa o estoque físico) → "Entregue".
- *  - Balcão: vendas no ato e retiradas em separação ou prontas → "Entregue ao cliente".
+ * Logística › Pedidos: onde está cada pedido pago e com quem. O sistema chama as pessoas sozinho;
+ * os botões daqui são para a exceção (o cliente chegou, mudou a data, o celular do motorista falhou).
+ * Abre filtrado por ?aba=, ?pedido= e ?situacao=.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
+import { CampoBuscaLista } from '@/components/compartilhado/campo-busca-lista'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
+import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
+import { CardPainelCliente } from '@/components/entregas/card-painel-cliente'
+import { CargasDoDia } from '@/components/entregas/cargas-do-dia'
+import { FormularioNaoEntregue } from '@/components/entregas/formulario-nao-entregue'
+import { Aviso, LinhaVazia, LinhasCarregando, Th, dataBr, mensagemDeErroApi } from '@/components/pessoas/comum'
 import { Abas } from '@/components/ui/abas'
 import { Button } from '@/components/ui/button'
-import { CardPadrao } from '@/components/ui/card-padrao'
-import { CardPainelCliente } from '@/components/entregas/card-painel-cliente'
-import { Modal } from '@/components/ui/modal'
-import { TituloPagina } from '@/components/ui/titulo-pagina'
 import { classesCampo } from '@/components/ui/classes-campo'
-import { Aviso, LinhaVazia, LinhasCarregando, Th, dataBr, mensagemDeErroApi } from '@/components/pessoas/comum'
-import { clienteHttp } from '@/services/api'
+import { InputPadrao } from '@/components/ui/input-padrao'
+import { Modal } from '@/components/ui/modal'
+import { SelectPadrao } from '@/components/ui/select-padrao'
+import { TituloPagina } from '@/components/ui/titulo-pagina'
+import { imprimirEtiquetas } from '@/lib/imprimir-etiquetas'
+import { ROTULO_ETAPA, ROTULO_MODALIDADE, hojeLocal, validarAgendamento, type EtapaLogistica } from '@/lib/logistica'
 import { formatarMoeda } from '@/lib/rh/folha'
-import { ROTULO_ETAPA, ROTULO_MODALIDADE, hojeLocal, validarAgendamento, type EtapaLogistica, type ModalidadeEntrega } from '@/lib/logistica'
+import type { AcaoDoPedido, PedidoNaTela } from '@/lib/servidor/painel-logistica'
+import { cn } from '@/lib/utils'
+import { clienteHttp } from '@/services/api'
 
-type PedidoLogistica = {
-  id: string
-  numero: string
-  /** Pedido com mais de um tipo de entrega: esta linha é só a parte deste tipo. */
-  parte?: { rotulo: string; indice: number; de: number; pedidoId: string } | null
-  clienteNome: string
-  total: number
-  modalidade: ModalidadeEntrega
-  etapa: EtapaLogistica
-  agendamento: { data?: string; hora?: string | null; periodo?: 'manha' | 'tarde' | null } | null
-  endereco: string
-  quantidadeItens: number
-  separacao: { total: number; concluidas: number; responsaveis: string[]; semResponsavel: number }
-  entregador: string | null
-  saidaEm: string | null
-  /** Está "Separado", mas falta item (ordem cancelada): dá para separar o que falta. */
-  faltaSeparar: boolean
-  entregueEm: string | null
-  aviso: string | null
+type Colaborador = { id: string; nome: string; noTurno: boolean; tarefasAbertas: number; livre: boolean }
+type Aba = 'todos' | 'balcao' | 'entregas' | 'encomendas' | 'cargas'
+const ABAS: Aba[] = ['todos', 'balcao', 'entregas', 'encomendas', 'cargas']
+
+const DA_ABA: Record<Exclude<Aba, 'cargas'>, (p: PedidoNaTela) => boolean> = {
+  todos: () => true,
+  balcao: (p) => p.modalidade !== 'entregar' && !p.encomenda,
+  entregas: (p) => p.modalidade === 'entregar',
+  encomendas: (p) => p.encomenda,
+}
+const SITUACOES: EtapaLogistica[] = ['aguardando_separacao', 'em_separacao', 'separado', 'saiu_para_entrega', 'entregue']
+
+const COR_ETAPA: Partial<Record<EtapaLogistica, string>> = {
+  aguardando_separacao: 'text-amber-700 dark:text-amber-400',
+  em_separacao: 'text-sky-700 dark:text-sky-400',
+  separado: 'text-emerald-700 dark:text-emerald-400',
+  saiu_para_entrega: 'text-violet-700 dark:text-violet-400',
+}
+
+const ROTULO_ACAO: Record<AcaoDoPedido, string> = {
+  separar: 'Separar agora',
+  'cliente-chegou': 'Cliente chegou',
+  agendar: 'Combinar a entrega',
+  reagendar: 'Mudar a data',
+  intervir: 'Ver no Painel',
+  'chamar-painel': 'Chamar na TV',
+  'entregar-balcao': 'Entregue ao cliente',
+  saiu: 'Saiu para entrega',
+  'confirmar-entrega': 'Confirmar entrega',
+  'nao-entregue': 'Não entregou',
+  etiquetas: 'Etiquetas dos volumes',
+  foto: 'Ver a foto',
 }
 
 /** "120" ou, no pedido com mais de um tipo de entrega, "120 (Entregar)". */
-const nomeP = (p: PedidoLogistica) => (p.parte ? `${p.numero} (${p.parte.rotulo})` : p.numero)
-
-type Colaborador = { id: string; nome: string; noTurno: boolean; tarefasAbertas: number; livre: boolean }
-
-type Aba = 'entregas' | 'balcao'
-
-const COR_ETAPA: Partial<Record<EtapaLogistica, string>> = {
-  aguardando_separacao: 'text-amber-700',
-  em_separacao: 'text-sky-700',
-  separado: 'text-emerald-700 font-semibold',
-  saiu_para_entrega: 'text-violet-700',
-  entregue: 'text-muted-foreground',
+const nomeP = (p: PedidoNaTela) => (p.parte ? `${p.numero} (${p.parte.rotulo})` : p.numero)
+const quando = (p: PedidoNaTela) => {
+  const a = p.agendamento
+  return a?.data ? `${dataBr(a.data)}, ${a.hora ?? (a.periodo === 'manha' ? 'manhã' : a.periodo === 'tarde' ? 'tarde' : 'sem horário')}` : ''
 }
 
-function TextoSeparacao({ p }: { p: PedidoLogistica }) {
-  if (!p.separacao.total) return <span className="text-muted-foreground">—</span>
-  return (
-    <span>
-      {p.separacao.concluidas} de {p.separacao.total} item(ns)
-      <span className="block text-xs text-muted-foreground">
-        {p.separacao.responsaveis.length ? `com ${p.separacao.responsaveis.join(', ')}` : ''}
-        {p.separacao.semResponsavel ? `${p.separacao.responsaveis.length ? ' · ' : ''}${p.separacao.semResponsavel} aguardando alguém livre` : ''}
-      </span>
-    </span>
-  )
-}
+type Dialogo = { tipo: 'agendar' | 'saiu' | 'confirmar' | 'nao-entregue' | 'foto'; pedido: PedidoNaTela } | null
 
 function Conteudo() {
-  const [aba, setAba] = useState<Aba>('entregas')
-  const [entregas, setEntregas] = useState<PedidoLogistica[]>([])
-  const [balcao, setBalcao] = useState<PedidoLogistica[]>([])
+  const parametros = useSearchParams()
+  const { perfil } = useSessaoDoUsuario()
+  const [aba, setAba] = useState<Aba>('todos')
+  const [busca, setBusca] = useState('')
+  const [situacao, setSituacao] = useState('')
+  const [pedidos, setPedidos] = useState<PedidoNaTela[] | null>(null)
   const [entregadores, setEntregadores] = useState<Colaborador[]>([])
-  const [carregando, setCarregando] = useState(true)
-  const [erro, setErro] = useState('')
+  const [erroCarga, setErroCarga] = useState('')
+  const [erroAcao, setErro] = useState('')
+  const erro = erroAcao || erroCarga
   const [mensagem, setMensagem] = useState('')
-  const [ocupado, setOcupado] = useState<string | null>(null)
-  const [agendando, setAgendando] = useState<PedidoLogistica | null>(null)
+  const [ocupado, setOcupado] = useState(false)
+  const [dialogo, setDialogo] = useState<Dialogo>(null)
   const [dataAg, setDataAg] = useState('')
   const [horaAg, setHoraAg] = useState('')
   const [periodoAg, setPeriodoAg] = useState('')
   const [erroAg, setErroAg] = useState('')
-  const [saindo, setSaindo] = useState<PedidoLogistica | null>(null)
   const [entregadorId, setEntregadorId] = useState('')
+  const [recebidoPor, setRecebidoPor] = useState('')
+  const [foto, setFoto] = useState('')
+  /** Pedido com a foto aberta: a resposta atrasada de outro é descartada. */
+  const fotoDe = useRef('')
+
+  // Os avisos do sistema abrem esta tela já no pedido certo.
+  useEffect(() => {
+    const pedida = parametros?.get('aba') as Aba | null
+    setAba(pedida && ABAS.includes(pedida) ? pedida : 'todos')
+    setBusca(parametros?.get('pedido') ?? '')
+    setSituacao(SITUACOES.includes(parametros?.get('situacao') as EtapaLogistica) ? parametros!.get('situacao')! : '')
+  }, [parametros])
 
   const carregar = useCallback(async () => {
-    setCarregando(true)
-    setErro('')
     try {
-      const [e, b] = await Promise.all([
-        clienteHttp.get<{ entregas: PedidoLogistica[]; entregadores: Colaborador[] }>('/logistica/entregas'),
-        clienteHttp.get<{ pedidos: PedidoLogistica[] }>('/logistica/balcao'),
-      ])
-      setEntregas(e.data.entregas)
-      setEntregadores(e.data.entregadores)
-      setBalcao(b.data.pedidos)
+      const { data } = await clienteHttp.get<{ pedidos: PedidoNaTela[]; entregadores: Colaborador[] }>('/logistica/pedidos')
+      setPedidos(data.pedidos)
+      setEntregadores(data.entregadores)
+      setErroCarga('')
     } catch (falha) {
-      setErro(mensagemDeErroApi(falha, 'Não foi possível carregar a logística.'))
-    } finally {
-      setCarregando(false)
+      setErroCarga(mensagemDeErroApi(falha, 'Não foi possível carregar os pedidos.'))
     }
   }, [])
 
   useEffect(() => {
     void carregar()
+    const t = setInterval(() => void carregar(), 20_000)
+    return () => clearInterval(t)
   }, [carregar])
 
-  async function executar(id: string, acao: () => Promise<string>) {
-    setOcupado(id)
+  async function executar(acao: () => Promise<string>) {
+    setOcupado(true)
     setErro('')
     setMensagem('')
     try {
@@ -118,301 +131,244 @@ function Conteudo() {
     } catch (falha) {
       setErro(mensagemDeErroApi(falha, 'Não foi possível concluir a ação.'))
     } finally {
-      setOcupado(null)
+      setOcupado(false)
     }
   }
 
-  function abrirAgendamento(p: PedidoLogistica) {
-    setAgendando(p)
-    setDataAg(p.agendamento?.data ?? hojeLocal())
-    setHoraAg(p.agendamento?.hora ?? '')
-    setPeriodoAg(p.agendamento?.periodo ?? '')
-    setErroAg('')
+  function agir(p: PedidoNaTela, acao: AcaoDoPedido) {
+    const caminho = `/logistica/pedidos/${p.id}`
+    switch (acao) {
+      case 'separar':
+        return void executar(async () => {
+          const { data } = await clienteHttp.post<{ separacoes: number[] }>(`${caminho}/separacao`)
+          return `Separação do pedido nº ${nomeP(p)} liberada (${data.separacoes.length} item(ns)).`
+        })
+      case 'cliente-chegou':
+        return void executar(async () => {
+          await clienteHttp.post(`${caminho}/cliente-chegou`)
+          return p.etapa === 'separado' ? `Atendente chamado para entregar o pedido nº ${nomeP(p)}.` : `O pedido nº ${nomeP(p)} foi para a separação.`
+        })
+      case 'chamar-painel':
+        return void executar(async () => {
+          await clienteHttp.post(`${caminho}/chamar-painel`, {})
+          return `Pedido nº ${nomeP(p)} chamado de novo na TV do cliente.`
+        })
+      case 'entregar-balcao':
+        return void executar(async () => {
+          const { data } = await clienteHttp.post<{ avisoNota: string | null }>(`/pedidos-venda/${p.id}/saida-estoque`, {})
+          return `Pedido nº ${nomeP(p)} entregue ao cliente. Estoque baixado.${data.avisoNota ? ` ${data.avisoNota}` : ''}`
+        })
+      case 'agendar':
+      case 'reagendar':
+        setDataAg(p.agendamento?.data ?? hojeLocal())
+        setHoraAg(p.agendamento?.hora ?? '')
+        setPeriodoAg(p.agendamento?.periodo ?? '')
+        setErroAg('')
+        return setDialogo({ tipo: 'agendar', pedido: p })
+      case 'saiu':
+        setEntregadorId(entregadores.find((x) => x.livre)?.id ?? entregadores[0]?.id ?? '')
+        return setDialogo({ tipo: 'saiu', pedido: p })
+      case 'confirmar-entrega':
+        setRecebidoPor('')
+        return setDialogo({ tipo: 'confirmar', pedido: p })
+      case 'nao-entregue':
+        return setDialogo({ tipo: 'nao-entregue', pedido: p })
+      case 'etiquetas':
+        if (!imprimirEtiquetas(p.codigos.map((codigo, i) => ({ codigo, titulo: `Pedido nº ${p.numero}, volume ${i + 1} de ${p.volumes}`, detalhe: String(p.clienteNome) }))))
+          setErro('O navegador bloqueou a janela de impressão. Libere pop-ups para este endereço e tente de novo.')
+        return
+      case 'foto':
+        setFoto('')
+        fotoDe.current = p.id
+        setDialogo({ tipo: 'foto', pedido: p })
+        clienteHttp
+          .get<Blob>(`${caminho}/foto`, { responseType: 'blob' })
+          .then(({ data }) => {
+            if (fotoDe.current === p.id) setFoto(URL.createObjectURL(data))
+          })
+          .catch((falha) => {
+            if (fotoDe.current !== p.id) return
+            setDialogo(null)
+            setErro(mensagemDeErroApi(falha, 'Não foi possível abrir a foto.'))
+          })
+    }
   }
 
-  async function salvarAgendamento() {
-    if (!agendando) return
-    const problema = validarAgendamento(dataAg, horaAg)
-    if (problema) return setErroAg(problema)
-    const p = agendando
-    setAgendando(null)
-    await executar(p.id, async () => {
-      await clienteHttp.put(`/logistica/pedidos/${p.id}/agendamento`, { data: dataAg, hora: horaAg, periodo: periodoAg || null })
-      return `Entrega do pedido nº ${nomeP(p)} agendada para ${dataBr(dataAg)}${horaAg ? ` às ${horaAg}` : periodoAg === 'manha' ? ' de manhã' : periodoAg === 'tarde' ? ' à tarde' : ''}.${dataAg <= hojeLocal() ? ' A separação já foi liberada.' : ''}`
-    })
+  function fechar() {
+    if (foto) URL.revokeObjectURL(foto)
+    setFoto('')
+    fotoDe.current = ''
+    setDialogo(null)
   }
 
-  function abrirSaida(p: PedidoLogistica) {
-    setSaindo(p)
-    setEntregadorId(entregadores.find((x) => x.livre)?.id ?? entregadores[0]?.id ?? '')
+  function confirmarDialogo() {
+    if (!dialogo) return
+    const p = dialogo.pedido
+    if (dialogo.tipo === 'agendar') {
+      const problema = validarAgendamento(dataAg, horaAg)
+      if (problema) return setErroAg(problema)
+      setDialogo(null)
+      return void executar(async () => {
+        await clienteHttp.put(`/logistica/pedidos/${p.id}/agendamento`, { data: dataAg, hora: horaAg, periodo: periodoAg || null })
+        return `Entrega do pedido nº ${nomeP(p)} combinada para ${dataBr(dataAg)}${horaAg ? ` às ${horaAg}` : periodoAg === 'manha' ? ' de manhã' : periodoAg === 'tarde' ? ' à tarde' : ''}. O sistema separa e põe na carga.`
+      })
+    }
+    setDialogo(null)
+    if (dialogo.tipo === 'saiu') {
+      return void executar(async () => {
+        const { data } = await clienteHttp.post<{ avisoNota: string | null }>(`/pedidos-venda/${p.id}/saida-estoque`, { entregadorId: entregadorId || null })
+        return `Pedido nº ${nomeP(p)} saiu para entrega. Estoque baixado.${data.avisoNota ? ` ${data.avisoNota}` : ''}`
+      })
+    }
+    if (dialogo.tipo === 'confirmar') {
+      return void executar(async () => {
+        await clienteHttp.post(`/logistica/pedidos/${p.id}/entregue`, { recebidoPor: recebidoPor.trim() })
+        return `Entrega do pedido nº ${nomeP(p)} confirmada.`
+      })
+    }
   }
 
-  async function confirmarSaida() {
-    if (!saindo) return
-    const p = saindo
-    setSaindo(null)
-    await executar(p.id, async () => {
-      const { data } = await clienteHttp.post<{ avisoNota: string | null }>(`/pedidos-venda/${p.id}/saida-estoque`, { entregadorId: entregadorId || null })
-      return `Pedido nº ${nomeP(p)} saiu para entrega. Estoque baixado.${data.avisoNota ? ` ${data.avisoNota}` : ''}`
-    })
-  }
+  const daAba = useMemo(() => (aba === 'cargas' ? [] : (pedidos ?? []).filter(DA_ABA[aba])), [aba, pedidos])
+  const termo = busca.trim().toLowerCase()
+  const lista = daAba.filter((p) => (!situacao || p.etapa === situacao) && (!termo || (/^\d+$/.test(termo) ? String(p.numero).startsWith(termo) : `${p.numero} ${p.clienteNome} ${p.endereco} ${p.comQuem}`.toLowerCase().includes(termo))))
+  const contar = (a: Exclude<Aba, 'cargas'>) => (pedidos ?? []).filter((p) => p.etapa !== 'entregue' && DA_ABA[a](p)).length
+  const vePainel = !!perfil && (perfil.ehAdmin || perfil.paginasPermitidas.some((p) => p.chave === 'indicadores-separacao'))
+  const alvo = dialogo?.pedido
 
   return (
     <div className="min-w-0 space-y-4">
-      <TituloPagina caminho="Logística > Entregas e retiradas">Entregas e retiradas</TituloPagina>
-      {mensagem && <Aviso tipo="sucesso">{mensagem}</Aviso>}
-      {erro && <Aviso tipo="erro">{erro}</Aviso>}
+      <TituloPagina subtitulo="O sistema separa, chama e monta as cargas sozinho. Use os botões só quando algo fugir do combinado.">Pedidos</TituloPagina>
+      {mensagem ? <Aviso tipo="sucesso">{mensagem}</Aviso> : null}
+      {erro ? <Aviso tipo="erro">{erro}</Aviso> : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Abas
-          abaAtiva={aba}
-          aoMudar={(id) => setAba(id as Aba)}
-          abas={[
-            { id: 'entregas', rotulo: `Entregas (${entregas.filter((e) => e.etapa !== 'entregue').length})` },
-            { id: 'balcao', rotulo: `Balcão: no ato e retiradas (${balcao.length})` },
-          ]}
-        />
-        <Button type="button" variant="outline" size="sm" onClick={() => void carregar()} disabled={carregando}>
-          Atualizar
-        </Button>
-      </div>
+      <Abas
+        abaAtiva={aba}
+        aoMudar={(id) => setAba(id as Aba)}
+        abas={[
+          { id: 'todos', rotulo: `Todos (${contar('todos')})` },
+          { id: 'balcao', rotulo: `Balcão (${contar('balcao')})` },
+          { id: 'entregas', rotulo: `Entregas (${contar('entregas')})` },
+          { id: 'encomendas', rotulo: `Encomendas (${contar('encomendas')})` },
+          { id: 'cargas', rotulo: 'Cargas' },
+        ]}
+      />
 
-      {aba === 'entregas' && (
-        <CardPadrao
-          titulo="Entregas"
-          descricao="Ordenadas pela data e horário agendados. No dia da entrega a separação sai sozinha para a equipe; quando separado, registre a saída (baixa o estoque físico)."
-        >
-          <div className="overflow-x-auto rounded-md border border-border">
-            <table className="w-full min-w-[720px] text-sm">
-              <caption className="sr-only">Entregas</caption>
-              <thead>
-                <tr className="border-b border-border bg-muted/50">
-                  <Th>Agendada para</Th>
-                  <Th>Pedido</Th>
-                  <Th>Endereço</Th>
-                  <Th>Etapa</Th>
-                  <Th>Separação</Th>
-                  <Th className="text-right">Ações</Th>
-                </tr>
-              </thead>
-              <tbody>
-                {carregando && <LinhasCarregando colunas={6} />}
-                {!carregando && entregas.length === 0 && <LinhaVazia colunas={6}>Nenhuma entrega pendente.</LinhaVazia>}
-                {!carregando &&
-                  entregas.map((p) => (
-                    <tr key={p.id} className="border-b border-border align-top last:border-0">
-                      <td className="px-2 py-2">
-                        {p.agendamento?.data ? (
-                          <>
-                            <span className={p.agendamento.data < hojeLocal() && p.etapa !== 'entregue' ? 'font-semibold text-destructive' : 'font-medium'}>
-                              {dataBr(p.agendamento.data)}
-                            </span>
-                            <span className="block text-xs text-muted-foreground">
-                              {p.agendamento.hora ?? (p.agendamento.periodo === 'manha' ? 'Manhã' : p.agendamento.periodo === 'tarde' ? 'Tarde' : 'sem horário')}
-                            </span>
-                          </>
-                        ) : (
-                          <span className="font-medium text-amber-700">Sem agendamento</span>
-                        )}
-                      </td>
-                      <td className="px-2 py-2">
-                        nº {nomeP(p)} · {p.clienteNome}
-                        <span className="block text-xs text-muted-foreground">
-                          {p.quantidadeItens} item(ns) · {formatarMoeda(p.total)}
-                        </span>
-                      </td>
-                      <td className="px-2 py-2">{p.endereco || <span className="text-muted-foreground">Sem endereço no pedido</span>}</td>
-                      <td className="px-2 py-2">
-                        <span className={COR_ETAPA[p.etapa]}>{ROTULO_ETAPA[p.etapa]}</span>
-                        {p.entregador && <span className="block text-xs text-muted-foreground">Entregador: {p.entregador}</span>}
-                        {p.aviso && <span className="block text-xs text-destructive">{p.aviso}</span>}
-                      </td>
-                      <td className="px-2 py-2">
-                        <TextoSeparacao p={p} />
-                      </td>
-                      <td className="px-2 py-2">
-                        <div className="flex flex-wrap justify-end gap-2">
-                          {['aguardando_separacao', 'em_separacao', 'separado'].includes(p.etapa) && (
-                            <Button type="button" variant="outline" size="sm" disabled={ocupado !== null} onClick={() => abrirAgendamento(p)} aria-label={`Agendar entrega do pedido ${nomeP(p)}`}>
-                              {p.agendamento?.data ? 'Reagendar' : 'Agendar'}
-                            </Button>
-                          )}
-                          {(p.etapa === 'aguardando_separacao' || p.faltaSeparar) && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              disabled={ocupado !== null}
-                              aria-label={`Separar agora o pedido ${nomeP(p)}`}
-                              onClick={() =>
-                                void executar(p.id, async () => {
-                                  const { data } = await clienteHttp.post<{ separacoes: number[] }>(`/logistica/pedidos/${p.id}/separacao`)
-                                  return `Separação do pedido nº ${nomeP(p)} liberada (${data.separacoes.length} ordem(ns)).`
-                                })
-                              }
-                            >
-                              Separar agora
-                            </Button>
-                          )}
-                          {p.etapa === 'separado' && !p.faltaSeparar && (
-                            <Button type="button" size="sm" disabled={ocupado !== null} onClick={() => abrirSaida(p)} aria-label={`Registrar saída para entrega do pedido ${nomeP(p)}`}>
-                              Saiu para entrega
-                            </Button>
-                          )}
-                          {p.etapa === 'saiu_para_entrega' && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              disabled={ocupado !== null}
-                              aria-label={`Confirmar entrega do pedido ${nomeP(p)}`}
-                              onClick={() =>
-                                void executar(p.id, async () => {
-                                  await clienteHttp.post(`/logistica/pedidos/${p.id}/entregue`, {})
-                                  return `Entrega do pedido nº ${nomeP(p)} confirmada.`
-                                })
-                              }
-                            >
-                              Confirmar entrega
-                            </Button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
+      {aba === 'cargas' ? (
+        <CargasDoDia />
+      ) : (
+        <>
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="min-w-[12rem] flex-1">
+              <CampoBuscaLista nomeCampo="busca-pedidos-logistica" rotulo="Buscar" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Nº do pedido, cliente, endereço ou pessoa" />
+            </div>
+            <SelectPadrao rotulo="Situação" valor={situacao} aoMudar={setSituacao} opcoes={[{ value: '', label: 'Todas' }, ...SITUACOES.map((s) => ({ value: s, label: ROTULO_ETAPA[s] }))]} />
           </div>
-          <p className="mt-3 text-xs text-muted-foreground">
-            Equipe de entrega:{' '}
-            {entregadores.length
-              ? entregadores.map((c) => `${c.nome} (${c.livre ? 'livre' : !c.noTurno ? 'fora do turno' : 'ocupado'})`).join(' · ')
-              : 'nenhum cargo tem a função “Entrega”. Marque em Pessoas › Cargos › Acesso ao sistema.'}
-          </p>
-        </CardPadrao>
-      )}
-
-      {aba === 'balcao' && (
-        <CardPadrao
-          titulo="Balcão"
-          descricao="Vendas no ato e retiradas pedidas no totem. Quando estiver separado, entregue ao cliente e registre aqui: o estoque físico baixa nesse momento."
-        >
-          <div className="overflow-x-auto rounded-md border border-border">
-            <table className="w-full min-w-[640px] text-sm">
-              <caption className="sr-only">Pedidos no balcão</caption>
+          <div className="overflow-x-auto rounded-md border border-border bg-card">
+            <table className="w-full min-w-[52rem] text-sm">
+              <caption className="sr-only">Pedidos na logística</caption>
               <thead>
                 <tr className="border-b border-border bg-muted/50">
                   <Th>Pedido</Th>
                   <Th>Tipo</Th>
-                  <Th>Etapa</Th>
-                  <Th>Separação</Th>
-                  <Th className="text-right">Ações</Th>
+                  <Th>Situação</Th>
+                  <Th>Com quem está</Th>
+                  <Th className="text-right">Exceção</Th>
                 </tr>
               </thead>
               <tbody>
-                {carregando && <LinhasCarregando colunas={5} />}
-                {!carregando && balcao.length === 0 && <LinhaVazia colunas={5}>Nenhum pedido no balcão agora.</LinhaVazia>}
-                {!carregando &&
-                  balcao.map((p) => (
-                    <tr key={p.id} className="border-b border-border align-top last:border-0">
-                      <td className="px-2 py-2">
-                        nº {nomeP(p)} · {p.clienteNome}
-                        <span className="block text-xs text-muted-foreground">{p.quantidadeItens} item(ns)</span>
-                      </td>
-                      <td className="px-2 py-2">{ROTULO_MODALIDADE[p.modalidade]}</td>
-                      <td className="px-2 py-2">
-                        <span className={COR_ETAPA[p.etapa]}>{ROTULO_ETAPA[p.etapa]}</span>
-                        {p.aviso && <span className="block text-xs text-destructive">{p.aviso}</span>}
-                      </td>
-                      <td className="px-2 py-2">
-                        <TextoSeparacao p={p} />
-                      </td>
-                      <td className="px-2 py-2">
-                        <div className="flex flex-wrap justify-end gap-2">
-                          {(p.etapa === 'aguardando_separacao' || p.faltaSeparar) && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              disabled={ocupado !== null}
-                              aria-label={`Separar agora o pedido ${nomeP(p)}`}
-                              onClick={() =>
-                                void executar(p.id, async () => {
-                                  const { data } = await clienteHttp.post<{ separacoes: number[] }>(`/logistica/pedidos/${p.id}/separacao`)
-                                  return `Separação do pedido nº ${nomeP(p)} liberada (${data.separacoes.length} ordem(ns)).`
-                                })
-                              }
-                            >
-                              Separar agora
+                {!pedidos && !erro ? <LinhasCarregando colunas={5} /> : null}
+                {pedidos && !lista.length ? <LinhaVazia colunas={5}>{termo || situacao ? 'Nenhum pedido com este filtro.' : 'Nenhum pedido aqui agora.'}</LinhaVazia> : null}
+                {lista.map((p) => (
+                  <tr key={p.id} className="border-b border-border align-top last:border-0">
+                    <td className="px-2 py-3">
+                      <span className="font-medium">
+                        nº {p.numero} · {String(p.clienteNome)}
+                      </span>
+                      <span className="block text-xs text-muted-foreground">
+                        {p.quantidadeItens} item(ns) · {formatarMoeda(p.total)}
+                      </span>
+                      {p.modalidade === 'entregar' ? <span className="block text-xs text-muted-foreground">{p.endereco || 'Sem endereço no pedido'}</span> : null}
+                    </td>
+                    <td className="px-2 py-3">
+                      {p.parte ? `Misto, parte ${p.parte.indice} de ${p.parte.de}: ${p.parte.rotulo}` : ROTULO_MODALIDADE[p.modalidade]}
+                      {p.encomenda && p.modalidade !== 'encomenda' ? <span className="block text-xs text-muted-foreground">Era encomenda</span> : null}
+                      {p.modalidade === 'entregar' ? (
+                        <span className={cn('block text-xs', p.atrasada ? 'font-semibold text-destructive' : 'text-muted-foreground')}>
+                          {quando(p) || 'Sem data combinada'}
+                          {p.atrasada ? ' (atrasada)' : ''}
+                        </span>
+                      ) : null}
+                    </td>
+                    <td className="px-2 py-3">
+                      <span className={cn('font-medium', COR_ETAPA[p.etapa])}>{ROTULO_ETAPA[p.etapa]}</span>
+                      <span className="block text-xs text-muted-foreground">{p.detalhe}</span>
+                      {p.etapa === 'separado' ? (
+                        <span className="block text-xs text-muted-foreground">
+                          {p.volumes} volume(s){p.areaExpedicao ? ` em ${p.areaExpedicao}` : ''}
+                        </span>
+                      ) : null}
+                      {p.aviso ? <span className="block text-xs text-destructive">{p.aviso}</span> : null}
+                    </td>
+                    <td className="px-2 py-3 font-medium">{p.comQuem}</td>
+                    <td className="px-2 py-3">
+                      <div className="flex flex-wrap justify-end gap-2">
+                        {p.acoes.map((a) =>
+                          a === 'intervir' ? (
+                            vePainel ? (
+                              <Button key={a} asChild variant="outline" size="sm">
+                                <Link href="/painel-logistica" aria-label={`Ver o pedido ${nomeP(p)} no Painel`}>
+                                  {ROTULO_ACAO[a]}
+                                </Link>
+                              </Button>
+                            ) : null
+                          ) : (
+                            <Button key={a} type="button" variant="outline" size="sm" disabled={ocupado} aria-label={`${ROTULO_ACAO[a]}: pedido ${nomeP(p)}`} onClick={() => agir(p, a)}>
+                              {ROTULO_ACAO[a]}
                             </Button>
-                          )}
-                          {p.etapa === 'separado' && !p.faltaSeparar && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              disabled={ocupado !== null}
-                              aria-label={`Chamar no painel o pedido ${nomeP(p)}`}
-                              onClick={() =>
-                                void executar(p.id, async () => {
-                                  await clienteHttp.post(`/logistica/pedidos/${p.id}/chamar-painel`, {})
-                                  return `Pedido nº ${nomeP(p)} chamado de novo no painel do cliente.`
-                                })
-                              }
-                            >
-                              Chamar no painel
-                            </Button>
-                          )}
-                          {p.etapa === 'separado' && !p.faltaSeparar && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              disabled={ocupado !== null}
-                              aria-label={`Entregar ao cliente o pedido ${nomeP(p)}`}
-                              onClick={() =>
-                                void executar(p.id, async () => {
-                                  const { data } = await clienteHttp.post<{ avisoNota: string | null }>(`/pedidos-venda/${p.id}/saida-estoque`, {})
-                                  return `Pedido nº ${nomeP(p)} entregue ao cliente. Estoque baixado.${data.avisoNota ? ` ${data.avisoNota}` : ''}`
-                                })
-                              }
-                            >
-                              Entregue ao cliente
-                            </Button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                          )
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
-        </CardPadrao>
+          {aba === 'entregas' || aba === 'todos' ? (
+            <p className="text-xs text-muted-foreground">
+              Equipe de entrega:{' '}
+              {entregadores.length
+                ? entregadores.map((c) => `${c.nome} (${c.livre ? 'livre' : !c.noTurno ? 'fora do turno' : 'ocupado'})`).join(', ')
+                : 'nenhum cargo tem a função Entrega. Marque em Pessoas › Cargos › Acesso ao sistema.'}
+            </p>
+          ) : null}
+          {aba === 'balcao' ? <CardPainelCliente /> : null}
+        </>
       )}
 
-      {aba === 'balcao' && <CardPainelCliente />}
-
       <Modal
-        aberto={!!agendando}
-        aoFechar={() => setAgendando(null)}
-        titulo={agendando ? `Agendar entrega — pedido nº ${nomeP(agendando)}` : 'Agendar entrega'}
-        descricao="No dia agendado a separação é liberada sozinha para a equipe."
+        aberto={dialogo?.tipo === 'agendar'}
+        aoFechar={fechar}
+        titulo={alvo ? `Data da entrega: pedido nº ${nomeP(alvo)}` : 'Data da entrega'}
+        descricao="A separação começa sozinha no horário definido nos parâmetros da logística."
         largura="md"
         rodape={
           <>
-            <Button type="button" variant="outline" onClick={() => setAgendando(null)}>
+            <Button type="button" variant="outline" onClick={fechar}>
               Cancelar
             </Button>
-            <Button type="button" onClick={() => void salvarAgendamento()}>
-              Salvar agendamento
+            <Button type="button" onClick={confirmarDialogo}>
+              Salvar a data
             </Button>
           </>
         }
       >
         <div className="grid gap-3 sm:grid-cols-2">
-          {erroAg && (
+          {erroAg ? (
             <p className="text-sm text-destructive sm:col-span-2" role="alert">
               {erroAg}
             </p>
-          )}
+          ) : null}
           <div className="space-y-1.5">
             <label htmlFor="agendamento-data" className="text-sm font-medium">
               Data da entrega
@@ -439,17 +395,17 @@ function Conteudo() {
       </Modal>
 
       <Modal
-        aberto={!!saindo}
-        aoFechar={() => setSaindo(null)}
-        titulo={saindo ? `Saída para entrega — pedido nº ${nomeP(saindo)}` : 'Saída para entrega'}
-        descricao="Registrar a saída baixa o estoque físico e emite a nota fiscal."
+        aberto={dialogo?.tipo === 'saiu'}
+        aoFechar={fechar}
+        titulo={alvo ? `Saída para entrega: pedido nº ${nomeP(alvo)}` : 'Saída para entrega'}
+        descricao="Para um pedido que sai fora de uma carga. A saída baixa o estoque físico e emite a nota fiscal."
         largura="md"
         rodape={
           <>
-            <Button type="button" variant="outline" onClick={() => setSaindo(null)}>
+            <Button type="button" variant="outline" onClick={fechar}>
               Cancelar
             </Button>
-            <Button type="button" onClick={() => void confirmarSaida()}>
+            <Button type="button" onClick={confirmarDialogo}>
               Confirmar saída
             </Button>
           </>
@@ -463,11 +419,58 @@ function Conteudo() {
             <option value="">Não informar</option>
             {entregadores.map((c) => (
               <option key={c.id} value={c.id}>
-                {c.nome} — {c.livre ? 'livre' : !c.noTurno ? 'fora do turno' : 'ocupado'}
+                {c.nome} ({c.livre ? 'livre' : !c.noTurno ? 'fora do turno' : 'ocupado'})
               </option>
             ))}
           </select>
         </div>
+      </Modal>
+
+      <Modal
+        aberto={dialogo?.tipo === 'confirmar'}
+        aoFechar={fechar}
+        titulo={alvo ? `Confirmar entrega: pedido nº ${nomeP(alvo)}` : 'Confirmar entrega'}
+        descricao="O motorista registra no celular, com a foto. Use aqui só se o celular dele falhar."
+        largura="md"
+        rodape={
+          <>
+            <Button type="button" variant="outline" onClick={fechar}>
+              Cancelar
+            </Button>
+            <Button type="button" onClick={confirmarDialogo}>
+              Confirmar entrega
+            </Button>
+          </>
+        }
+      >
+        <InputPadrao rotulo="Quem recebeu (se souber)" name="entrega-recebido-por" maxLength={80} value={recebidoPor} onChange={(e) => setRecebidoPor(e.target.value)} />
+      </Modal>
+
+      <Modal aberto={dialogo?.tipo === 'nao-entregue'} aoFechar={fechar} titulo={alvo ? `Não entregou: pedido nº ${nomeP(alvo)}` : 'Não entregou'} largura="md">
+        {alvo && dialogo?.tipo === 'nao-entregue' ? (
+          <FormularioNaoEntregue
+            key={alvo.id}
+            id={alvo.id}
+            enviando={ocupado}
+            aoCancelar={fechar}
+            aoEnviar={(motivo, detalhe) => {
+              setDialogo(null)
+              void executar(async () => {
+                await clienteHttp.post(`/cargas/entregas/${alvo.id}/nao-entregue`, { motivo, detalhe })
+                return `Registrado. A mercadoria do pedido nº ${nomeP(alvo)} voltou para o estoque.`
+              })
+            }}
+          />
+        ) : null}
+      </Modal>
+
+      <Modal aberto={dialogo?.tipo === 'foto'} aoFechar={fechar} titulo={alvo ? `Foto da entrega: pedido nº ${nomeP(alvo)}` : 'Foto da entrega'} largura="xl">
+        {foto ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={foto} alt={`Foto da entrega do pedido ${alvo ? nomeP(alvo) : ''}`} className="mx-auto max-h-[70vh] rounded-md" />
+        ) : (
+          <p className="text-sm text-muted-foreground">Abrindo a foto…</p>
+        )}
       </Modal>
     </div>
   )
@@ -476,7 +479,9 @@ function Conteudo() {
 export default function PaginaEntregas() {
   return (
     <ProtegerRota chaveDaPagina="entregas">
-      <Conteudo />
+      <Suspense>
+        <Conteudo />
+      </Suspense>
     </ProtegerRota>
   )
 }

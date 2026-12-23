@@ -24,6 +24,13 @@ export function usuarioTemAbaConfig(
   return permitidas.includes(tabKey)
 }
 
+/** Abre os parâmetros da logística em Configurações (metas, chamada, contagens, aparelhos). */
+export function abreParametrosDaLogistica(perfil: PerfilDoUsuario | null | undefined): boolean {
+  if (!perfil) return false
+  if (perfil.ehAdmin) return true
+  return perfil.paginasPermitidas.some((p) => p.chave === 'configuracoes') && perfil.permissoesEfetivas.includes('configuracoes:view') && usuarioTemAbaConfig(perfil, 'logistica:funcoes')
+}
+
 export function primeiraAbaPermitida(
   perfil: PerfilDoUsuario | null | undefined,
   pageKey: string,

@@ -22,7 +22,7 @@ export type TipoVeiculoLista = {
   pesoMaximoKg: number
   icone: string | null
   ativo: boolean
-  /** Usados no cálculo do frete (Configurações › Logística › Frete). */
+  /** Usados no cálculo do frete (Configurações › Logística › Veículos e frete). */
   consumoKmPorLitro?: number | null
   desgastePorKm?: number | null
 }
@@ -43,9 +43,10 @@ function somenteDigitos(valor: string) {
 
 type Props = {
   podeAlterar: boolean
+  aoMudar?: () => void
 }
 
-export function PainelTiposVeiculo({ podeAlterar }: Props) {
+export function PainelTiposVeiculo({ podeAlterar, aoMudar }: Props) {
   const { estaAutenticado, carregando: carregandoSessao } = useSessaoDoUsuario()
 
   const [lista, setLista] = useState<TipoVeiculoLista[]>([])
@@ -153,6 +154,7 @@ export function PainelTiposVeiculo({ podeAlterar }: Props) {
         await clienteHttp.post('/tipos-veiculo', corpo)
       }
       setMensagem('Tipo de veículo salvo.')
+      aoMudar?.()
       fecharForm()
       await carregar(busca)
     } catch (err) {
@@ -168,6 +170,7 @@ export function PainelTiposVeiculo({ podeAlterar }: Props) {
     setMensagem('')
     try {
       await clienteHttp.patch(`/tipos-veiculo/${item.id}/ativo`, { ativo: !item.ativo })
+      aoMudar?.()
       await carregar(busca)
     } catch (err) {
       setErro(extrairMensagemApi(err, 'Erro ao alterar situação'))

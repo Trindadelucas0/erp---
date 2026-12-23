@@ -129,7 +129,7 @@ export function CardNotaPedido({ pedido, aoMudar, parte }: { pedido: InfoNotaPed
             {etapa === 'em_separacao'
               ? 'Em separação: a saída fica liberada quando a separação terminar.'
               : modalidade === 'entregar'
-                ? 'A separação sai no dia agendado da entrega (Logística › Entregas e retiradas).'
+                ? 'A separação sai no dia agendado da entrega (Logística › Pedidos).'
                 : modalidade === 'no_ato'
                   ? 'Aguardando a separação.'
                   : 'A separação sai quando o cliente pedir a retirada no totem.'}

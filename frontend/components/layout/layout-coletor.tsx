@@ -14,16 +14,24 @@ import { useTabelasEmCartoes } from '@/components/layout/tabelas-em-cartoes'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { CAMINHO_CONSULTA_COLETOR, CAMINHO_INICIO_COLETOR, EVENTO_LEITURA_COLETOR, aparelhoDoColetor, marcarAtividadeDoColetor, telaDoColetor, turnoVencido } from '@/lib/coletor-app'
 import { clienteHttp } from '@/services/api'
-import { iconeDaPagina, montarEntradasDoMenu, paginaEstaAtiva } from '@/lib/menu-grupos'
+import { CHAVES_DA_LOGISTICA, iconeDaPagina, montarEntradasDoMenu, paginaEstaAtiva } from '@/lib/menu-grupos'
 import { textoVersaoSistema } from '@/lib/versao-sistema'
 import { cn } from '@/lib/utils'
 import type { PaginaDoSistema } from '@/types/sessao'
 
-/** As telas de logística que o cargo da pessoa libera, na ordem do menu do sistema. */
+/** No coletor o trabalho chega pela Minha missão: as listas de acompanhamento ficam no computador. */
+const ITENS_DO_COLETOR = ['minha-missao', 'minhas-entregas']
+
 export function telasDeLogistica(paginas: PaginaDoSistema[]): PaginaDoSistema[] {
   const grupo = montarEntradasDoMenu(paginas).find((entrada) => entrada.tipo === 'grupo' && entrada.id === 'logistica')
-  return grupo && grupo.tipo === 'grupo' ? grupo.filhos : []
+  if (grupo?.tipo !== 'grupo') return []
+  const doColetor = grupo.filhos.filter((tela) => ITENS_DO_COLETOR.includes(tela.chave))
+  // Cargo que não recebe missão (ex.: só o totem ou o painel): mostra as telas que ele tem.
+  return doColetor.length ? doColetor : grupo.filhos
 }
+
+/** Tem alguma tela da logística no cargo (basta para a consulta rápida). */
+export const temLogistica = (paginas: readonly PaginaDoSistema[]) => paginas.some((p) => CHAVES_DA_LOGISTICA.includes(p.chave))
 
 type Props = {
   children: React.ReactNode
@@ -80,7 +88,7 @@ export function LayoutColetor({ children }: Props) {
     }
   }, [carregando, estaAutenticado, encerrarSessao])
 
-  // O app avisa ao servidor a versão e quem está usando (o gestor vê em Indicadores da separação).
+  // O app avisa ao servidor a versão e quem está usando (o gestor vê em Configurações › Logística › Aparelhos).
   useEffect(() => {
     if (carregando || !estaAutenticado) return
     const aparelho = aparelhoDoColetor()
@@ -143,7 +151,7 @@ export function LayoutColetor({ children }: Props) {
               </div>
               <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2" aria-label="Telas da logística">
                 <ItemDoMenu href={CAMINHO_INICIO_COLETOR} rotulo="Início" ativo={noInicio} aoNavegar={() => setMenuAberto(false)} Icone={Home} />
-                {telas.length > 0 ? (
+                {temLogistica(perfil?.paginasPermitidas ?? []) ? (
                   <ItemDoMenu
                     href={CAMINHO_CONSULTA_COLETOR}
                     rotulo="Consulta rápida"

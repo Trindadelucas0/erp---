@@ -664,7 +664,7 @@ function ConteudoCargos() {
             <fieldset className="space-y-2 rounded-md border border-border p-3">
               <legend className="px-1 text-sm font-medium">Funções na logística</legend>              <p className="text-xs text-muted-foreground">
                 O sistema manda o trabalho sozinho para quem tem a função, está no turno (ponto batido) e está livre, na ordem de prioridade da função. As
-                funções e a ordem são cadastradas em Configurações › Logística › Distribuição do trabalho. Para separar, o cargo também precisa da tela
+                funções e a ordem são cadastradas em Configurações › Logística › Quem o sistema chama. Para separar, o cargo também precisa da tela
                 “Separação de pedidos”; para contar entradas, da tela “Contagens de entrada”.
               </p>
               {situacaoFuncoes === 'carregando' ? (

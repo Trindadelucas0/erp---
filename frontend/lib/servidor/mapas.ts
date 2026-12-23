@@ -139,7 +139,7 @@ export type ResultadoRota = {
 }
 
 export async function calcularRota(origem: PontoMapa, destino: PontoMapa, velocidadeMediaKmH: number): Promise<ResultadoRota> {
-  if (!pontoValido(origem)) throw new ErroMapa('Defina o ponto de saída em Configurações › Logística › Frete.')
+  if (!pontoValido(origem)) throw new ErroMapa('Defina o ponto de saída em Configurações › Logística › Veículos e frete.')
   if (!pontoValido(destino)) throw new ErroMapa('Marque no mapa o local da entrega.')
   const coords = `${origem.longitude},${origem.latitude};${destino.longitude},${destino.latitude}`
   try {

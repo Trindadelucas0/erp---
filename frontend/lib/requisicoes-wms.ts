@@ -25,7 +25,8 @@ export const ROTULO_TIPO_OPERACAO: Record<TipoOperacaoRequisicao, string> = {
 }
 
 export const OPCOES_TIPO_OPERACAO = TIPOS_OPERACAO_REQUISICAO.filter(
-  (value) => value !== 'contagem_entrada' && value !== 'armazenagem' && value !== 'separacao'
+  // Limpeza agora é tarefa livre (Painel › Tarefas livres).
+  (value) => value !== 'contagem_entrada' && value !== 'armazenagem' && value !== 'separacao' && value !== 'limpeza'
 ).map((value) => ({
   value,
   label: ROTULO_TIPO_OPERACAO[value],

@@ -5,8 +5,9 @@
  * O conferente bipa o que está na caixa sem ver quanto foi separado; ao finalizar, o sistema
  * compara. Bateu: o pedido é liberado. Divergiu: reconta ou o supervisor libera com motivo.
  */
-import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { FormEvent, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { Button } from '@/components/ui/button'
 import { classesCampo } from '@/components/ui/classes-campo'
@@ -55,7 +56,7 @@ function ConteudoConferencia() {
     if (aberta?.status === 'em_andamento' && !ocupado) campo.current?.focus()
   }, [aberta?.status, ocupado])
 
-  async function abrir(id: string) {
+  const abrir = useCallback(async (id: string) => {
     setAviso(null)
     try {
       const { data } = await clienteHttp.get<{ conferencia: ConferenciaTela }>(`/missoes-separacao/${id}/conferencia`)
@@ -63,7 +64,13 @@ function ConteudoConferencia() {
     } catch (e) {
       setAviso({ tipo: 'erro', texto: extrairMensagemApi(e, 'Não foi possível abrir a conferência.') })
     }
-  }
+  }, [])
+
+  // Quem aceitou a chamada já cai na separação certa.
+  const chamada = useSearchParams()?.get('missao') ?? ''
+  useEffect(() => {
+    if (chamada) void abrir(chamada)
+  }, [chamada, abrir])
 
   async function acao(nome: 'conferencia-iniciar' | 'conferencia-bipar' | 'conferencia-finalizar' | 'conferencia-recontar', corpo: Record<string, unknown> = {}) {
     if (!aberta) return
@@ -245,7 +252,7 @@ function ConteudoConferencia() {
                   .join('; ')}
                 .
               </p>
-              <p className="text-sm">Reconte tudo de novo, ou peça ao supervisor para liberar com a divergência (Indicadores da separação).</p>
+              <p className="text-sm">Reconte tudo de novo, ou peça ao supervisor para liberar com a divergência (Painel da logística).</p>
               <Button type="button" variant="outline" disabled={ocupado} onClick={() => void acao('conferencia-recontar')}>
                 Recontar do zero
               </Button>
@@ -259,7 +266,7 @@ function ConteudoConferencia() {
           </h2>
           {!exigir ? (
             <p className="text-sm text-muted-foreground">
-              A conferência está desligada nas metas da separação: as missões concluídas liberam o pedido direto.
+              A conferência está desligada nos parâmetros da logística: o pedido separado fica pronto direto.
             </p>
           ) : null}
           {lista == null ? (
@@ -304,7 +311,9 @@ function ConteudoConferencia() {
 export default function PaginaConferenciaSeparacao() {
   return (
     <ProtegerRota chaveDaPagina="separacao">
-      <ConteudoConferencia />
+      <Suspense>
+        <ConteudoConferencia />
+      </Suspense>
     </ProtegerRota>
   )
 }

@@ -30,6 +30,14 @@ export type PausaMissao = { inicio: string; fim: string | null; motivo: string; 
 export type ErroLeitura = { em: string; tipo: 'endereco' | 'produto' | 'quantidade'; valor: string; requisicaoId: string }
 export type RecusaMissao = { pessoaId: string; pessoaNome: string; motivo: string; em: string; automatica: boolean }
 
+export type ModoConferencia = 'todos' | 'entregas' | 'acima_valor' | 'desligada'
+export const MODOS_CONFERENCIA: { valor: ModoConferencia; rotulo: string }[] = [
+  { valor: 'todos', rotulo: 'Todos os pedidos' },
+  { valor: 'entregas', rotulo: 'Só entregas' },
+  { valor: 'acima_valor', rotulo: 'Só acima de um valor' },
+  { valor: 'desligada', rotulo: 'Desligada' },
+]
+
 export type MetasSeparacao = {
   /** Tempo fixo da missão (deslocamento até a área, pegar carrinho), em segundos. */
   tempoBaseSeg: number
@@ -49,7 +57,11 @@ export type MetasSeparacao = {
   loteMaxPedidos: number
   /** Pedido "pequeno" para o lote: até quantos itens (linhas). */
   loteMaxItens: number
-  /** Conferência por outra pessoa antes de liberar o pedido. */
+  /** Quais pedidos outra pessoa confere antes de liberar. */
+  conferencia: ModoConferencia
+  /** Com `acima_valor`: confere o pedido a partir deste total, em R$. */
+  conferenciaAcimaDe: number
+  /** Há alguma conferência ligada (acompanha `conferencia`). */
   exigirConferencia: boolean
   /** Áreas de expedição (etiquetas) onde o operador deixa a separação; vazio = texto livre. */
   areasExpedicao: string[]
@@ -70,6 +82,8 @@ export const METAS_PADRAO: MetasSeparacao = {
   semSinalMin: 3,
   loteMaxPedidos: 1,
   loteMaxItens: 3,
+  conferencia: 'desligada',
+  conferenciaAcimaDe: 0,
   exigirConferencia: false,
   areasExpedicao: [],
   custoHoraSeparacao: 0,
@@ -134,7 +148,14 @@ export function validarMetas(m: Partial<MetasSeparacao>): { erro: string } | { m
     if (!Number.isFinite(v) || v < min || v > max) return { erro: `${rotulo}: informe de ${min} a ${max} ${unidade}.` }
     ;(metas as Record<string, unknown>)[campo] = Math.round(v)
   }
-  metas.exigirConferencia = metas.exigirConferencia === true
+  // Gravação antiga (ou tela antiga) só diz se exige: vale para todos os pedidos.
+  if (m.conferencia === undefined) metas.conferencia = metas.exigirConferencia === true ? 'todos' : 'desligada'
+  if (!MODOS_CONFERENCIA.some((x) => x.valor === metas.conferencia)) return { erro: 'Conferência da separação: escolha uma das opções.' }
+  metas.exigirConferencia = metas.conferencia !== 'desligada'
+  const acimaDe = Number(metas.conferenciaAcimaDe ?? 0)
+  if (!Number.isFinite(acimaDe) || acimaDe < 0 || acimaDe > 10_000_000) return { erro: 'Conferir acima de: informe um valor em reais.' }
+  if (metas.conferencia === 'acima_valor' && !acimaDe) return { erro: 'Conferir acima de: informe o valor do pedido.' }
+  metas.conferenciaAcimaDe = Math.round(acimaDe * 100) / 100
   const custo = Number(metas.custoHoraSeparacao ?? 0)
   if (!Number.isFinite(custo) || custo < 0 || custo > CUSTO_HORA_MAX) return { erro: `Custo da hora da separação: informe de 0 a ${CUSTO_HORA_MAX} reais.` }
   metas.custoHoraSeparacao = Math.round(custo * 100) / 100
@@ -143,6 +164,13 @@ export function validarMetas(m: Partial<MetasSeparacao>): { erro: string } | { m
     : String(metas.areasExpedicao ?? '').split(/[,;\n]/)
   metas.areasExpedicao = [...new Set(areas.map((a) => String(a).trim().toUpperCase()).filter(Boolean))].slice(0, 50)
   return { metas }
+}
+
+/** Algum pedido da missão precisa ser conferido por outra pessoa? */
+export function precisaConferir(metas: MetasSeparacao, pedidos: readonly { entrega: boolean; total: number }[]): boolean {
+  if (metas.conferencia === 'entregas') return pedidos.some((p) => p.entrega)
+  if (metas.conferencia === 'acima_valor') return pedidos.some((p) => p.total >= metas.conferenciaAcimaDe)
+  return metas.conferencia === 'todos'
 }
 
 /** Meta de tempo da missão, em segundos. */
@@ -226,6 +254,8 @@ export type ConferenciaMissao = {
   conferenteId: string | null
   conferenteNome: string | null
   iniciadaEm: string | null
+  /** Última leitura do conferente. */
+  atualizadaEm?: string | null
   finalizadaEm: string | null
   /** Contado por produto (às cegas: a tela do conferente não mostra o esperado). */
   contado: Record<string, number>

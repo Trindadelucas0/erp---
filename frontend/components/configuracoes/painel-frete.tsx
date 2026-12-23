@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Configurações › Logística › Frete: custos da entrega e ponto de saída dos veículos.
+ * Configurações › Logística › Veículos e frete: custos da entrega e ponto de saída dos veículos.
  * Consumo e desgaste ficam em cada veículo (aba Tipos de Veículos).
  * O orçamento usa estes dados para calcular o frete pela rota até o local marcado no mapa.
  */
@@ -147,7 +147,7 @@ export function PainelFrete({ podeAlterar }: { podeAlterar: boolean }) {
                 <InputPadrao rotulo="Custo do ajudante (R$/mês)" name="custoAjudanteMensal" inputMode="decimal" placeholder="Salário + encargos + benefícios" value={form.custoAjudanteMensal} onChange={(e) => set('custoAjudanteMensal', e.target.value)} mensagemDeErro={erro('custoAjudanteMensal')} />
               </div>
               <p className="text-xs text-muted-foreground">
-                Por hora: motorista {formatarMoeda(horaMot)} · ajudante {formatarMoeda(horaAj)}. Use o custo total da empresa (com encargos). Consumo e desgaste ficam em cada veículo, na aba Tipos de Veículos.
+                Por hora: motorista {formatarMoeda(horaMot)} · ajudante {formatarMoeda(horaAj)}. Use o custo total da empresa (com encargos). Consumo e desgaste ficam em cada veículo, em Tipos de Veículos.
               </p>
             </div>
 

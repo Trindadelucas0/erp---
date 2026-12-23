@@ -93,7 +93,7 @@ export function TelaExecucaoRequisicao({
 
       {item.faltaDestino ? (
         <p role="alert" className="text-sm text-destructive">
-          {item.faltaDestino} Peça para preencherem o destino na ficha da requisição, em Requisições.
+          {item.faltaDestino} Peça para preencherem o destino na ficha da requisição, em Painel › Todas as tarefas.
         </p>
       ) : null}
       {pausada ? (

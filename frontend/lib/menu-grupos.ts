@@ -47,6 +47,7 @@ import {
   Gauge,
   Smartphone,
 } from 'lucide-react'
+import { areaDoCaminho, areasDoMenu } from '@/lib/areas-logistica'
 import { TELAS_DO_COLETOR } from '@/lib/funcoes-logistica'
 import { PAGINA_MINHA_MISSAO } from '@/lib/tela-inicial'
 import type { PaginaDoSistema } from '@/types/sessao'
@@ -99,8 +100,10 @@ export const GRUPOS_DO_MENU: readonly GrupoDoMenu[] = [
       'separacao',
       'indicadores-separacao',
       'entregas',
+      'minhas-entregas',
       'totem-retirada',
       'confirmar-devolucao',
+      'guardar-mercadorias',
     ],
   },
   {
@@ -142,18 +145,21 @@ export const GRUPOS_DO_MENU: readonly GrupoDoMenu[] = [
 export const CHAVES_DA_LOGISTICA: readonly string[] = GRUPOS_DO_MENU.find((g) => g.id === 'logistica')?.chaves ?? []
 
 /**
- * Telas que abrem por dentro de outra (por uma aba ou botão na tela principal): saem do menu
- * quando a pessoa também tem a tela principal. Quem só tem a tela de dentro continua vendo-a.
+ * O menu da Logística: as telas do cargo aparecem juntas por área (lib/areas-logistica.ts), com
+ * abas dentro. O totem fica em Configurações › Logística › Aparelhos; só o login do balcão, que
+ * não abre os Aparelhos, continua com o item dele.
  */
-export const TELA_PRINCIPAL_DE: Readonly<Record<string, string>> = {
-  'enderecos-wms': 'saldos-endereco',
+function filhosDaLogistica(porChave: ReadonlyMap<string, PaginaDoSistema>, abreAparelhos: boolean): PaginaDoSistema[] {
+  const areas = areasDoMenu([...porChave.values()])
+  const [painel] = areas.filter((a) => a.chave === 'area-painel')
+  return [
+    painel,
+    porChave.get(PAGINA_MINHA_MISSAO.chave),
+    porChave.get('minhas-entregas'),
+    ...areas.filter((a) => a !== painel),
+    abreAparelhos ? undefined : porChave.get('totem-retirada'),
+  ].filter((pagina): pagina is PaginaDoSistema => Boolean(pagina))
 }
-
-/**
- * Telas que continuam existindo (abrem por link de outra tela) mas não têm item no menu.
- * Guardar mercadorias: a guarda chega ao operador pela Minha missão; a lista é só um filtro de Requisições.
- */
-export const TELAS_FORA_DO_MENU: readonly string[] = ['guardar-mercadorias']
 
 export { PAGINA_MINHA_MISSAO }
 
@@ -199,6 +205,12 @@ const ICONES_POR_CHAVE: Record<string, LucideIcon> = {
   separacao: PackageCheck,
   'indicadores-separacao': Gauge,
   entregas: Truck,
+  'minhas-entregas': Truck,
+  'area-painel': Gauge,
+  'area-recebimento': PackageCheck,
+  'area-pedidos': ShoppingCart,
+  'area-estoque': Warehouse,
+  'area-indicadores': TrendingUp,
   'totem-retirada': MonitorSmartphone,
   'contas-a-pagar': Banknote,
   'contas-a-receber': CircleDollarSign,
@@ -248,16 +260,13 @@ export function paginaEstaAtiva(caminhoAtual: string, pagina: PaginaDoSistema): 
   if (pagina.chave === 'configuracoes') {
     return caminhoAtual === '/configuracoes' || caminhoAtual.startsWith('/configuracoes/')
   }
-  // O cadastro de endereços abre por dentro de Saldo por endereço.
-  if (pagina.chave === 'saldos-endereco' && (caminhoAtual === '/enderecos-wms' || caminhoAtual.startsWith('/enderecos-wms/'))) return true
-  // Minha missão e os Indicadores têm item próprio: não acendem também a Separação de pedidos.
-  if (pagina.chave === 'separacao' && ['/separacao/missao', '/separacao/indicadores'].some((c) => caminhoAtual === c || caminhoAtual.startsWith(`${c}/`))) return false
+  if (pagina.chave.startsWith('area-')) return areaDoCaminho(caminhoAtual)?.chave === pagina.chave
   if (caminhoAtual === caminhoBase) return true
   if (caminhoBase !== '/' && caminhoAtual.startsWith(`${caminhoBase}/`)) return true
   return false
 }
 
-export function montarEntradasDoMenu(paginas: PaginaDoSistema[]): EntradaDoMenu[] {
+export function montarEntradasDoMenu(paginas: PaginaDoSistema[], abreAparelhos = false): EntradaDoMenu[] {
   const porChave = new Map(paginas.map((pagina) => [pagina.chave, pagina]))
   if (porChave.has('contas') && !porChave.has('configuracoes')) {
     porChave.set('configuracoes', {
@@ -267,19 +276,14 @@ export function montarEntradasDoMenu(paginas: PaginaDoSistema[]): EntradaDoMenu[
     })
   }
   if (TELAS_DO_COLETOR.some((tela) => porChave.has(tela))) porChave.set(PAGINA_MINHA_MISSAO.chave, PAGINA_MINHA_MISSAO)
-  const usadas = new Set<string>(['contas', ...TELAS_FORA_DO_MENU])
+  const usadas = new Set<string>(['contas', ...CHAVES_DA_LOGISTICA])
   const entradas: EntradaDoMenu[] = []
 
   for (const grupo of GRUPOS_DO_MENU) {
-    const filhos = grupo.chaves
-      .filter((chave) => {
-        const principal = TELA_PRINCIPAL_DE[chave]
-        if (!principal || !porChave.has(chave) || !porChave.has(principal)) return true
-        usadas.add(chave)
-        return false
-      })
-      .map((chave) => porChave.get(chave))
-      .filter((pagina): pagina is PaginaDoSistema => Boolean(pagina))
+    const filhos =
+      grupo.id === 'logistica'
+        ? filhosDaLogistica(porChave, abreAparelhos)
+        : grupo.chaves.map((chave) => porChave.get(chave)).filter((pagina): pagina is PaginaDoSistema => Boolean(pagina))
     if (filhos.length === 0) continue
     for (const filho of filhos) usadas.add(filho.chave)
     entradas.push({ tipo: 'grupo', id: grupo.id, rotulo: grupo.rotulo, filhos })

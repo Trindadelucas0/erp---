@@ -13,6 +13,10 @@ export const ATIVIDADES_LOGISTICA = [
   { valor: 'reposicao', rotulo: 'Reposição de picking', ajuda: 'Abastecer o endereço de separação.' },
   { valor: 'inventario', rotulo: 'Inventário (contagem de endereço)', ajuda: 'Contar o saldo de um endereço.' },
   { valor: 'movimentacao', rotulo: 'Movimentação entre endereços', ajuda: 'Mudar a mercadoria de endereço.' },
+  { valor: 'conferencia', rotulo: 'Conferência da separação', ajuda: 'Conferir o que outra pessoa separou. Sem ninguém marcado, o sistema chama quem tem a tela de separação.' },
+  { valor: 'carregamento', rotulo: 'Carregamento', ajuda: 'Colocar os volumes da carga no veículo. Sem ninguém marcado, o sistema chama quem separa.' },
+  { valor: 'balcao', rotulo: 'Atendente de balcão', ajuda: 'Entregar ao cliente o pedido separado. Sem ninguém marcado, o sistema chama quem cuida das entregas.' },
+  { valor: 'devolucao', rotulo: 'Conferência de devolução', ajuda: 'Conferir a mercadoria que o cliente devolveu. O cargo também precisa da tela de devoluções.' },
   { valor: 'entrega', rotulo: 'Entrega (motorista/ajudante)', ajuda: 'Sair com os pedidos para entregar. Não entra na ordem do coletor.' },
 ] as const
 

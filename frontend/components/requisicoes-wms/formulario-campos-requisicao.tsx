@@ -128,9 +128,10 @@ export function FormularioCamposRequisicao({ form, aoMudar, operadores, disabled
   }
 
   const separacaoJaGravada = form.tipoOperacao === 'separacao'
-  const opcoesTipo = separacaoJaGravada
-    ? [{ value: 'separacao', label: ROTULO_TIPO_OPERACAO.separacao }, ...OPCOES_TIPO_OPERACAO]
-    : OPCOES_TIPO_OPERACAO
+  // Tipo que não se cria mais por aqui (separação, guarda, limpeza): a ficha antiga continua mostrando o dela.
+  const opcoesTipo = OPCOES_TIPO_OPERACAO.some((o) => o.value === form.tipoOperacao)
+    ? OPCOES_TIPO_OPERACAO
+    : [{ value: form.tipoOperacao, label: ROTULO_TIPO_OPERACAO[form.tipoOperacao as keyof typeof ROTULO_TIPO_OPERACAO] ?? form.tipoOperacao }, ...OPCOES_TIPO_OPERACAO]
 
   return (
     <div className="grid gap-4 sm:grid-cols-2">

@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { ScanSearch } from 'lucide-react'
 import { CAMINHO_CONSULTA_COLETOR } from '@/lib/coletor-app'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
-import { telasDeLogistica } from '@/components/layout/layout-coletor'
+import { telasDeLogistica, temLogistica } from '@/components/layout/layout-coletor'
 import { iconeDaPagina, PAGINA_MINHA_MISSAO } from '@/lib/menu-grupos'
 
 /** Primeira tela do modo coletor: as tarefas de logística do cargo, em botões grandes. */
@@ -13,6 +13,7 @@ export default function PaginaInicioDoColetor() {
   if (carregando || !perfil) return <p className="p-2 text-base text-muted-foreground">Carregando…</p>
 
   const telas = telasDeLogistica(perfil.paginasPermitidas)
+  const comLogistica = temLogistica(perfil.paginasPermitidas)
   const missao = telas.find((tela) => tela.chave === PAGINA_MINHA_MISSAO.chave)
   const outras = telas.filter((tela) => tela.chave !== PAGINA_MINHA_MISSAO.chave)
   const IconeMissao = iconeDaPagina(PAGINA_MINHA_MISSAO.chave)
@@ -36,7 +37,7 @@ export default function PaginaInicioDoColetor() {
         </Link>
       ) : null}
 
-      {telas.length > 0 ? (
+      {comLogistica ? (
         <Link
           href={CAMINHO_CONSULTA_COLETOR}
           id="coletor-consulta"
@@ -69,7 +70,7 @@ export default function PaginaInicioDoColetor() {
         </ul>
       ) : null}
 
-      {telas.length === 0 ? (
+      {!comLogistica ? (
         <p role="status" className="rounded-xl border border-border bg-card p-4 text-base">
           O seu cargo não tem nenhuma tela de logística liberada. Peça a liberação a quem cuida dos cargos.
         </p>

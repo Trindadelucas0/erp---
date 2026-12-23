@@ -55,7 +55,7 @@ export type ConfigValeTransporte = {
   tetoDia: number | null
   /**
    * Local da empresa para buscar as linhas que passam perto. null = usa o ponto de saída do
-   * frete (Configurações › Logística › Frete).
+   * frete (Configurações › Logística › Veículos e frete).
    */
   localEmpresa?: { latitude: number; longitude: number; descricao: string } | null
 }

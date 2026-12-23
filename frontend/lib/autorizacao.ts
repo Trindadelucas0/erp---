@@ -49,6 +49,9 @@ const REGRAS: Record<string, RegraRecurso> = {
   'tipos-veiculo': { modulo: 'configuracoes' },
   'funcoes-logistica': { modulo: 'configuracoes' },
   'regras-convocacao': { modulo: 'configuracoes' },
+  'parametros-logistica': { modulo: 'configuracoes' },
+  veiculos: { modulo: 'configuracoes' },
+  'painel-logistica': { telasGravar: ['indicadores-separacao'], telasLer: ['indicadores-separacao'] },
   produtos: { modulo: 'produtos' },
   // Leitura só para quem abre uma tela que usa o dado: orçamentos, pedidos, compras e contas não são de qualquer login.
   orcamentos: { modulo: 'vendas', telasLer: ['orcamentos'] },
@@ -156,6 +159,9 @@ const LIVRES = new Set(['auth', 'pendencias', 'paginas', 'frete', 'ia', 'users',
 export const ROTAS_COM_CONFERENCIA_PROPRIA = new Set([
   'agente-claude',
   'aprovacoes-pendentes',
+  'cargas',
+  'chamadas-logistica',
+  'tarefas-livres',
   'coletores',
   'consulta-coletor',
   'zapsign',
@@ -285,7 +291,7 @@ export function autorizarRota(perfil: PerfilAutorizacao, metodo: string, segment
   }
   // Totem: o login do balcão alcança só a retirada; entregas, painel e confirmação são da tela Entregas.
   if (recurso === 'logistica' && segmentos[1] !== 'retirada' && !temTela(perfil, ['entregas'])) {
-    return 'Sem acesso à tela Entregas e retiradas.'
+    return 'Sem acesso à tela Pedidos da logística.'
   }
   // Créditos do fornecedor aparecem também no cadastro dele.
   if (recurso === 'pedidos-compra' && segmentos[1] === 'creditos-fornecedor' && metodo === 'GET') {
@@ -358,7 +364,7 @@ export function autorizarRota(perfil: PerfilAutorizacao, metodo: string, segment
         perfil.permissoes.includes('vendas:edit') ||
         (temTela(perfil, ['entregas']) && !soConsulta(perfil, 'entregas') && !bloqueios.includes('entregas/saida'))
         ? ''
-        : 'Sem permissão para registrar a saída do estoque (estoque:edit ou tela Entregas e retiradas).'
+        : 'Sem permissão para registrar a saída do estoque (estoque:edit ou tela Pedidos da logística).'
     }
   }
   const regra = REGRAS[recurso]
@@ -431,6 +437,8 @@ const TELAS_DO_RECURSO: Record<string, string[]> = {
   'tipos-veiculo': ['configuracoes'],
   'funcoes-logistica': ['configuracoes'],
   'regras-convocacao': ['configuracoes'],
+  'parametros-logistica': ['configuracoes'],
+  veiculos: ['configuracoes'],
   'configuracoes-compras': ['configuracoes'],
 }
 
@@ -459,7 +467,7 @@ function areaDeConfiguracao(segmentos: string[]): string {
   if (recurso === 'configuracoes-compras') return area('compras')
   if (recurso === 'condicoes-pagamento') return area('financeiro')
   if (recurso === 'ncms' || (recurso === 'focus-nfe' && sub === 'regras-fiscais')) return area('fiscal')
-  if (['tipos-veiculo', 'funcoes-logistica', 'regras-convocacao'].includes(recurso ?? '')) return area('logistica')
+  if (['tipos-veiculo', 'funcoes-logistica', 'regras-convocacao', 'parametros-logistica', 'veiculos'].includes(recurso ?? '')) return area('logistica')
   return ''
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  precisaConferir,
   METAS_PADRAO,
   calcularIndicadores,
   compararEnderecos,
@@ -155,12 +156,31 @@ describe('Missão de separação — prioridade, leitura e metas novas', () => {
   })
 
   it('validarMetas normaliza áreas de expedição e o liga/desliga da conferência', () => {
-    const r = validarMetas({ ...METAS_PADRAO, areasExpedicao: 'doca-1, Balcao ,,' as unknown as string[], exigirConferencia: true })
+    const r = validarMetas({ ...METAS_PADRAO, areasExpedicao: 'doca-1, Balcao ,,' as unknown as string[], conferencia: 'todos' })
     expect('metas' in r && r.metas.areasExpedicao).toEqual(['DOCA-1', 'BALCAO'])
     expect('metas' in r && r.metas.exigirConferencia).toBe(true)
     // Só `true` liga: texto qualquer não liga a conferência por engano.
     const t = validarMetas({ ...METAS_PADRAO, exigirConferencia: 'sim' as unknown as boolean })
     expect('metas' in t && t.metas.exigirConferencia).toBe(false)
     expect(validarMetas({ ...METAS_PADRAO, loteMaxPedidos: 9 })).toHaveProperty('erro')
+  })
+})
+
+describe('quais pedidos são conferidos', () => {
+  const entrega = { entrega: true, total: 100 }
+  const balcao = { entrega: false, total: 900 }
+  it('gravação antiga vale para todos ou nenhum', () => {
+    expect(validarMetas({ exigirConferencia: true })).toMatchObject({ metas: { conferencia: 'todos', exigirConferencia: true } })
+    expect(validarMetas({})).toMatchObject({ metas: { conferencia: 'desligada', exigirConferencia: false } })
+  })
+  it('segue o modo escolhido', () => {
+    expect(precisaConferir({ ...METAS_PADRAO, conferencia: 'todos' }, [balcao])).toBe(true)
+    expect(precisaConferir({ ...METAS_PADRAO, conferencia: 'entregas' }, [balcao])).toBe(false)
+    expect(precisaConferir({ ...METAS_PADRAO, conferencia: 'entregas' }, [balcao, entrega])).toBe(true)
+    expect(precisaConferir({ ...METAS_PADRAO, conferencia: 'acima_valor', conferenciaAcimaDe: 500 }, [entrega])).toBe(false)
+    expect(precisaConferir({ ...METAS_PADRAO, conferencia: 'acima_valor', conferenciaAcimaDe: 500 }, [balcao])).toBe(true)
+  })
+  it('acima de um valor exige o valor', () => {
+    expect(validarMetas({ conferencia: 'acima_valor' })).toHaveProperty('erro')
   })
 })

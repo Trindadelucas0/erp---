@@ -1,15 +1,15 @@
 'use client'
 
 /**
- * Logística › Saldo por endereço — quanto de cada produto está em cada endereço (picking e
+ * Logística › Estoque e endereços › Onde está: quanto de cada produto está em cada endereço (picking e
  * pulmão), o que já está prometido a separações, o que está na expedição e o que ainda não
  * tem endereço. O ajuste lança a contagem de um endereço (inventário ou guarda inicial).
  */
 import { FormEvent, useCallback, useEffect, useState } from 'react'
+import Link from 'next/link'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
-import { AbasEnderecos } from '@/components/estoque/abas-enderecos'
 import { PainelOperacoesWms } from '@/components/estoque/painel-operacoes-wms'
-import { PainelAjustesInventario } from '@/components/estoque/painel-ajustes-inventario'
+import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
 import { Button } from '@/components/ui/button'
 import { classesCampo } from '@/components/ui/classes-campo'
 import { clienteHttp } from '@/services/api'
@@ -37,6 +37,7 @@ function dataHora(iso: string) {
 }
 
 function ConteudoSaldos() {
+  const { perfil } = useSessaoDoUsuario()
   const [busca, setBusca] = useState('')
   const [termo, setTermo] = useState('')
   const [linhas, setLinhas] = useState<LinhaSaldoProduto[] | null>(null)
@@ -106,7 +107,7 @@ function ConteudoSaldos() {
       const ordens = data.requisicoes
         .map((r) => `nº ${r.numero}: ${formatarQtd(Number(r.quantidade ?? 0))} para ${r.destinoCodigo ?? 'endereço a definir'}`)
         .join('; ')
-      setAvisoGuarda({ produtoId: l.produtoId, tipo: 'ok', texto: `Guarda criada (${ordens}). Está em Logística › Requisições.` })
+      setAvisoGuarda({ produtoId: l.produtoId, tipo: 'ok', texto: `Guarda criada (${ordens}). Está em Painel › Todas as tarefas.` })
       await carregar()
       setVersaoPainel((v) => v + 1)
     } catch (falha) {
@@ -116,23 +117,32 @@ function ConteudoSaldos() {
     }
   }
 
+  async function contar(l: LinhaSaldoProduto, codigo: string) {
+    setGuardando(l.produtoId)
+    setAvisoGuarda(null)
+    try {
+      const { data } = await clienteHttp.post<{ requisicao: { numero: number } }>('/estoque-enderecos/contar', { produtoId: l.produtoId, endereco: codigo })
+      setAvisoGuarda({ produtoId: l.produtoId, tipo: 'ok', texto: `Contagem de ${codigo} pedida (tarefa nº ${data.requisicao.numero}). O sistema chama quem vai contar.` })
+      setVersaoPainel((v) => v + 1)
+    } catch (falha) {
+      setAvisoGuarda({ produtoId: l.produtoId, tipo: 'erro', texto: extrairMensagemApi(falha, 'Não foi possível pedir a contagem.') })
+    } finally {
+      setGuardando('')
+    }
+  }
+
+  const criaTarefa = !!perfil && (perfil.ehAdmin || perfil.paginasPermitidas.some((p) => p.chave === 'requisicoes'))
   const nomeProduto = (id: string) => linhas?.find((l) => l.produtoId === id)?.produtoNome ?? id
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-4">
       <div>
-        <h1 className="text-lg font-bold">Saldo por endereço</h1>
+        <h1 className="text-lg font-bold">Onde está cada produto</h1>
         <p className="text-sm text-muted-foreground">
           A separação tira primeiro do picking e depois do pulmão. Quando o picking fica abaixo do mínimo, o sistema cria uma
           reposição. O estoque total (físico) só baixa na expedição.
         </p>
       </div>
-
-      <AbasEnderecos atual="saldos" />
-
-      <PainelOperacoesWms key={versaoPainel} podeGravar aoMudar={() => void carregar()} />
-
-      <PainelAjustesInventario aoMudar={() => void carregar()} />
 
       <form
         className="flex flex-wrap items-end gap-2"
@@ -309,9 +319,21 @@ function ConteudoSaldos() {
                               )}
                             </td>
                             <td className="px-2 py-1">
-                              <Button type="button" size="sm" variant="outline" onClick={() => preparar(l, e.endereco, e.quantidade)}>
-                                Ajustar {e.endereco}
-                              </Button>
+                              <div className="flex flex-wrap gap-2">
+                                <Button type="button" size="sm" variant="outline" aria-label={`Ajustar ${e.endereco}`} onClick={() => preparar(l, e.endereco, e.quantidade)}>
+                                  Ajustar
+                                </Button>
+                                <Button type="button" size="sm" variant="outline" disabled={guardando === l.produtoId} aria-label={`Contar ${e.endereco}`} onClick={() => void contar(l, e.endereco)}>
+                                  Contar
+                                </Button>
+                                {criaTarefa && e.quantidade > 0 ? (
+                                  <Button asChild size="sm" variant="outline">
+                                    <Link href={`/requisicoes/nova?tipo=movimentacao&produtoId=${encodeURIComponent(l.produtoId)}&origem=${encodeURIComponent(e.endereco)}`} aria-label={`Mover de ${e.endereco}`}>
+                                      Mover
+                                    </Link>
+                                  </Button>
+                                ) : null}
+                              </div>
                             </td>
                           </tr>
                         )
@@ -326,6 +348,8 @@ function ConteudoSaldos() {
           ))}
         </ul>
       </section>
+
+      <PainelOperacoesWms key={versaoPainel} partes={['reposicao', 'etiquetas']} podeGravar aoMudar={() => void carregar()} />
 
       <section aria-labelledby="titulo-movimentos" className="space-y-2">
         <h2 id="titulo-movimentos" className="font-semibold">

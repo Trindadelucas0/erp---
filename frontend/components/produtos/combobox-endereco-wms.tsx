@@ -250,7 +250,7 @@ export function ComboboxEnderecoWms({
         {carregando && <li className="px-3 py-2 text-muted-foreground">Buscando...</li>}
         {!carregando && semPermissao && (
           <li className="px-3 py-2 text-muted-foreground">
-            Sem permissão para ver Endereços WMS. Cadastre o apartamento em Logística → Endereços WMS
+            Sem permissão para ver Endereços. Cadastre o apartamento em Estoque e endereços › Endereços
             ou peça acesso a essa tela.
           </li>
         )}
@@ -265,7 +265,7 @@ export function ComboboxEnderecoWms({
         )}
         {!carregando && !semPermissao && !erroRede && busca.trim() && opcoes.length === 0 && (
           <li className="px-3 py-2 text-muted-foreground">
-            Nenhum apartamento encontrado. Na tela Endereços WMS abra até o nível e cadastre o
+            Nenhum apartamento encontrado. Na tela Endereços abra até o nível e cadastre o
             apartamento (folha da árvore). Departamento, rua e prédio sozinhos não são endereço de produto.
           </li>
         )}
@@ -290,7 +290,7 @@ export function ComboboxEnderecoWms({
           className="text-xs text-primary underline-offset-2 hover:underline"
           onMouseDown={(e) => e.preventDefault()}
         >
-          Cadastrar apartamento em Endereços WMS
+          Cadastrar apartamento em Endereços
         </Link>
       </div>
     </div>

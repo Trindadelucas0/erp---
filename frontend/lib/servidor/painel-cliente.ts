@@ -41,6 +41,8 @@ export function pedidosDoPainel(banco: Banco, agora = new Date()): PedidoPainel[
     const etapa = etapaDoPedido(p)
     // Retirada e encomenda só entram quando o cliente pede no totem (aí a separação começa).
     if (etapa === 'aguardando_separacao' && modalidade !== 'no_ato') continue
+    // Separado antes de o cliente vir: ninguém está esperando por ele na loja.
+    if (p.separacaoAntecipada && !p.retiradaSolicitadaEm) continue
     const situacao = situacaoNoPainel({
       etapa,
       requisicoes: requisicoes.filter((r) => r.pedidoVendaId === p.id),
@@ -76,7 +78,7 @@ export async function tratarPainelPublico(metodo: string, segmentos: string[]): 
   if (metodo !== 'GET' || segmentos.length !== 2 || !TOKEN_PAINEL.test(token)) return { corpo: { mensagem: 'Link do painel inválido.' }, status: 404 }
   const banco = await lerBanco()
   if (tokenDoPainel(banco) !== token) {
-    return { corpo: { mensagem: 'Este link do painel não vale mais. Gere outro em Logística › Entregas e retiradas.' }, status: 404 }
+    return { corpo: { mensagem: 'Este link do painel não vale mais. Gere outro em Configurações › Logística › Aparelhos.' }, status: 404 }
   }
   const empresa = colecao(banco, 'empresas').find((e) => e.active !== false)
   const agora = new Date()

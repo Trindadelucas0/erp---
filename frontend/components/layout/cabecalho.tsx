@@ -32,7 +32,7 @@ const TITULOS_POR_ROTA: Record<string, string> = {
   '/devolucoes-venda': 'Devolução de vendas',
   '/vida-cliente': 'Vida do cliente',
   '/vida-fornecedor': 'Vida do fornecedor',
-  '/confirmar-devolucao': 'Confirmar devolução',
+  '/confirmar-devolucao': 'Devoluções de clientes',
   '/notas-fiscais/emissao': 'Emissão de nota fiscal',
   '/notas-fiscais/manual': 'Gerar nota manual',
   '/notas-fiscais/apuracao': 'Apuração de impostos',
@@ -52,17 +52,22 @@ const TITULOS_POR_ROTA: Record<string, string> = {
   '/pedidos-compra': 'Pedidos de compra',
   '/pedidos-compra/novo': 'Novo pedido de compra',
   '/entrada-notas': 'Entrada de Notas',
-  '/contagens': 'Contagens de entrada',
-  '/estoque': 'Estoque',
-  '/enderecos-wms': 'Endereços WMS',
-  '/saldos-endereco': 'Saldo por endereço',
-  '/requisicoes': 'Requisições',
-  '/requisicoes/nova': 'Nova requisição',
+  '/contagens': 'Contar notas',
+  '/guardar-mercadorias': 'Guardar',
+  '/estoque': 'Histórico do estoque',
+  '/enderecos-wms': 'Endereços',
+  '/saldos-endereco': 'Onde está',
+  '/saldos-endereco/inventario': 'Inventário',
+  '/painel-logistica': 'Painel da logística',
+  '/painel-logistica/tarefas-livres': 'Tarefas livres',
+  '/requisicoes': 'Todas as tarefas',
+  '/requisicoes/nova': 'Nova tarefa de estoque',
   '/separacao': 'Separação de pedidos',
   '/separacao/missao': 'Minha missão',
-  '/separacao/indicadores': 'Indicadores da separação',
+  '/separacao/indicadores': 'Indicadores da logística',
   '/separacao/conferencia': 'Conferência da separação',
-  '/entregas': 'Entregas e retiradas',
+  '/entregas': 'Pedidos',
+  '/minhas-entregas': 'Minhas entregas',
   '/totem-retirada': 'Totem de retirada',
   '/aprovacoes-pendentes': 'Aprovações pendentes',
   '/relatorios/dre': 'DRE',
@@ -83,7 +88,7 @@ const PREFIXOS_TITULO: { prefixo: string; titulo: string }[] = [
   { prefixo: '/pedidos-compra/', titulo: 'Pedido de compra' },
   { prefixo: '/entrada-notas/', titulo: 'Entrada de Notas' },
   { prefixo: '/contagens/', titulo: 'Contagem de entrada' },
-  { prefixo: '/requisicoes/', titulo: 'Requisição' },
+  { prefixo: '/requisicoes/', titulo: 'Tarefa de estoque' },
   { prefixo: '/separacao/', titulo: 'Separação de pedidos' },
 ]
 
@@ -93,7 +98,7 @@ export function resolverTituloRota(caminho: string | null): string {
     return TITULOS_POR_ROTA[caminho]
   }
   if (/\/requisicoes\/[^/]+\/executar\/?$/.test(caminho)) {
-    return 'Executar requisição'
+    return 'Fazer a tarefa'
   }
   if (/\/auditoria-entradas\/[^/]+\/precificacao\/?$/.test(caminho)) {
     return 'Precificação'

@@ -2,7 +2,7 @@
  * Cálculo do frete por distância e tempo (custo real da viagem + margem).
  *
  * Consumo (km/L) e desgaste por km são do veículo (Configurações › Logística ›
- * Tipos de Veículos); o resto vem de Configurações › Logística › Frete.
+ * Tipos de Veículos); o resto vem de Configurações › Logística › Veículos e frete.
  *
  *   km da viagem   = distância × 2 (ida e volta) ou × 1
  *   horas          = tempo de viagem (rota ou km ÷ velocidade média) + carga/descarga
@@ -187,9 +187,9 @@ export function descricaoVeiculos(nome: string, quantidade?: number | null): str
 /** O que falta no veículo para calcular o frete. */
 export function pendenciaVeiculo(v: VeiculoFrete | null | undefined): string {
   if (!v) return 'Escolha o veículo da entrega.'
-  if (!(Number(v.consumoKmPorLitro) > 0)) return `Cadastre o consumo (km/L) do veículo ${v.nome} em Configurações › Logística › Tipos de Veículos.`
+  if (!(Number(v.consumoKmPorLitro) > 0)) return `Cadastre o consumo (km/L) do veículo ${v.nome} em Configurações › Logística › Veículos e frete.`
   if (v.desgastePorKm == null || !(Number(v.desgastePorKm) >= 0)) {
-    return `Cadastre o desgaste por km do veículo ${v.nome} em Configurações › Logística › Tipos de Veículos.`
+    return `Cadastre o desgaste por km do veículo ${v.nome} em Configurações › Logística › Veículos e frete.`
   }
   return ''
 }

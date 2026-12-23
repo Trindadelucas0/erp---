@@ -98,6 +98,10 @@ import {
 } from '@/lib/servidor/recebimento'
 import { calcularRecebiveisCartao, rotuloCartao, type RecebiveisCartao } from '@/lib/financeiro/recebimento-cartao'
 import { ErroLogistica, iniciarLogistica, separacaoPendente, tratarLogistica, tratarRequisicoes } from '@/lib/servidor/logistica'
+import { tratarParametrosLogistica } from '@/lib/servidor/parametros-logistica'
+import { tratarChamadas } from '@/lib/servidor/chamadas-logistica'
+import { ligarRelogioDaLogistica } from '@/lib/servidor/relogio-logistica'
+import { tratarTarefasLivres } from '@/lib/servidor/tarefas-livres'
 import { tratarPainelPublico } from '@/lib/servidor/painel-cliente'
 import { tratarMissoesSeparacao } from '@/lib/servidor/missoes-separacao'
 import { consultaRapida } from '@/lib/servidor/consulta-coletor'
@@ -109,7 +113,11 @@ import { ErroEndereco, tratarEstoqueEnderecos } from '@/lib/servidor/estoque-end
 import { ajustarEstoqueDoProduto } from '@/lib/servidor/ajuste-estoque'
 import { ErroRecebimentoCompra } from '@/lib/servidor/recebimento-compras'
 import { tratarEntradaNotas } from '@/lib/servidor/entrada-notas'
-import { apagarAnexosDoRegistro, comAnexosDoPedido, tratarAnexos } from '@/lib/servidor/anexos'
+import { apagarAnexosDoRegistro, apagarFotoDaEntrega, comAnexosDoPedido, guardarFotoDaEntrega, lerFotoDaEntrega, tratarAnexos } from '@/lib/servidor/anexos'
+import { tratarCargas, tratarVeiculos } from '@/lib/servidor/cargas'
+import { atividadesDaPessoa } from '@/lib/servidor/funcoes-logistica'
+import { painelDaLogistica, processoDaLogistica } from '@/lib/servidor/painel-logistica'
+import { registrarSaida } from '@/lib/servidor/saida-estoque'
 import { ehRotaDeEnvioPedidoCompra, tratarEnvioPedidoCompra } from '@/lib/servidor/pedido-compra-envio'
 import { tratarRecorrencias } from '@/lib/servidor/recorrencias-financeiras'
 import { tratarRegrasConvocacao } from '@/lib/servidor/convocacao'
@@ -950,15 +958,6 @@ async function voltarPedidosSemPagamento() {
   })
 }
 
-/** Saída/retirada bloqueada pelo prazo vencido (texto), ou ''. */
-function bloqueioDeRetirada(banco: Banco, pedido: Registro): string {
-  if (!retiradaVencida(pedido, hojeIso())) return ''
-  const ate = String(pedido.retirarAte).split('-').reverse().join('/')
-  return normalizarParametrosVendas(banco.parametrosVendas).acaoRetiradaVencida === 'devolver_credito'
-    ? `O prazo de retirada do pedido nº ${pedido.numero} venceu em ${ate}: o pedido será devolvido e o valor vira crédito do cliente.`
-    : `O prazo de retirada do pedido nº ${pedido.numero} venceu em ${ate}. A mercadoria está bloqueada: um supervisor precisa liberar no pedido (botão “Liberar retirada”).`
-}
-
 // ─── Rotas especiais ─────────────────────────────────────────────────────────
 
 async function rotaEspecial(
@@ -1383,7 +1382,7 @@ async function rotaEspecial(
       }
       const banco = await lerBanco()
       const config = { ...CONFIG_FRETE_PADRAO, ...((banco.configFrete as Partial<ConfigFrete>) ?? {}) }
-      if (!config.origem) return erro('Defina o ponto de saída dos veículos em Configurações › Logística › Frete.', 400)
+      if (!config.origem) return erro('Defina o ponto de saída dos veículos em Configurações › Logística › Veículos e frete.', 400)
       return json(await calcularRota(config.origem, corpo.destino as PontoMapa, config.velocidadeMediaKmH))
     } catch (falha) {
       if (falha instanceof ErroMapa) return erro(falha.message, falha.status)
@@ -1391,7 +1390,7 @@ async function rotaEspecial(
     }
   }
 
-  // Configurações › Logística › Frete: parâmetros de custo do frete (um único registro).
+  // Configurações › Logística › Veículos e frete: parâmetros de custo do frete (um único registro).
   if (caminho === 'configuracoes/frete') {
     if (metodo === 'GET') {
       const banco = await lerBanco()
@@ -2285,34 +2284,8 @@ async function rotaEspecial(
           ? { erro: `O pedido nº ${dividido.numero} tem mais de um tipo de entrega: registre a saída de cada parte (No ato, A retirar, Entregar…) separadamente.`, status: 409 }
           : { erro: 'Pedido de venda não encontrado.', status: 404 }
       }
-      if (pedido.saidaEstoque || pedido.estoqueBaixado) return { erro: `A saída do ${nomeDoPedido(pedido)} já foi registrada.`, status: 409 }
-      if (etapaDoPedido(pedido) === 'aguardando_pagamento') {
-        return { erro: `O pedido nº ${pedido.numero} ainda não foi pago no caixa.`, status: 409 }
-      }
-      if (etapaDoPedido(pedido) === 'cancelado') return { erro: `O pedido nº ${pedido.numero} está cancelado.`, status: 409 }
-      if (pedido.devolvidoPorPrazo) {
-        return { erro: `O pedido nº ${pedido.numero} foi devolvido porque o prazo de retirada venceu.`, status: 409 }
-      }
-      const bloqueio = bloqueioDeRetirada(banco, pedido)
-      if (bloqueio) return { erro: bloqueio, status: 409 }
-      const pendente = separacaoPendente(banco, pedido)
-      if (pendente) return { erro: pendente, status: 409 }
-      const faltas = faltaDeEstoque(banco, itensQueSaem(banco, pedido))
-      if (faltas.length) return { erro: `Sem estoque para esta saída: ${faltas.join('; ')}.`, status: 409 }
-      const entrega = modalidadeDoPedido(pedido.prazoEntrega) === 'entregar'
-      let entregador: Registro | undefined
-      if (entrega && corpo.entregadorId) {
-        entregador = colecao(banco, 'funcionarios').find((f) => f.id === corpo.entregadorId)
-        if (!entregador) return { erro: 'Entregador não encontrado.', status: 404 }
-      }
-      baixarPedido(banco, pedido, usuario)
-      pedido.saidaEstoque = { em: new Date().toISOString(), por: String(usuario.nome ?? '') }
-      pedido.status = entrega ? 'saiu_para_entrega' : 'entregue'
-      if (entrega) pedido.entrega = { entregadorId: entregador?.id ?? null, entregadorNome: entregador?.nome ?? null, saiuEm: new Date().toISOString() }
-      else pedido.entrega = { entregueEm: new Date().toISOString(), confirmadoPor: String(usuario.nome ?? ''), recebidoPor: String(corpo.recebidoPor ?? '') || null }
-      if (pedido.notaFiscal) return { pedido: limpar(pedidoSemCusto(pedido)), nota: null, avisoNota: null }
-      const r = gerarNotaDoPedido(banco, pedido, String(usuario.nome ?? ''))
-      return { pedido: limpar(pedidoSemCusto(pedido)), nota: 'nota' in r ? r.nota : null, avisoNota: 'nota' in r ? null : r.aviso }
+      const r = registrarSaida(banco, pedido, usuario, corpo)
+      return 'erro' in r ? r : { pedido: limpar(pedidoSemCusto(pedido)), ...r }
     })
     if ('erro' in resultado) return erro(String(resultado.erro), Number(resultado.status))
     return json(resultado)
@@ -2938,6 +2911,9 @@ ligarBuscaDeNotas()
 ligarBuscaDeCtes()
 ligarBuscaDeNfses()
 
+// Logística: libera as entregas do dia e chama as pessoas mesmo sem nenhuma tela aberta.
+ligarRelogioDaLogistica()
+
 /** Gravações que mudam o saldo de um título a receber com boleto já emitido. */
 const TROCA_BOLETO = /^\/api\/(devolucoes-venda|contas-a-receber)(\/|$)/
 
@@ -3465,6 +3441,13 @@ async function rotear(
     }
   }
 
+  // Parâmetros da logística: quando o trabalho começa e quem o sistema chama (Configurações › Logística).
+  if (segmentos[0] === 'parametros-logistica') {
+    const resposta =
+      req.method === 'GET' ? tratarParametrosLogistica(await lerBanco(), req.method, corpo) : await alterarBanco((banco) => tratarParametrosLogistica(banco, req.method, corpo))
+    return json(resposta.corpo, resposta.status ?? 200)
+  }
+
   // Coletores: o app avisa a versão e quem está usando; o gestor vê a lista.
   if (segmentos[0] === 'coletores') {
     if (req.method === 'POST' && segmentos[1] === 'presenca') {
@@ -3514,6 +3497,80 @@ async function rotear(
       if (falha instanceof ErroLogistica) return erro(falha.message, falha.status)
       throw falha
     }
+  }
+
+  // Chamadas e tarefas livres: o sistema chama a pessoa certa em qualquer tela (o tratamento confere quem é).
+  if (segmentos[0] === 'chamadas-logistica' || segmentos[0] === 'tarefas-livres') {
+    const responder = (banco: Banco) => {
+      const perfil = montarPerfilPessoa(banco, usuario)
+      const acesso = { supervisor: perfil.ehAdmin || perfil.paginasPermitidas.some((p) => p.chave === 'indicadores-separacao') }
+      return segmentos[0] === 'chamadas-logistica'
+        ? tratarChamadas(banco, req.method, segmentos, corpo, usuario, acesso)
+        : tratarTarefasLivres(banco, req.method, segmentos, corpo, usuario, acesso)
+    }
+    try {
+      const resposta = req.method === 'GET' ? responder(await lerBanco()) : await alterarBanco(responder)
+      return json(resposta.corpo, resposta.status ?? 200)
+    } catch (falha) {
+      if (falha instanceof ErroLogistica) return erro(falha.message, falha.status)
+      throw falha
+    }
+  }
+
+  // Cargas de entrega: quem cuida dos pedidos, quem carrega e o motorista (o tratamento confere quem é).
+  if (segmentos[0] === 'cargas') {
+    const responder = (banco: Banco) => {
+      const perfil = montarPerfilPessoa(banco, usuario)
+      const tem = (tela: string) => perfil.ehAdmin || perfil.paginasPermitidas.some((p) => p.chave === tela)
+      const altera = (item: string) => perfil.ehAdmin || !perfil.bloqueiosEfetivos.includes(item)
+      return tratarCargas(banco, req.method, segmentos, corpo, usuario, {
+        consulta: tem('entregas'),
+        gestao: tem('entregas') && altera('entregas/edit'),
+        saida: altera('entregas/saida'),
+        confirmar: altera('entregas/confirmar'),
+        deposito: (tem('separacao') && altera('separacao/edit')) || atividadesDaPessoa(banco, String(usuario.id)).includes('carregamento'),
+        motorista: tem('minhas-entregas') && altera('minhas-entregas/edit'),
+      })
+    }
+    let foto: string | null = null
+    try {
+      if (req.method === 'GET') {
+        const resposta = responder(await lerBanco())
+        return json(resposta.corpo, resposta.status ?? 200)
+      }
+      // A foto vira arquivo (fora do banco e da auditoria); no pedido fica só a referência.
+      if (corpo.foto) foto = await guardarFotoDaEntrega(String(corpo.foto))
+      delete corpo.foto
+      corpo.fotoId = foto
+      const resposta = await alterarBanco(responder)
+      return json(resposta.corpo, resposta.status ?? 200)
+    } catch (falha) {
+      if (foto) await apagarFotoDaEntrega(foto)
+      if (falha instanceof ErroLogistica) return erro(falha.message, falha.status)
+      throw falha
+    }
+  }
+
+  // Veículos da frota (Configurações › Logística › Veículos e frete).
+  if (segmentos[0] === 'veiculos') {
+    try {
+      const resposta = req.method === 'GET' ? tratarVeiculos(await lerBanco(), req.method, segmentos, corpo) : await alterarBanco((banco) => tratarVeiculos(banco, req.method, segmentos, corpo))
+      return json(resposta.corpo, resposta.status ?? 200)
+    } catch (falha) {
+      if (falha instanceof ErroLogistica) return erro(falha.message, falha.status)
+      throw falha
+    }
+  }
+
+  // Painel da logística: o que está acontecendo e o que precisa de decisão. Só leitura.
+  if (segmentos[0] === 'painel-logistica' && req.method === 'GET') return json(segmentos[1] === 'processo' ? processoDaLogistica(await lerBanco()) : painelDaLogistica(await lerBanco()))
+
+  // Comprovante da entrega (foto tirada pelo motorista).
+  if (segmentos[0] === 'logistica' && segmentos[1] === 'pedidos' && segmentos[3] === 'foto' && req.method === 'GET') {
+    const pedido = acharPedidoDaLogistica(await lerBanco(), segmentos[2])
+    const foto = await lerFotoDaEntrega((pedido?.entrega as { fotoId?: string } | undefined)?.fotoId)
+    if (!foto) return erro('Esta entrega não tem foto.', 404)
+    return new NextResponse(new Uint8Array(foto), { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' } })
   }
 
   // Saldo por endereço (WMS): consulta, ajuste/inventário e histórico.

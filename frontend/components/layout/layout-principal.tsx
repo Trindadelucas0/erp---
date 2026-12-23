@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { BarraLateral } from '@/components/layout/barra-lateral'
 import { Cabecalho } from '@/components/layout/cabecalho'
+import { AbasDaLogistica } from '@/components/logistica/abas-da-logistica'
 import { AvisoTarefaCritica } from '@/components/logistica/aviso-tarefa-critica'
 import { ProvedorDeAtalhos } from '@/components/compartilhado/provedor-de-atalhos'
 import { ProvedorPendencias } from '@/components/pendencias/provedor-pendencias'
@@ -46,7 +47,10 @@ export function LayoutPrincipal({ children }: Props) {
         <Cabecalho aoAbrirMenuMobile={() => setMenuAberto(true)} />
         {/* pb-16: folga para o botão de pendências fixo no canto não cobrir o fim da página */}
         <main className="min-w-0 flex-1 p-3 pb-16 md:p-4 md:pb-16">
-          <div className="mx-auto w-full min-w-0 max-w-7xl">{children}</div>
+          <div className="mx-auto w-full min-w-0 max-w-7xl">
+            <AbasDaLogistica />
+            {children}
+          </div>
         </main>
       </div>
     </div>

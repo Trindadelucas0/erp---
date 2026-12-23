@@ -326,7 +326,7 @@ function Conteudo() {
             </div>
           </Bloco>
 
-          <Bloco titulo="Logística" link={{ href: '/entregas', rotulo: 'Ver entregas e retiradas' }}>
+          <Bloco titulo="Logística" link={{ href: '/entregas', rotulo: 'Ver pedidos na logística' }}>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <Cartao titulo="Tempo médio de separação">
                 <p className="text-2xl font-semibold tabular-nums">{duracao(dados.logistica.tempoMedioSeparacaoMin)}</p>

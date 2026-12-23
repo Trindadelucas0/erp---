@@ -12,6 +12,8 @@
  *   PUT    /logistica/pedidos/:id/agendamento             → { data, hora, periodo }
  *   POST   /logistica/pedidos/:id/separacao               → libera a separação agora
  *   POST   /logistica/pedidos/:id/entregue                → confirma a entrega
+ *   POST   /logistica/pedidos/:id/cliente-chegou          → o cliente está no balcão para retirar
+ *   GET    /logistica/pedidos                             → todos, com quem está cada um
  *   GET    /logistica/retirada?busca=                     → pedidos para o totem
  *   POST   /logistica/retirada/:pedidoId                  → cliente pediu a retirada no totem
  */
@@ -58,8 +60,12 @@ import { textosContemTodosTermos } from '@/lib/normalizar-busca'
 import { formatarNumeroRequisicao, rotuloNfDaRequisicao } from '@/lib/requisicoes-wms'
 import { sugerirEnderecoGuarda } from '@/lib/servidor/wms-operacoes'
 import { hojeDataCivil, retiradaVencida } from '@/lib/entrega-agendada'
+import { encomendasQueChegaram } from '@/lib/servidor/chamadas-logistica'
 import { chamarNoPainel, gerarTokenDoPainel, tokenDoPainel } from '@/lib/servidor/painel-cliente'
 import { numeroRecebido } from '@/lib/numero-brasileiro'
+import { entregasLiberadasAte } from '@/lib/parametros-logistica'
+import { pedidosDaTela } from '@/lib/servidor/painel-logistica'
+import { parametrosLogisticaDe } from '@/lib/servidor/parametros-logistica'
 
 const MENSAGEM_TOTEM_RETIRADA_VENCIDA = 'O prazo para retirar este pedido venceu. Procure o balcão.'
 
@@ -323,9 +329,11 @@ export function criarOrdensDoItem(
 ): Registro[] {
   const requisicoes = colecao(banco, 'requisicoes')
   const modalidade = modalidadeDoPedido(pedido.prazoEntrega)
-  const prioridade = prioridadeDaSeparacao(modalidade, horaParaPrioridade(pedido),regrasConvocacaoDe(banco).prioridadeSeparacao)
+  const regraPrioridade = regrasConvocacaoDe(banco).prioridadeSeparacao
+  // Separada antes de o cliente vir: ninguém está esperando no balcão.
+  const prioridade = pedido.separacaoAntecipada && !pedido.retiradaSolicitadaEm ? regraPrioridade.entregaDepois : prioridadeDaSeparacao(modalidade, horaParaPrioridade(pedido), regraPrioridade)
   const criadas: Registro[] = []
-  for (const parte of alocarSeparacao(banco, produto, quantidade)) {
+  for (const parte of alocarSeparacao(banco, produto, quantidade, !!pedido.eraEncomenda || modalidade === 'encomenda')) {
     const parado = parte.semSaldo && produto?.id ? saldoForaDeUso(banco, String(produto.id)) : ''
     const req: Registro = {
       id: novoId(),
@@ -350,7 +358,7 @@ export function criarOrdensDoItem(
       observacao:
         `Pedido nº ${pedido.numero} — ${pedido.clienteNome ?? ''} (${modalidade === 'entregar' ? 'entrega' : modalidade === 'no_ato' ? 'no ato' : 'retirada'}).` +
         (parte.semSaldo ? ' Sem saldo nos endereços: procure na área de recebimento.' : '') +
-        (parado ? ` Há saldo em endereço bloqueado ou inativo (${parado}): libere em Endereços WMS ou mova a mercadoria.` : '') +
+        (parado ? ` Há saldo em endereço bloqueado ou inativo (${parado}): libere em Estoque e endereços ou mova a mercadoria.` : '') +
         (observacaoExtra ? ` ${observacaoExtra}` : ''),
       eventos: [],
       createdAt: agora(),
@@ -365,13 +373,18 @@ export function criarOrdensDoItem(
   return criadas
 }
 
-/** Libera a separação das entregas agendadas para hoje (ou atrasadas). */
-export function liberarEntregasDoDia(banco: Banco): number {
+/** A entrega já pode ser separada agora? (dia e horário de Configurações › Logística) */
+function entregaNaHoraDeSeparar(banco: Banco, agendamento: { data?: string } | undefined, quando: Date): boolean {
+  return entregaLiberadaParaSeparar(agendamento, entregasLiberadasAte(parametrosLogisticaDe(banco), quando))
+}
+
+/** Libera a separação das entregas cujo dia e horário já chegaram (ou atrasadas). */
+export function liberarEntregasDoDia(banco: Banco, quando = new Date()): number {
   let liberadas = 0
   for (const pedido of pedidosDaLogistica(banco)) {
     if (modalidadeDoPedido(pedido.prazoEntrega) !== 'entregar') continue
     if (etapaDoPedido(pedido) !== 'aguardando_separacao') continue
-    if (!entregaLiberadaParaSeparar(pedido.agendamento as { data?: string } | undefined)) continue
+    if (!entregaNaHoraDeSeparar(banco, pedido.agendamento as { data?: string } | undefined, quando)) continue
     if (separacoesDoPedido(banco, String(pedido.id)).some((r) => ATIVAS.includes(String(r.status)))) continue
     try {
       criarSeparacaoDoPedido(banco, pedido, null)
@@ -416,8 +429,12 @@ export function iniciarLogistica(banco: Banco, pedido: Registro, usuario: Regist
     if (modalidade === 'entregar') {
       adotarDataDaVenda(pedido)
       const agendamento = pedido.agendamento as { data?: string } | undefined
-      if (entregaLiberadaParaSeparar(agendamento)) return { separacoes: criarSeparacaoDoPedido(banco, pedido, usuario), aviso: null }
-      return { separacoes: [], aviso: agendamento?.data ? null : 'Entrega sem data: agende em Logística › Entregas e retiradas.' }
+      if (entregaNaHoraDeSeparar(banco, agendamento, new Date())) return { separacoes: criarSeparacaoDoPedido(banco, pedido, usuario), aviso: null }
+      return { separacoes: [], aviso: agendamento?.data ? null : 'Entrega sem data: agende em Logística › Pedidos.' }
+    }
+    if (modalidade === 'a_retirar' && parametrosLogisticaDe(banco).inicioRetirada === 'pagamento') {
+      pedido.separacaoAntecipada = true
+      return { separacoes: criarSeparacaoDoPedido(banco, pedido, usuario), aviso: null }
     }
     return { separacoes: [], aviso: 'O cliente pede a retirada no totem quando vier buscar; a separação sai nessa hora.' }
   } catch (e) {
@@ -432,11 +449,11 @@ export function separacaoPendente(banco: Banco, pedido: Registro): string {
   if (abertas.length) return `A separação do pedido nº ${pedido.numero} ainda não terminou (${abertas.length} item(ns) em aberto).`
   const faltas = lista.filter((r) => r.status === 'falta')
   if (faltas.length) {
-    return `O pedido nº ${pedido.numero} tem ${faltas.length} item(ns) em falta na separação, aguardando decisão do supervisor (Separação › Indicadores).`
+    return `O pedido nº ${pedido.numero} tem ${faltas.length} item(ns) em falta na separação, aguardando decisão do supervisor (Logística › Painel).`
   }
   const bloqueadas = lista.filter((r) => r.status === 'bloqueada')
   if (bloqueadas.length) {
-    return `O pedido nº ${pedido.numero} tem ordem de separação bloqueada (nº ${bloqueadas.map((r) => r.numero).join(', ')}): desbloqueie ou cancele em Requisições.`
+    return `O pedido nº ${pedido.numero} tem ordem de separação bloqueada (nº ${bloqueadas.map((r) => r.numero).join(', ')}): desbloqueie ou cancele em Painel › Todas as tarefas.`
   }
   const travada = separacaoTravadaNaMissao(banco, String(pedido.id))
   if (travada) return travada
@@ -577,6 +594,8 @@ export function aoConcluirSeparacao(banco: Banco, r: Registro, usuario: Registro
     const anterior = (pedido.separacao as Record<string, unknown> | undefined) ?? {}
     pedido.separacao = { ...anterior, concluidaEm: agora(), por: String(usuario.nome ?? '') }
     pedido.avisoLogistica = null
+    // O cliente está na loja esperando: a TV chama sem ninguém apertar nada.
+    if (modalidadeDoPedido(pedido.prazoEntrega) !== 'entregar' && (modalidadeDoPedido(pedido.prazoEntrega) === 'no_ato' || pedido.retiradaSolicitadaEm)) chamarNoPainel(pedido, null)
   } else {
     pedido.status = 'aguardando_separacao'
     if (falta) pedido.avisoLogistica = `Falta separar: ${falta}. Use "Separar agora" ou registre a devolução do item.`
@@ -837,7 +856,7 @@ export function tratarRequisicoes(
       ]) {
         if (!mudou(campoId, r[campoId] ?? idDoEndereco(banco, r[campoCodigo]))) continue
         const codigo = codigoDoEndereco(banco, corpo[campoId])
-        if (corpo[campoId] && !codigo) throw new ErroLogistica('Endereço não encontrado em Endereços WMS.', 404)
+        if (corpo[campoId] && !codigo) throw new ErroLogistica('Endereço não encontrado em Estoque e endereços.', 404)
         r[campoId] = corpo[campoId] || null
         r[campoCodigo] = codigo
         if (campoCodigo === 'destinoCodigo' && !codigo && r.tipoOperacao !== 'armazenagem') {
@@ -849,7 +868,7 @@ export function tratarRequisicoes(
     // Já começou sem destino (ordem antiga ou guarda sem sugestão): dá para escolher e então concluir.
     if (emAndamento && !r.destinoCodigo && corpo.destinoEnderecoId && MOVEM_SALDO.includes(String(r.tipoOperacao))) {
       const codigo = codigoDoEndereco(banco, corpo.destinoEnderecoId)
-      if (!codigo) throw new ErroLogistica('Endereço não encontrado em Endereços WMS.', 404)
+      if (!codigo) throw new ErroLogistica('Endereço não encontrado em Estoque e endereços.', 404)
       r.destinoEnderecoId = corpo.destinoEnderecoId
       r.destinoCodigo = codigo
     }
@@ -866,7 +885,7 @@ export function tratarRequisicoes(
       exigirVezNaConvocacao(banco, r, usuario)
       // A guarda de devolução acha o destino na conferência de qualidade; as outras precisam dele antes.
       const semDestino = r.devolucaoId ? '' : faltaDestino(banco, r)
-      if (semDestino) throw new ErroLogistica(`${semDestino} O destino é preenchido na ficha da requisição nº ${r.numero}, em Requisições.`, 409)
+      if (semDestino) throw new ErroLogistica(`${semDestino} O destino é preenchido na ficha da requisição nº ${r.numero}, em Painel › Todas as tarefas.`, 409)
       if (!r.responsavelId) {
         r.responsavelId = usuario.id
         r.responsavelNome = usuario.nome ?? null
@@ -909,7 +928,7 @@ export function tratarRequisicoes(
         return { corpo: { requisicao: paraTela(banco, r), aviso: comProblema.aviso } }
       }
       const semDestino = faltaDestino(banco, r)
-      if (semDestino) throw new ErroLogistica(`${semDestino} O destino é preenchido na ficha da requisição nº ${r.numero}, em Requisições.`, 409)
+      if (semDestino) throw new ErroLogistica(`${semDestino} O destino é preenchido na ficha da requisição nº ${r.numero}, em Painel › Todas as tarefas.`, 409)
       if (!paraTela(banco, r).conferenciaOk) {
         throw new ErroLogistica(
           r.tipoOperacao !== 'separacao'
@@ -1045,7 +1064,7 @@ function enderecoTexto(pedido: Registro): string {
   return [e.logradouro, e.numero, e.bairro, e.cidade, e.uf].filter(Boolean).join(', ')
 }
 
-function resumoPedido(banco: Banco, p: Registro) {
+export function resumoPedido(banco: Banco, p: Registro) {
   const seps = separacoesDoPedido(banco, String(p.id))
   const ativas = seps.filter((r) => ATIVAS.includes(String(r.status)))
   const etapa = etapaDoPedido(p)
@@ -1081,6 +1100,69 @@ function acharPedido(banco: Banco, id: string) {
   const p = acharPedidoDaLogistica(banco, id)
   if (!p) throw new ErroLogistica('Pedido de venda não encontrado.', 404)
   return p
+}
+
+/**
+ * Marca a data da entrega. A encomenda com frete vira entrega aqui: a mercadoria já chegou e, da
+ * separação em diante, o caminho é o mesmo.
+ */
+export function agendarEntrega(banco: Banco, pedido: Registro, corpo: Record<string, unknown>, usuario: Registro) {
+  const encomenda = modalidadeDoPedido(pedido.prazoEntrega) === 'encomenda' && Number(pedido.valorFrete) > 0
+  if (modalidadeDoPedido(pedido.prazoEntrega) !== 'entregar' && !encomenda) throw new ErroLogistica('Só pedido com entrega tem agendamento.')
+  const etapa = etapaDoPedido(pedido)
+  if (['cancelado', 'devolvido'].includes(etapa)) throw new ErroLogistica('Este pedido foi cancelado ou devolvido: não há entrega para agendar.', 409)
+  if (['saiu_para_entrega', 'entregue'].includes(etapa)) throw new ErroLogistica('Esta entrega já saiu.', 409)
+  if (encomenda) {
+    if (etapa === 'aguardando_pagamento') throw new ErroLogistica('Este pedido ainda não foi pago.', 409)
+    if (faltaDeEstoque(banco, itensQueSaem(banco, pedido)).length) throw new ErroLogistica('A mercadoria desta encomenda ainda não chegou.', 409)
+    const semControle = itensQueSaem(banco, pedido).some((i) => {
+      const produto = produtoDoItem(banco, i)
+      return !produto || produto.controlaEstoque === false
+    })
+    if (etapa === 'aguardando_separacao' && !pedido.temSeparacao && !semControle && !encomendasQueChegaram(banco).some((x) => x.id === pedido.id)) {
+      throw new ErroLogistica('O que chegou está guardado para uma encomenda vendida antes desta.', 409)
+    }
+  }
+  const data = String(corpo.data ?? '')
+  const hora = String(corpo.hora ?? '')
+  const problema = validarAgendamento(data, hora)
+  if (problema) throw new ErroLogistica(problema)
+  if (encomenda) {
+    pedido.prazoEntrega = 'entregar'
+    pedido.eraEncomenda = true
+    pedido.clienteAvisadoEm = agora()
+    pedido.clienteAvisadoPor = String(usuario.nome ?? '')
+  }
+  // Sem o período no pedido, vale o que já estava (o combinado na venda): decide a prioridade.
+  const periodo = 'periodo' in corpo ? corpo.periodo : (pedido.agendamento as { periodo?: string | null } | undefined)?.periodo
+  pedido.agendamento = { data, hora: hora || null, periodo: periodo === 'manha' || periodo === 'tarde' ? periodo : null, por: String(usuario.nome ?? ''), em: agora() }
+  pedido.avisoLogistica = null
+  liberarEntregasDoDia(banco)
+}
+
+/** O cliente chegou para retirar: o que ainda está em separação passa na frente. */
+function clienteChegou(banco: Banco, pedido: Registro) {
+  pedido.retiradaSolicitadaEm = pedido.retiradaSolicitadaEm ?? agora()
+  const prioridade = prioridadeDaSeparacao(modalidadeDoPedido(pedido.prazoEntrega), null, regrasConvocacaoDe(banco).prioridadeSeparacao)
+  for (const r of separacoesDoPedido(banco, String(pedido.id))) {
+    if (!ATIVAS.includes(String(r.status)) || Number(r.prioridade) <= prioridade) continue
+    r.prioridade = prioridade
+    const missao = missaoDaRequisicao(banco, r)
+    if (missao && Number(missao.prioridade) > prioridade) missao.prioridade = prioridade
+  }
+}
+
+/** Separa com o cliente já esperando: a marca vem antes, porque é ela que decide a prioridade. */
+function separarComClienteAqui(banco: Banco, pedido: Registro, usuario: Registro): number[] {
+  const antes = pedido.retiradaSolicitadaEm
+  pedido.retiradaSolicitadaEm = antes ?? agora()
+  try {
+    return criarSeparacaoDoPedido(banco, pedido, usuario)
+  } catch (e) {
+    if (antes === undefined) delete pedido.retiradaSolicitadaEm
+    else pedido.retiradaSolicitadaEm = antes
+    throw e
+  }
 }
 
 export function tratarLogistica(
@@ -1130,27 +1212,32 @@ export function tratarLogistica(
     return { corpo: { separacao: situacaoDosColaboradores(banco, 'separacao'), entrega: situacaoDosColaboradores(banco, 'entrega') } }
   }
 
+  if (metodo === 'GET' && rota === 'pedidos' && !id) return { corpo: pedidosDaTela(banco) }
+
   if (rota === 'pedidos' && id) {
     const pedido = acharPedido(banco, id)
     if ((metodo === 'PUT' || metodo === 'PATCH') && acao === 'agendamento') {
-      if (modalidadeDoPedido(pedido.prazoEntrega) !== 'entregar') throw new ErroLogistica('Só pedido com entrega tem agendamento.')
-      if (['cancelado', 'devolvido'].includes(etapaDoPedido(pedido))) throw new ErroLogistica('Este pedido foi cancelado ou devolvido: não há entrega para agendar.', 409)
-      if (['saiu_para_entrega', 'entregue'].includes(etapaDoPedido(pedido))) throw new ErroLogistica('Esta entrega já saiu.', 409)
-      const data = String(corpo.data ?? '')
-      const hora = String(corpo.hora ?? '')
-      const problema = validarAgendamento(data, hora, hoje)
-      if (problema) throw new ErroLogistica(problema)
-      // Sem o período no pedido, vale o que já estava (o combinado na venda): decide a prioridade.
-      const periodo = 'periodo' in corpo ? corpo.periodo : (pedido.agendamento as { periodo?: string | null } | undefined)?.periodo
-      pedido.agendamento = { data, hora: hora || null, periodo: periodo === 'manha' || periodo === 'tarde' ? periodo : null, por: String(usuario.nome ?? ''), em: agora() }
-      pedido.avisoLogistica = null
-      liberarEntregasDoDia(banco)
+      agendarEntrega(banco, pedido, corpo, usuario)
       return { corpo: { pedido: resumoPedido(banco, pedido) } }
     }
     if (metodo === 'POST' && acao === 'separacao') {
       pedido.avisoLogistica = null
-      const numeros = criarSeparacaoDoPedido(banco, pedido, usuario)
+      // Mandar separar uma retirada pelo balcão quer dizer que o cliente está ali.
+      const retira = ['a_retirar', 'encomenda'].includes(modalidadeDoPedido(pedido.prazoEntrega))
+      const numeros = retira ? separarComClienteAqui(banco, pedido, usuario) : criarSeparacaoDoPedido(banco, pedido, usuario)
       return { corpo: { pedido: resumoPedido(banco, pedido), separacoes: numeros }, status: 201 }
+    }
+    if (metodo === 'POST' && acao === 'cliente-chegou') {
+      if (!['a_retirar', 'encomenda'].includes(modalidadeDoPedido(pedido.prazoEntrega))) throw new ErroLogistica('Este pedido não é de retirada.', 409)
+      if (pedido.devolvidoPorPrazo || retiradaVencida(pedido, hojeDataCivil())) throw new ErroLogistica('O prazo de retirada venceu: um supervisor precisa liberar no pedido (botão “Liberar retirada”).', 409)
+      if (etapaDoPedido(pedido) === 'aguardando_separacao') {
+        separarComClienteAqui(banco, pedido, usuario)
+      } else if (['em_separacao', 'separado'].includes(etapaDoPedido(pedido))) {
+        clienteChegou(banco, pedido)
+        if (etapaDoPedido(pedido) === 'separado') chamarNoPainel(pedido, null)
+      } else throw new ErroLogistica(`O pedido nº ${pedido.numero} está "${ROTULO_ETAPA[etapaDoPedido(pedido)]}": não há o que retirar.`, 409)
+      distribuirSeparacoes(banco)
+      return { corpo: { pedido: resumoPedido(banco, pedido) } }
     }
     if (metodo === 'POST' && acao === 'chamar-painel') {
       if (etapaDoPedido(pedido) !== 'separado') throw new ErroLogistica('Só dá para chamar no painel um pedido que já está separado.', 409)
@@ -1174,11 +1261,16 @@ export function tratarLogistica(
       if (!d) throw new ErroLogistica('Digite o número do pedido ou o CPF/CNPJ.')
       const clientes = colecao(banco, 'clientes').filter((c) => d.length >= 11 && digitos(c.cnpj ?? c.cpf ?? c.documento) === d)
       const hoje = hojeDataCivil()
+      /** Separados antes de o cliente vir: no totem ele ainda precisa avisar que chegou. */
+      const separadaAntes = new Set<unknown>()
       const pedidos = pedidosDaLogistica(banco)
         .filter((p) => ['a_retirar', 'encomenda'].includes(modalidadeDoPedido(p.prazoEntrega)))
         .filter((p) => String(p.numero) === d || clientes.some((c) => c.id === p.clienteId))
         .filter((p) => !p.devolvidoPorPrazo)
-        .map((p) => ({ resumo: resumoPedido(banco, p), vencida: retiradaVencida(p, hoje) }))
+        .map((p) => {
+          if (!p.retiradaSolicitadaEm) separadaAntes.add(p.id)
+          return { resumo: resumoPedido(banco, p), vencida: retiradaVencida(p, hoje) }
+        })
         .filter(({ resumo }) => !['entregue', 'cancelado', 'devolvido'].includes(resumo.etapa))
         .map(({ resumo: p, vencida }) => ({
           id: p.id,
@@ -1187,7 +1279,7 @@ export function tratarLogistica(
           cliente: String(p.clienteNome).split(' ')[0],
           quantidadeItens: p.quantidadeItens,
           etapa: p.etapa,
-          podeRetirar: p.etapa === 'aguardando_separacao' && !vencida,
+          podeRetirar: !vencida && (p.etapa === 'aguardando_separacao' || (['em_separacao', 'separado'].includes(p.etapa) && separadaAntes.has(p.id))),
           aviso: vencida
             ? MENSAGEM_TOTEM_RETIRADA_VENCIDA
             : p.etapa === 'aguardando_pagamento'
@@ -1205,9 +1297,22 @@ export function tratarLogistica(
         throw new ErroLogistica('Este pedido foi devolvido porque o prazo de retirada venceu. Procure o balcão.', 409)
       }
       if (retiradaVencida(pedido, hojeDataCivil())) throw new ErroLogistica(MENSAGEM_TOTEM_RETIRADA_VENCIDA, 409)
+      if (!pedido.retiradaSolicitadaEm && ['em_separacao', 'separado'].includes(etapaDoPedido(pedido))) {
+        clienteChegou(banco, pedido)
+        const pronto = etapaDoPedido(pedido) === 'separado'
+        if (pronto) chamarNoPainel(pedido, null)
+        distribuirSeparacoes(banco)
+        return {
+          corpo: {
+            pedido: { id: pedido.id, numero: String(pedido.numero) },
+            separacoes: [],
+            mensagem: pronto ? `Pedido nº ${pedido.numero} já está separado. Vá ao balcão para retirar.` : `Pedido nº ${pedido.numero} está terminando de ser separado. Aguarde ser chamado no balcão.`,
+          },
+          status: 201,
+        }
+      }
       try {
-        const numeros = criarSeparacaoDoPedido(banco, pedido, usuario)
-        pedido.retiradaSolicitadaEm = agora()
+        const numeros = separarComClienteAqui(banco, pedido, usuario)
         const responsaveis = [...new Set(separacoesDoPedido(banco, String(pedido.id)).map((r) => r.responsavelNome).filter(Boolean))]
         return {
           corpo: {

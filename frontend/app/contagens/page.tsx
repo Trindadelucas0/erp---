@@ -230,10 +230,8 @@ function ConteudoListaContagens() {
           cega: sem quantidade da nota, sem valor e sem DANFE. NFS-e/CT-e não aparecem aqui.
         </p>
         <p className="mb-3 text-sm text-muted-foreground">
-          <strong>Convocação ativa:</strong> o sistema entrega cada nota a quem está disponível no
-          coletor (tela Minha missão), como na separação de pedidos. Nota <strong>na fila</strong>{' '}
-          ainda não tem ninguém convocado e pode ser iniciada aqui; nota convocada para outra pessoa
-          só ela começa.
+          O sistema chama quem conta cada nota, pela Minha missão. Nota <strong>na fila</strong> ainda não tem ninguém e pode ser
+          iniciada aqui; a que já tem uma pessoa, só ela começa.
         </p>
         {erro && (
           <p className="mb-3 text-sm text-destructive" role="alert">

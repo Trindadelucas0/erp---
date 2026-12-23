@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { ChevronRight, LogOut, X } from 'lucide-react'
 import { BotaoTrocarSenha } from '@/components/layout/botao-trocar-senha'
+import { abreParametrosDaLogistica } from '@/lib/filtrar-abas-pagina'
 import { cn } from '@/lib/utils'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
 import { Button } from '@/components/ui/button'
@@ -62,8 +63,8 @@ export function BarraLateral({ aoFecharMenuMobile, className }: Props) {
   const { perfil, estaAutenticado, encerrarSessao } = useSessaoDoUsuario()
 
   const entradas = useMemo(
-    () => montarEntradasDoMenu(perfil?.paginasPermitidas ?? []),
-    [perfil?.paginasPermitidas]
+    () => montarEntradasDoMenu(perfil?.paginasPermitidas ?? [], abreParametrosDaLogistica(perfil)),
+    [perfil]
   )
 
   /** Grupo da tela em que a pessoa está. */

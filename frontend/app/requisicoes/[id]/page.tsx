@@ -60,7 +60,7 @@ function ConteudoFicha() {
       setItem(data.requisicao)
       setForm(requisicaoParaForm(data.requisicao))
     } catch (e) {
-      setErro(extrairMensagemApi(e, 'Não foi possível abrir a requisição.'))
+      setErro(extrairMensagemApi(e, 'Não foi possível abrir a tarefa.'))
       setItem(null)
     }
   }, [id])
@@ -125,7 +125,7 @@ function ConteudoFicha() {
   return (
     <div className="space-y-4">
       <TituloPagina
-        caminho={<Link href="/requisicoes">Requisições</Link>}
+        caminho={<Link href="/requisicoes">Todas as tarefas</Link>}
         subtitulo="Ordem operacional — Separação reserva e baixa o kardex ao concluir; reposição não altera o total."
         aoLadoDoTitulo={
           item ? (

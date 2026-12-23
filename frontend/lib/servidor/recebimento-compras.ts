@@ -34,8 +34,11 @@ import { planoEhDespesa, planoEhSubgrupo, type PlanoCatalogo } from '@/lib/plano
 import { destinoDaNota, ROTULO_DESTINO, type DestinoDaNota } from '@/lib/servidor/destino-nota'
 import { pagamentoPeloCfop } from '@/lib/servidor/pagamento-cfop'
 import { areaDoTipo } from '@/lib/servidor/caminho-wms'
-import { movimentar } from '@/lib/servidor/estoque'
-import { controlaEndereco, moverSaldo } from '@/lib/servidor/estoque-enderecos'
+import { itensQueSaem, movimentar, produtoDoItem } from '@/lib/servidor/estoque'
+import { ehEncomenda, etapaDoPedido } from '@/lib/logistica'
+import { parametrosLogisticaDe } from '@/lib/servidor/parametros-logistica'
+import { pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
+import { controlaEndereco, moverSaldo, novaRequisicao, saldoNoEndereco } from '@/lib/servidor/estoque-enderecos'
 import { novaConta, plano, proximoCodigo } from '@/lib/servidor/financeiro-vendas'
 import { modoHomologacao } from '@/lib/servidor/homologacao'
 import { gerarNotaDevolucaoCompra } from '@/lib/servidor/notas-fiscais'
@@ -1113,6 +1116,69 @@ export function gravarContagem(r: Registro, corpo: Record<string, unknown>, usua
   evento(r, 'contar', `Contagem gravada de ${gravados} item(ns).`, usuario)
 }
 
+/** Quanto do produto está vendido em encomendas que ainda vão ser separadas. */
+function vendidoEmEncomenda(banco: Banco, produtoId: unknown): number {
+  let vendida = 0
+  for (const p of pedidosDaLogistica(banco)) {
+    if (!(ehEncomenda(p.prazoEntrega) || p.eraEncomenda) || etapaDoPedido(p) !== 'aguardando_separacao' || p.temSeparacao) continue
+    for (const i of itensQueSaem(banco, p)) if (produtoDoItem(banco, i)?.id === produtoId) vendida = arred(vendida + (Number(i.quantidade) || 0))
+  }
+  return vendida
+}
+
+/**
+ * A encomenda foi cancelada ou devolvida depois que a mercadoria dela foi para a expedição: de lá
+ * ninguém separa outro pedido, então a sobra vai para a prateleira.
+ */
+export function guardarSobraDaExpedicao(banco: Banco): void {
+  const levadas = colecao(banco, 'requisicoes').filter((r) => r.destinoSugerido === 'expedicao' && r.status === 'concluida' && r.produtoId && r.destinoCodigo)
+  for (const chave of new Set(levadas.map((r) => `${r.produtoId}|${r.destinoCodigo}`))) {
+    const [produtoId, expedicao] = chave.split('|')
+    const produto = colecao(banco, 'produtos').find((p) => p.id === produtoId)
+    const saldo = saldoNoEndereco(banco, produtoId, expedicao)
+    if (!produto || saldo <= 0) continue
+    const saindo = colecao(banco, 'requisicoes')
+      .filter((r) => r.produtoId === produtoId && r.origemCodigo === expedicao && !['concluida', 'cancelada'].includes(String(r.status)))
+      .reduce((s, r) => s + Math.max(0, (Number(r.quantidade) || 0) - (Number(r.baixaEndereco) || 0)), 0)
+    const sobra = arred(saldo - saindo - vendidoEmEncomenda(banco, produtoId))
+    if (sobra > 0) gerarGuarda(banco, produto, sobra, 'encomenda que não vai mais sair', expedicao)
+  }
+}
+
+/**
+ * Guarda do que chegou. O que é de encomenda já vendida vai direto para a expedição (parâmetro), sem
+ * passar pela prateleira; o resto segue a guarda dirigida.
+ */
+function guardasDaEntrada(banco: Banco, produto: Registro, quantidade: number, origem: string, area: string | null): Registro[] {
+  const expedicao = parametrosLogisticaDe(banco).destinoEncomenda === 'expedicao' ? areaDoTipo(banco, 'expedicao') : null
+  if (!expedicao) return gerarGuarda(banco, produto, quantidade, origem, area)
+  const vendida = vendidoEmEncomenda(banco, produto.id)
+  // O que já está na expedição, ou a caminho dela, já atende parte das encomendas.
+  const aCaminho = colecao(banco, 'requisicoes')
+    .filter((r) => r.tipoOperacao === 'armazenagem' && r.produtoId === produto.id && r.destinoCodigo === expedicao && !['concluida', 'cancelada'].includes(String(r.status)))
+    .reduce((s, r) => s + (Number(r.quantidade) || 0), 0)
+  const direto = arred(Math.min(quantidade, Math.max(0, vendida - saldoNoEndereco(banco, String(produto.id), expedicao) - aCaminho)))
+  if (direto <= 0) return gerarGuarda(banco, produto, quantidade, origem, area)
+  const ordem = novaRequisicao(
+    banco,
+    {
+      tipoOperacao: 'armazenagem',
+      prioridade: 2,
+      produtoId: produto.id,
+      produtoNome: produto.nomeVenda ?? null,
+      produtoSku: produto.sku ?? null,
+      origemCodigo: area,
+      destinoCodigo: expedicao,
+      destinoSugerido: 'expedicao',
+      quantidade: direto,
+      observacao: `Levar ${direto} ${produto.unidade ?? 'UN'} para a expedição ${expedicao}: é de encomenda já vendida (${origem}).`,
+    },
+    `Encomenda que chegou (${origem}).`
+  )
+  const resto = arred(quantidade - direto)
+  return resto > 0 ? [ordem, ...gerarGuarda(banco, produto, resto, origem, area)] : [ordem]
+}
+
 /** Entrada no estoque do que foi contado e ordens de guarda. Sem o vencimento das parcelas, não entra. */
 function darEntrada(banco: Banco, r: Registro, usuario: Registro) {
   if (r.canceladaNaSefazEm) throw new ErroRecebimentoCompra(AVISO_CANCELADA_NA_SEFAZ, 409)
@@ -1159,7 +1225,7 @@ function darEntrada(banco: Banco, r: Registro, usuario: Registro) {
       continue
     }
     if (area) moverSaldo(banco, produto.id, area, qtd, `Entrada da compra (${origem})`, usuario, r.id)
-    guardas.push(...gerarGuarda(banco, produto, qtd, origem.toLowerCase(), area))
+    guardas.push(...guardasDaEntrada(banco, produto, qtd, origem.toLowerCase(), area))
   }
   r.status = 'concluido' satisfies StatusRecebimento
   r.entradaEm = agora()

@@ -318,7 +318,7 @@ export async function tratarPessoas(
       const banco = await lerBanco()
       const local = localDaEmpresa(banco)
       if (!local) {
-        return falha('Informe o local da empresa (coordenadas do Google Maps) ou marque o ponto de saída do frete em Configurações › Logística › Frete.')
+        return falha('Informe o local da empresa (coordenadas do Google Maps) ou marque o ponto de saída do frete em Configurações › Logística › Veículos e frete.')
       }
       const raio = Math.min(2000, Math.max(100, Math.round(Number(corpo.raio ?? 500)) || 500))
       const linhas = await buscarLinhasDf(local, raio)

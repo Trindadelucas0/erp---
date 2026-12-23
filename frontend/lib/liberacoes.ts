@@ -234,6 +234,7 @@ const META: Record<string, Meta> = {
       acao('confirmar', 'Confirmar a entrega ao cliente', undefined, 'edit'),
     ],
   },
+  'minhas-entregas': { acoes: ALTERAR, rotulosAcao: { edit: 'Sair com a carga e registrar as entregas (motorista)' } },
   'totem-retirada': { acoes: ALTERAR, rotulosAcao: { edit: 'Pedir a retirada no totem' } },
   'confirmar-devolucao': {
     acoes: ALTERAR,

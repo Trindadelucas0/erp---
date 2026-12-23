@@ -17,6 +17,7 @@ import { promises as fs } from 'fs'
 import path from 'path'
 import { alterarBanco, colecao, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { MIME_TIPOS_ANEXO_FORNECEDOR } from '@/lib/anexo-fornecedor'
+import { ErroLogistica } from '@/lib/servidor/logistica'
 import { donoDoOrcamento, ehVendedorRestrito } from '@/lib/servidor/vendas-gestao'
 
 const MB = 1024 * 1024
@@ -78,6 +79,27 @@ export function conteudoConfere(conteudo: Buffer, tipo: string): boolean {
     default:
       return false
   }
+}
+
+// ─── Foto do comprovante de entrega ──────────────────────────────────────────
+
+const LIMITE_FOTO_BYTES = 1 * MB
+
+/** Grava a foto (data URL JPEG, já reduzida no celular) e devolve o id do arquivo. */
+export async function guardarFotoDaEntrega(dataUrl: string): Promise<string> {
+  const base64 = /^data:image\/jpeg;base64,([A-Za-z0-9+/]+=*)$/.exec(dataUrl)?.[1] ?? ''
+  const conteudo = Buffer.from(base64, 'base64')
+  if (!conteudo.length || conteudo.length > LIMITE_FOTO_BYTES || !conteudoConfere(conteudo, 'image/jpeg')) throw new ErroLogistica('A foto não pôde ser lida. Tire de novo.')
+  const id = novoId()
+  await fs.mkdir(PASTA, { recursive: true })
+  await fs.writeFile(caminhoDo({ id }), conteudo)
+  return id
+}
+
+export const apagarFotoDaEntrega = (id: string) => fs.unlink(caminhoDo({ id })).catch(() => undefined)
+
+export async function lerFotoDaEntrega(id: string | null | undefined): Promise<Buffer | null> {
+  return id ? fs.readFile(caminhoDo({ id })).catch(() => null) : null
 }
 
 const doRegistro = (banco: Banco, colecaoDoRegistro: string, id: string) =>
