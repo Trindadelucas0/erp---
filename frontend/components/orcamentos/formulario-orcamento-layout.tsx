@@ -37,6 +37,8 @@ import { ModalDescontoOrcamento } from '@/components/orcamentos/modal-desconto-o
 import { ModalTipoEntregaItens } from '@/components/orcamentos/modal-tipo-entrega-itens'
 import { ModalLiberacaoDesconto, descontoAcimaDoLimite } from '@/components/orcamentos/campos-liberacao-desconto'
 import type { LiberacaoDesconto } from '@/lib/descontos'
+import type { CombinadoPagamento } from '@/lib/vendas/combinado-pagamento'
+import { ModalFecharPedido } from '@/components/orcamentos/modal-fechar-pedido'
 import { ModalCopiarPedido } from '@/components/orcamentos/modal-copiar-pedido'
 import { ModalUltimosPrecos, type ProdutoUltimosPrecos } from '@/components/orcamentos/modal-ultimos-precos'
 import { ReceberNoOrcamento } from '@/components/orcamentos/receber-no-orcamento'
@@ -201,6 +203,10 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   const liberacaoReceber = useLiberacao('orcamentos', 'receber')
   const podeReceberAqui = podeCriar && liberacaoReceber
   const [receberAberto, setReceberAberto] = useState(false)
+  // Popup "Como o cliente vai pagar": id do orçamento já gravado; o combinado fica guardado para a janela de liberação de desconto.
+  const [fecharPedidoId, setFecharPedidoId] = useState<string | null>(null)
+  const combinadoPendente = useRef<{ id: string; combinado: CombinadoPagamento } | null>(null)
+  const fecharPopupDoPedido = useCallback(() => setFecharPedidoId(null), [])
   const [linkCartaoAberto, setLinkCartaoAberto] = useState(false)
   const podeEnviarAoCliente = useLiberacao('orcamentos', 'enviar')
   const podeUsarCredito = useLiberacao('orcamentos', 'campo:credito')
@@ -604,6 +610,7 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
           // Vindo da lista de orçamentos: as mesmas conferências do botão Receber desta tela.
           if (qual === 'receber-conferindo' && podeReceberAqui) receberAqui()
           if (qual === 'link-cartao') setLinkCartaoAberto(true)
+          if (qual === 'fechar') setFecharPedidoId(orcamentoId)
         }
       }
     } catch {
@@ -1108,15 +1115,20 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
   }
   recarregarQuandoPixSumir.current = () => void recarregarDepoisDeReceber()
 
-  /** Fecha o pedido. Com `liberacao` (vinda da janela de liberação), falhas voltam para a janela. */
-  async function finalizar(liberacao?: LiberacaoDesconto) {
+  /**
+   * Fecha o pedido com o combinado do pagamento. O orçamento foi gravado ao abrir o popup, que mostra
+   * o que está salvo: aqui não grava de novo. Devolve o erro para o popup mostrar ('' = fechou ou
+   * passou para a janela de liberação). Com `liberacao`, falhas voltam para a janela de liberação.
+   */
+  async function finalizar(id: string, combinado: CombinadoPagamento, liberacao?: LiberacaoDesconto): Promise<string> {
+    combinadoPendente.current = { id, combinado }
     setOcupado(true)
     try {
-      const gravado = await gravar()
       const { data } = await clienteHttp.post<{ orcamento: OrcamentoApi }>(
-        `/orcamentos/${gravado.id}/finalizar`,
-        liberacao ? { liberacao } : {}
+        `/orcamentos/${id}/finalizar`,
+        { combinado, ...(liberacao ? { liberacao } : {}) }
       )
+      setFecharPedidoId(null)
       setLiberacaoFinalizar(null)
       aplicarGravado(data.orcamento)
       setAviso('')
@@ -1125,23 +1137,26 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
       // lista, em "Aguardando recebimento". Quem recebe (Pix/TEF) escolhe no aviso.
       if (!podeReceberAqui) {
         irParaAguardandoRecebimento(data.orcamento.numero)
-        return
+        return ''
       }
       if (!orcamentoId) {
         try {
-          sessionStorage.setItem(CHAVE_MODAL_FINALIZADO, gravado.id)
+          sessionStorage.setItem(CHAVE_MODAL_FINALIZADO, id)
         } catch {
           /* storage bloqueado */
         }
-        roteador.replace(`/orcamentos/${gravado.id}`)
-        return
+        roteador.replace(`/orcamentos/${id}`)
+        return ''
       }
       setModalFinalizadoAberto(true)
+      return ''
     } catch (erro) {
       if (liberacao) throw erro
       const acima = descontoAcimaDoLimite(erro)
-      if (acima) setLiberacaoFinalizar(acima)
-      else avisoSeNaoValidacao(erro, 'Não foi possível fechar o pedido.')
+      if (!acima) return extrairMensagemApi(erro, 'Não foi possível fechar o pedido.')
+      setFecharPedidoId(null)
+      setLiberacaoFinalizar(acima)
+      return ''
     } finally {
       setOcupado(false)
     }
@@ -1318,7 +1333,11 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
       irPara(primeira.alvo)
       return
     }
-    void finalizar()
+    // Grava antes: o popup mostra o total e as formas do que está salvo.
+    void executarComOcupado(async () => {
+      const id = await garantirGravado('fechar')
+      if (id) setFecharPedidoId(id)
+    }, 'Não foi possível fechar o pedido.')
   }
 
   function sair() {
@@ -2610,10 +2629,14 @@ export function FormularioOrcamentoLayout({ orcamentoId, iniciais }: Props) {
         aoFechar={() => setModalDescontoAberto(false)}
         aoAplicar={aplicarDesconto}
       />
+      <ModalFecharPedido orcamentoId={fecharPedidoId} aoFechar={fecharPopupDoPedido} aoConfirmar={(combinado) => (fecharPedidoId ? finalizar(fecharPedidoId, combinado) : Promise.resolve(''))} />
       <ModalLiberacaoDesconto
         mensagem={liberacaoFinalizar}
         textoAcao="Liberar e fechar pedido"
-        aoLiberar={(liberacao) => finalizar(liberacao)}
+        aoLiberar={async (liberacao) => {
+          const pendente = combinadoPendente.current
+          if (pendente) await finalizar(pendente.id, pendente.combinado, liberacao)
+        }}
         aoCancelar={() => setLiberacaoFinalizar(null)}
       />
       <ModalFotoProduto item={fotoAberta} aoFechar={fecharFoto} />

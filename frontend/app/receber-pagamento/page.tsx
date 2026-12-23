@@ -70,6 +70,7 @@ import {
   type ConfigCartao,
   type RecebiveisCartao,
 } from '@/lib/financeiro/recebimento-cartao'
+import { rotuloCombinado } from '@/lib/vendas/combinado-pagamento'
 import { rotuloBancoParametro } from '@/lib/parametros-boleto'
 
 type FinanceiroDaVenda = {
@@ -240,6 +241,8 @@ function ConteudoDaPagina() {
   const [comprovanteTef, setComprovanteTef] = useState('')
   // Itens do orçamento ficam escondidos até o caixa pedir (tela mais limpa).
   const [mostrarItens, setMostrarItens] = useState(false)
+  // Combinado com o vendedor: as outras formas ficam escondidas até o cliente mudar de ideia.
+  const [mudouAForma, setMudouAForma] = useState(false)
   const clienteTef = useMemo(() => criarClienteTef(configTef), [configTef])
 
   useEffect(() => {
@@ -344,6 +347,7 @@ function ConteudoDaPagina() {
   const regras = useMemo(() => normalizarRegrasPagamento(detalhe?.regrasPagamento), [detalhe])
   const negociado = detalhe?.pagamentoNegociado ?? null
   const custos = detalhe?.custoCondicao ?? null
+  const combinado = detalhe?.combinadoPagamento ?? null
   const hoje = hojeIsoLocal()
   /** Recusa (texto) se a forma/parcelas custa mais para a empresa que o negociado. */
   const maisCaraQueNegociado = useCallback(
@@ -480,6 +484,26 @@ function ConteudoDaPagina() {
     ])
   }
 
+  /** Preenche o pagamento como o cliente combinou com o vendedor (o caixa confere e recebe). */
+  function aplicarCombinado(orc: OrcamentoRecebimento) {
+    const combinadas = orc.combinadoPagamento?.partes ?? []
+    if (!combinadas.length) return
+    const [unica] = combinadas
+    setErroReceber('')
+    setMudouAForma(false)
+    setPagaComCredito(combinadas.length === 1 && unica.forma === FORMA_CREDITO_CLIENTE)
+    setDividir(combinadas.length > 1)
+    setPartes(
+      combinadas.length > 1
+        ? combinadas.map((p) => ({ ...parteVazia(p.forma), valor: reaisBr(p.valor), numeroParcelas: p.numeroParcelas ?? 1, valorRecebido: p.trocoPara ? reaisBr(p.trocoPara) : '' }))
+        : []
+    )
+    if (combinadas.length > 1 || unica.forma === FORMA_CREDITO_CLIENTE) return
+    setForma(unica.forma)
+    setParcelas(unica.numeroParcelas)
+    setValorRecebido(reaisBr(unica.trocoPara ?? orc.total))
+  }
+
   // TEF: o cartão passa no pinpad (salvo contingência). No dividido, cada parte em cartão é uma
   // transação, uma depois da outra; se uma for negada, as já aprovadas são desfeitas.
   const usaTef = configTef.ativo && formaUsaTef(forma) && !dividir && !pagaComCredito && !semTef
@@ -564,6 +588,8 @@ function ConteudoDaPagina() {
       if ((orc.creditoUsado ?? 0) > 0 && (orc.creditoDisponivel ?? 0) > 0) {
         usarCreditoDoCliente(orc, formaPadrao, orc.creditoUsado)
       }
+      setMudouAForma(false)
+      aplicarCombinado(orc)
       // Pix que já está com o cliente (enviado pelo vendedor ou gerado antes aqui): a tela retoma nele.
       const doOrcamento = await clienteHttp
         .get<{ pix: { valor: number } | null }>(`/receber-pagamento/pix/orcamento/${id}`)
@@ -572,6 +598,10 @@ function ConteudoDaPagina() {
       if (passou()) return
       if (doOrcamento) {
         const valorDoPix = arred2(Number(doOrcamento.valor) || 0)
+        // O Pix que já está com o cliente vence o combinado, a não ser que seja a própria parte em Pix dele.
+        const doCombinado = orc.combinadoPagamento?.partes.some((p) => p.forma === 'pix' && Math.round(p.valor * 100) === Math.round(valorDoPix * 100))
+        if (doCombinado) return
+        if (orc.combinadoPagamento) setMudouAForma(true)
         if (Math.round(valorDoPix * 100) === Math.round(orc.total * 100)) {
           setDividir(false)
           setPagaComCredito(false)
@@ -1139,6 +1169,38 @@ function ConteudoDaPagina() {
                       </div>
                     ) : null}
 
+                    {combinado ? (
+                      <section id="receber-combinado" aria-labelledby="receber-combinado-titulo" className="rounded-md border-2 border-primary bg-primary/5 px-4 py-3">
+                        <h3 id="receber-combinado-titulo" className="text-sm font-semibold">
+                          Combinado com o vendedor
+                        </h3>
+                        <ul className="divide-y divide-primary/20">
+                          {combinado.partes.map((p) => (
+                            <li key={p.forma} className="flex flex-wrap items-baseline justify-between gap-x-4 py-1.5 text-base font-semibold">
+                              <span>
+                                {rotuloCombinado(p.forma, p.numeroParcelas)}
+                                {p.trocoPara ? (
+                                  <span className="block text-sm font-normal">
+                                    Troco para {formatarMoeda(p.trocoPara)}: separe {formatarMoeda(arred2(p.trocoPara - p.valor))}
+                                  </span>
+                                ) : null}
+                              </span>
+                              <span className="tabular-nums">{formatarMoeda(p.valor)}</span>
+                            </li>
+                          ))}
+                        </ul>
+                        {combinado.recado ? (
+                          <p className="border-t border-primary/20 pt-2 text-sm break-words">
+                            <strong>Recado:</strong> {combinado.recado}
+                          </p>
+                        ) : null}
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {mudouAForma ? 'O cliente mudou: escolha abaixo como ele vai pagar.' : 'O pagamento já está preenchido assim. Confira e receba.'}
+                        </p>
+                      </section>
+                    ) : null}
+
+                    {combinado && !mudouAForma ? null : (
                     <fieldset>
                       <legend className="mb-2 text-sm font-semibold">Forma de pagamento</legend>
                       <div className="grid gap-2 sm:grid-cols-2">
@@ -1178,6 +1240,7 @@ function ConteudoDaPagina() {
                         />
                       </div>
                     </fieldset>
+                    )}
 
                     {dividir ? (
                       <div>
@@ -1189,7 +1252,7 @@ function ConteudoDaPagina() {
                           aoMudar={setPartes}
                           total={totalDividido}
                           cartoes={cartoes}
-                          parcelasMaximas={detalhe.formasPagamento?.length ? Number(detalhe.parcelasCredito) || 0 : 0}
+                          parcelasMaximas={detalhe.formasPagamento?.length ? parcelasOferecidas(detalhe, []).length : 0}
                           hoje={hoje}
                           creditoDisponivel={creditoDisponivel}
                         />
@@ -1467,6 +1530,23 @@ function ConteudoDaPagina() {
                             : `Receber ${formatarMoeda(totalDoPagamento)} · ${dividir ? 'Dividido' : rotuloFormaPagamento(formaDoComprovante)}`}
                     </BotaoPrimario>
                   )}
+                  {combinado && !pago ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      name={mudouAForma ? 'receber-voltar-combinado' : 'receber-mudar-forma'}
+                      className="h-11"
+                      disabled={gravando || tefEmAndamento}
+                      onClick={() => {
+                        if (!mudouAForma) return setMudouAForma(true)
+                        if (trocaBarradaPeloPix()) return
+                        zerarTef()
+                        aplicarCombinado(detalhe)
+                      }}
+                    >
+                      {mudouAForma ? 'Voltar ao combinado' : 'Cliente mudou a forma'}
+                    </Button>
+                  ) : null}
                   <Button type="button" variant="outline" name="receber-imprimir" className="h-11" onClick={() => window.print()}>
                     <Printer className="mr-1 size-4" />
                     {pago ? 'Imprimir comprovante' : 'Imprimir prévia'}

@@ -261,7 +261,9 @@ CONSULTAS ÚTEIS
 - auditoria             → quem alterou o quê.
 
 AÇÕES COM ROTA PRÓPRIA (POST)
-- orcamentos/<id>/finalizar            → fecha o orçamento e gera o pedido de venda.
+- orcamentos/<id>/finalizar            { combinado?: { partes: [{ forma, valor, numeroParcelas?, trocoPara? }], recado? } }
+                                       → fecha o orçamento e gera o pedido de venda. "combinado" é como o
+                                         cliente vai pagar (a soma é o total); o caixa já abre preenchido.
 - sugestao-compras/pedido              { fornecedorId, itens: [{ produtoId, quantidade }] }
 - contracheques/gerar                  { competencia: "AAAA-MM" }
 - contracheques/<id>/fechar  e  contracheques/<id>/reabrir { motivo }

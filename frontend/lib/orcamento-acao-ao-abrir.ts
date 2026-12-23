@@ -5,7 +5,7 @@
  */
 export const CHAVE_ACAO_APOS_SALVAR = 'erp.orcamento.acaoAposSalvar'
 
-export type AcaoAposSalvar = 'imprimir' | 'enviar' | 'receber' | 'link-cartao'
+export type AcaoAposSalvar = 'imprimir' | 'enviar' | 'receber' | 'link-cartao' | 'fechar'
 
 /** O que a tela faz ao abrir: 'receber-conferindo' (da lista) confere e grava antes, como o botão da tela. */
 export type AcaoAoAbrir = AcaoAposSalvar | 'receber-conferindo'

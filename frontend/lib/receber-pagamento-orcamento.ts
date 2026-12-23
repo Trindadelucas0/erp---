@@ -6,6 +6,7 @@ import {
 import { OPCOES_CONDICAO_PAGAMENTO } from '@/lib/orcamento-layout'
 import { precoNaCondicao } from '@/lib/financeiro/condicoes-pagamento'
 import type { CustoDaCondicao, PagamentoNegociado, RegrasPagamento } from '@/lib/financeiro/regras-pagamento'
+import type { CombinadoPagamento } from '@/lib/vendas/combinado-pagamento'
 
 export type OrcamentoRecebimento = {
   id: string
@@ -34,6 +35,8 @@ export type OrcamentoRecebimento = {
   semEstoque?: string[]
   /** Crédito que o vendedor marcou no orçamento para usar. */
   creditoUsado?: number
+  /** Como o cliente disse ao vendedor que vai pagar (pedido fechado, esperando o pagamento). */
+  combinadoPagamento?: CombinadoPagamento | null
   /** Forma negociada no orçamento e as regras de custo da forma (Parâmetros de vendas). */
   pagamentoNegociado?: PagamentoNegociado | null
   regrasPagamento?: RegrasPagamento

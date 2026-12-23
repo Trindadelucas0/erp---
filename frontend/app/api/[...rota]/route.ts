@@ -112,6 +112,7 @@ import { ErroFuncaoLogistica, tratarFuncoesLogistica } from '@/lib/servidor/func
 import { ErroEndereco, tratarEstoqueEnderecos } from '@/lib/servidor/estoque-enderecos'
 import { ajustarEstoqueDoProduto } from '@/lib/servidor/ajuste-estoque'
 import { ErroRecebimentoCompra } from '@/lib/servidor/recebimento-compras'
+import { combinadoValido, conferirCombinado } from '@/lib/vendas/combinado-pagamento'
 import { tratarEntradaNotas } from '@/lib/servidor/entrada-notas'
 import { apagarAnexosDoRegistro, apagarFotoDaEntrega, comAnexosDoPedido, guardarFotoDaEntrega, lerFotoDaEntrega, tratarAnexos } from '@/lib/servidor/anexos'
 import { tratarCargas, tratarVeiculos } from '@/lib/servidor/cargas'
@@ -310,7 +311,7 @@ const COM_NUMERO = new Set(['orcamentos', 'pedidosVenda', 'pedidosCompra'])
 
 /** Campos controlados pelo fluxo (pagamento, nota, saída): o CRUD genérico não grava. */
 const CAMPOS_DE_FLUXO: Record<string, string[]> = {
-  orcamentos: ['status', 'pedidoVenda', 'descontoLiberado', 'tokenCliente', 'numero', 'total'],
+  orcamentos: ['status', 'pedidoVenda', 'descontoLiberado', 'tokenCliente', 'numero', 'total', 'combinadoPagamento'],
   pedidosVenda: ['status', 'pagamento', 'notaFiscal', 'saidaEstoque', 'orcamentoId'],
   notasFiscais: ['status', 'numero', 'totais', 'itens'],
   devolucoesVenda: ['itens', 'total', 'notaFiscal'],
@@ -1901,6 +1902,8 @@ async function rotaEspecial(
             pagamentoNegociado: doCaixa.negociado,
             regrasPagamento: doCaixa.regras,
             custoCondicao: doCaixa.custos,
+            // Como o cliente disse ao vendedor que vai pagar: só com o pedido fechado, esperando o pagamento.
+            combinadoPagamento: pedidoAguardandoPagamento(colecao(banco, 'pedidosVenda'), o) ? combinadoValido(o.combinadoPagamento, Number(o.total) || 0) : null,
       }
     }
     // Antes de passar o cartão no pinpad: o link enviado ao cliente deixa de valer, senão ele poderia pagar duas vezes.
@@ -2427,6 +2430,28 @@ async function rotaEspecial(
         {
           const faltas = faltaDeEstoqueDoOrcamento(banco, orcamento)
           if (faltas.length) return { erro: `Sem estoque disponível: ${faltas.join('; ')}.`, status: 409 }
+        }
+        // Como o cliente vai pagar (popup do vendedor): conferido pelas regras do caixa, que já abre preenchido.
+        // Sem o campo (integração do agente), o pedido fecha e o caixa pergunta ao cliente, como antes.
+        delete orcamento.combinadoPagamento
+        if (corpo.combinado) {
+          const doCaixa = regrasDoOrcamento(banco, orcamento)
+          const saldo = saldoDeCredito(banco, documentoDoOrcamento(orcamento), doCaixa.aceitaCredito)
+          const perfil = montarPerfilPessoa(banco, usuario)
+          const usaCredito = perfil.ehAdmin || !perfil.bloqueiosEfetivos.includes('orcamentos/campo:credito')
+          const combinado = conferirCombinado(corpo.combinado, {
+            total: Number(orcamento.total) || 0,
+            regras: doCaixa.regras,
+            formasAceitas: Array.isArray(orcamento.formasPagamento) ? (orcamento.formasPagamento as string[]) : [],
+            negociado: doCaixa.negociado,
+            custos: doCaixa.custos,
+            parcelasMaximas: Number(orcamento.parcelasCredito) || 0,
+            // Sem a liberação de usar crédito, vale só o que já estava marcado no orçamento.
+            creditoDisponivel: usaCredito ? saldo : Math.min(saldo, Number(orcamento.creditoUsado) || 0),
+          })
+          if ('erro' in combinado) return { erro: combinado.erro, status: 409 }
+          orcamento.combinadoPagamento = combinado.combinado
+          orcamento.creditoUsado = combinado.combinado.partes.find((p) => p.forma === FORMA_CREDITO_CLIENTE)?.valor ?? 0
         }
         if (conferido.liberado) orcamento.descontoLiberado = conferido.liberado
         orcamento.status = 'convertido'

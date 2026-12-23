@@ -16,6 +16,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 're
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
 import { ReguaMetaVendedor, type MinhaMeta } from '@/components/orcamentos/regua-meta-vendedor'
 import { MinhaComissao } from '@/components/orcamentos/minha-comissao'
+import { ModalFecharPedido } from '@/components/orcamentos/modal-fechar-pedido'
 import { ModalCopiarOrcamento } from '@/components/orcamentos/modal-copiar-orcamento'
 import { PainelDoOrcamento } from '@/components/orcamentos/painel-do-orcamento'
 import { Copy, Plus } from 'lucide-react'
@@ -44,6 +45,7 @@ import { QuadroPixAguardando } from '@/components/orcamentos/pix-aguardando'
 import { QuadroLinksCartao } from '@/components/orcamentos/link-cartao-orcamento'
 import { ModalLiberacaoDesconto, descontoAcimaDoLimite } from '@/components/orcamentos/campos-liberacao-desconto'
 import type { LiberacaoDesconto } from '@/lib/descontos'
+import type { CombinadoPagamento } from '@/lib/vendas/combinado-pagamento'
 import { MOTIVOS_PERDA, crmDo, proximoContatoAgendado, rotuloMotivo, situacaoCrm, type SituacaoCrm } from '@/lib/vendas/crm'
 import {
   PERIODOS_PAINEL,
@@ -146,8 +148,8 @@ function ConteudoDaPagina() {
   const [aviso, setAviso] = useState('')
   const [carregando, setCarregando] = useState(true)
   const [ocupadoId, setOcupadoId] = useState<string | null>(null)
-  const [confirmarFinalizar, setConfirmarFinalizar] = useState<{ id: string; numero: string } | null>(null)
-  const [liberacaoPendente, setLiberacaoPendente] = useState<{ id: string; mensagem: string } | null>(null)
+  const [confirmarFinalizar, setConfirmarFinalizar] = useState<string | null>(null)
+  const [liberacaoPendente, setLiberacaoPendente] = useState<{ id: string; mensagem: string; combinado: CombinadoPagamento } | null>(null)
   const [perda, setPerda] = useState<OrcamentoPainel | null>(null)
   const [reabrir, setReabrir] = useState<OrcamentoPainel | null>(null)
   const [motivo, setMotivo] = useState('')
@@ -158,6 +160,7 @@ function ConteudoDaPagina() {
   const [metaAberta, setMetaAberta] = useState(false)
   const [erroListaAguardando, setErroListaAguardando] = useState('')
   const [cancelarRecebimento, setCancelarRecebimento] = useState<{ o: OrcamentoPainel; a: AguardandoPainel } | null>(null)
+  const fecharPopupDoPedido = useCallback(() => setConfirmarFinalizar(null), [])
   const hoje = hojeIso()
   const aguardandoAtual = useRef<AguardandoPainel[]>([])
   aguardandoAtual.current = aguardando
@@ -278,24 +281,28 @@ function ConteudoDaPagina() {
     if (focarContato) setPedirFocoContato((n) => n + 1)
   }
 
-  async function executarFinalizar(id: string, liberacao?: LiberacaoDesconto) {
+  /** Fecha o pedido; devolve o erro para o popup mostrar ('' = fechou ou passou para a janela de liberação). */
+  async function executarFinalizar(id: string, combinado: CombinadoPagamento, liberacao?: LiberacaoDesconto): Promise<string> {
     setOcupadoId(id)
     setErro('')
     setAviso('')
     try {
-      await clienteHttp.post(`/orcamentos/${id}/finalizar`, liberacao ? { liberacao } : {})
+      await clienteHttp.post(`/orcamentos/${id}/finalizar`, { combinado, ...(liberacao ? { liberacao } : {}) })
+      setConfirmarFinalizar(null)
       setLiberacaoPendente(null)
       setAviso('Pedido fechado. O orçamento fica em “Aguardando recebimento” até o cliente pagar.')
       await carregar(periodo, false)
       setEtapa('aguardando')
+      return ''
     } catch (falha: unknown) {
       if (liberacao) throw falha
       const acima = descontoAcimaDoLimite(falha)
-      if (acima) setLiberacaoPendente({ id, mensagem: acima })
-      else setErro(extrairMensagemApi(falha, 'Não foi possível fechar o pedido.'))
+      if (!acima) return extrairMensagemApi(falha, 'Não foi possível fechar o pedido.')
+      setConfirmarFinalizar(null)
+      setLiberacaoPendente({ id, mensagem: acima, combinado })
+      return ''
     } finally {
       setOcupadoId(null)
-      setConfirmarFinalizar(null)
     }
   }
 
@@ -458,7 +465,7 @@ function ConteudoDaPagina() {
     }
     if (l.fila?.acao === 'fechar' && podeAprovar) {
       return (
-        <Button type="button" name={`fechar-pedido-${o.numero}`} aria-label={`Fechar pedido do orçamento ${o.numero}`} disabled={ocupado} onClick={() => setConfirmarFinalizar({ id: o.id, numero: o.numero })}>
+        <Button type="button" name={`fechar-pedido-${o.numero}`} aria-label={`Fechar pedido do orçamento ${o.numero}`} disabled={ocupado} onClick={() => setConfirmarFinalizar(o.id)}>
           {ocupado ? 'Fechando…' : 'Fechar pedido'}
         </Button>
       )
@@ -572,7 +579,7 @@ function ConteudoDaPagina() {
       aoSalvarContato={(texto, proximoContato) => salvarContato(selecionada.o, texto, proximoContato)}
       aoAbrir={() => roteador.push(`/orcamentos/${selecionada.o.id}`)}
       aoEnviar={() => enviarAoCliente(selecionada.o)}
-      aoFecharPedido={() => setConfirmarFinalizar({ id: selecionada.o.id, numero: selecionada.o.numero })}
+      aoFecharPedido={() => setConfirmarFinalizar(selecionada.o.id)}
       aoReceber={() => receber(selecionada.o)}
       aoNaoFechou={() => abrirPerda(selecionada.o)}
       aoReabrir={() => {
@@ -877,16 +884,10 @@ function ConteudoDaPagina() {
         </form>
       </Modal>
 
-      <ModalConfirmacao
-        aberto={confirmarFinalizar !== null}
-        titulo="Fechar pedido?"
-        mensagem={confirmarFinalizar ? `O orçamento ${confirmarFinalizar.numero} vira pedido de venda e fica bloqueado para edição.` : ''}
-        textoConfirmar="Fechar pedido"
-        textoCancelar="Cancelar"
-        aoConfirmar={() => {
-          if (confirmarFinalizar) void executarFinalizar(confirmarFinalizar.id)
-        }}
-        aoCancelar={() => setConfirmarFinalizar(null)}
+      <ModalFecharPedido
+        orcamentoId={confirmarFinalizar}
+        aoFechar={fecharPopupDoPedido}
+        aoConfirmar={(combinado) => (confirmarFinalizar ? executarFinalizar(confirmarFinalizar, combinado) : Promise.resolve(''))}
       />
       <ModalConfirmacao
         aberto={cancelarRecebimento !== null}
@@ -902,7 +903,9 @@ function ConteudoDaPagina() {
       <ModalLiberacaoDesconto
         mensagem={liberacaoPendente?.mensagem ?? null}
         textoAcao="Liberar e fechar pedido"
-        aoLiberar={(liberacao) => (liberacaoPendente ? executarFinalizar(liberacaoPendente.id, liberacao) : Promise.resolve())}
+        aoLiberar={async (liberacao) => {
+          if (liberacaoPendente) await executarFinalizar(liberacaoPendente.id, liberacaoPendente.combinado, liberacao)
+        }}
         aoCancelar={() => setLiberacaoPendente(null)}
       />
     </div>
