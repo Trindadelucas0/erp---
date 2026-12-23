@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Banknote, Check, CreditCard, FileText, HandCoins, Lock, Printer, QrCode, Search, Split, Wallet, type LucideIcon } from 'lucide-react'
+import { Check, HandCoins, Lock, Printer, Search } from 'lucide-react'
 import { ComprovanteRecebimento } from '@/components/receber-pagamento/comprovante-recebimento'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
@@ -44,6 +44,7 @@ import {
   type EstadoTef,
 } from '@/lib/financeiro/tef'
 import { criarClienteTef, novoIdTransacaoTef } from '@/lib/tef/cliente-tef'
+import { ICONE_DA_FORMA } from '@/components/receber-pagamento/icone-da-forma'
 import { PixQrCodeDoCaixa, type PixDoCaixa } from '@/components/receber-pagamento/pix-qr-code'
 import { classesCampo, classesCampoLista } from '@/components/ui/classes-campo'
 import { nomeDoVendedor } from '@/lib/orcamento-layout'
@@ -123,16 +124,6 @@ function fraseFinanceiro(f: FinanceiroDaVenda | undefined): string {
     }
   }
   return partes.join(' ')
-}
-
-const ICONE_DA_FORMA: Record<string, LucideIcon> = {
-  dinheiro: Banknote,
-  pix: QrCode,
-  cartao_credito: CreditCard,
-  cartao_debito: CreditCard,
-  boleto: FileText,
-  credito_cliente: Wallet,
-  dividir: Split,
 }
 
 /**
@@ -1175,9 +1166,12 @@ function ConteudoDaPagina() {
                           Combinado com o vendedor
                         </h3>
                         <ul className="divide-y divide-primary/20">
-                          {combinado.partes.map((p) => (
-                            <li key={p.forma} className="flex flex-wrap items-baseline justify-between gap-x-4 py-1.5 text-base font-semibold">
-                              <span>
+                          {combinado.partes.map((p) => {
+                            const Icone = ICONE_DA_FORMA[p.forma] ?? HandCoins
+                            return (
+                            <li key={p.forma} className="flex items-center gap-3 py-1.5 text-base font-semibold">
+                              <Icone className="size-5 shrink-0 text-primary" aria-hidden />
+                              <span className="min-w-0 flex-1">
                                 {rotuloCombinado(p.forma, p.numeroParcelas)}
                                 {p.trocoPara ? (
                                   <span className="block text-sm font-normal">
@@ -1185,9 +1179,10 @@ function ConteudoDaPagina() {
                                   </span>
                                 ) : null}
                               </span>
-                              <span className="tabular-nums">{formatarMoeda(p.valor)}</span>
+                              <span className="shrink-0 tabular-nums">{formatarMoeda(p.valor)}</span>
                             </li>
-                          ))}
+                            )
+                          })}
                         </ul>
                         {combinado.recado ? (
                           <p className="border-t border-primary/20 pt-2 text-sm break-words">

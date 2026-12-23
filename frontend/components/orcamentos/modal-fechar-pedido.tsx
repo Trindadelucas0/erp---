@@ -6,6 +6,7 @@
  * poderia receber aparecem bloqueadas, com o motivo. Serve à lista e à tela do orçamento.
  */
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { ICONE_DA_FORMA } from '@/components/receber-pagamento/icone-da-forma'
 import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { Button } from '@/components/ui/button'
 import { classesCampo } from '@/components/ui/classes-campo'
@@ -228,6 +229,7 @@ export function ModalFecharPedido({
             <div className="mt-2 grid grid-cols-2 gap-2 md:grid-cols-3">
               {FORMAS_COMBINADAS.map((forma) => {
                 const id = `fechar-forma-${forma}`
+                const Icone = ICONE_DA_FORMA[forma]
                 const marcada = partes.some((p) => p.forma === forma)
                 const bloqueio = bloqueioCurto(ctx, forma)
                 const travada = !marcada && (!!bloqueio || cheio)
@@ -247,12 +249,13 @@ export function ModalFecharPedido({
                     key={forma}
                     htmlFor={id}
                     className={cn(
-                      'flex min-h-14 cursor-pointer items-start gap-3 rounded-md border border-border p-3 text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
+                      'flex min-h-14 cursor-pointer items-start gap-2.5 rounded-md border border-border p-3 text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
                       marcada && 'border-primary bg-primary/5 ring-1 ring-primary',
                       travada && 'cursor-not-allowed bg-muted/50 text-muted-foreground'
                     )}
                   >
                     <input type="checkbox" id={id} name={id} className="mt-0.5 size-4 shrink-0 accent-primary" checked={marcada} disabled={travada} onChange={(e) => marcar(forma, e.target.checked)} />
+                    <Icone className={cn('size-5 shrink-0', marcada && 'text-primary')} aria-hidden />
                     <span className="min-w-0">
                       <span className="block font-medium">{rotuloCombinado(forma)}</span>
                       <span className="block text-xs text-muted-foreground">{nota}</span>
@@ -267,10 +270,12 @@ export function ModalFecharPedido({
             {partes.map((p) => {
               const valor = numeroRecebido(p.valor)
               const troco = numeroOpcional(p.trocoPara)
+              const Icone = ICONE_DA_FORMA[p.forma]
               return (
                 <fieldset key={p.forma} disabled={enviando} className="grid min-w-0 items-end gap-3 border-b border-border p-3 sm:grid-cols-[9rem_9rem_1fr]">
                   <legend className="sr-only">{rotuloCombinado(p.forma)}</legend>
-                  <p aria-hidden className="self-center text-sm font-semibold">
+                  <p aria-hidden className="flex items-center gap-2 self-center text-sm font-semibold">
+                    <Icone className="size-5 shrink-0 text-primary" />
                     {rotuloCombinado(p.forma)}
                   </p>
                   <div className="space-y-1">
