@@ -14,6 +14,8 @@ import { Button } from '@/components/ui/button'
 import { TituloPagina } from '@/components/ui/titulo-pagina'
 import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
+import { CampoLeitura, RetornoDaLeitura } from '@/components/logistica/campo-leitura'
+import { erroDaLeitura, useLeituraColetor } from '@/hooks/use-leitura-coletor'
 import { textoDoNumero } from '@/lib/numero-brasileiro'
 
 type EntradaSessao = {
@@ -161,6 +163,16 @@ function ConteudoSessaoContagem() {
   /** Texto cru enquanto o operador edita Qtd. Entrada (permite campo vazio). */
   const [rascunhosQtd, setRascunhosQtd] = useState<Record<string, string>>({})
 
+  /** A versão mais nova da contagem: com leituras em fila, a tela ainda pode estar uma atrás. */
+  const versaoRef = useRef(0)
+  /** Bipes e quantidades digitadas vão ao servidor um por vez, na ordem em que foram feitos. */
+  const corrente = useRef<Promise<unknown>>(Promise.resolve())
+  function emOrdem<R>(fazer: () => Promise<R>): Promise<R> {
+    const vez = corrente.current.then(fazer)
+    corrente.current = vez.catch(() => undefined)
+    return vez
+  }
+
   const editavel =
     (sessao?.status === 'aberta' || sessao?.status === 'em_andamento') && !sessao?.baixadaEm
 
@@ -176,6 +188,7 @@ function ConteudoSessaoContagem() {
     try {
       const { data } = await clienteHttp.get<SessaoContagem>(`/contagens/${id}`)
       setSessao(data)
+      versaoRef.current = data.versao
       setObservacao(data.observacao ?? '')
       setRascunhosQtd({})
       if (data.status === 'divergente') {
@@ -211,6 +224,7 @@ function ConteudoSessaoContagem() {
   }
 
   function aplicarVersao(novaVersao: number) {
+    versaoRef.current = novaVersao
     setSessao((prev) => (prev ? { ...prev, versao: novaVersao } : prev))
   }
 
@@ -247,49 +261,49 @@ function ConteudoSessaoContagem() {
     return false
   }
 
-  async function enviarBip(codigo: string) {
-    const limpo = codigo.trim()
-    if (!limpo || !id || !editavel || !sessao) return
-    setAcao(true)
-    setErro(null)
-    setMensagem(null)
-    try {
-      const { data } = await clienteHttp.post<{
-        item: ItemSessao
-        incremento: number
-        tipoBip: string
-        versao: number
-      }>(`/contagens/${id}/bip`, { codigoBarras: limpo, versao: sessao.versao })
-      limparRascunhoQtd(data.item.id)
-      atualizarItemLocal(data.item)
-      aplicarVersao(data.versao)
-      setMensagem(
-        `+${data.incremento} ${data.item.unidade || 'UN'} em ${data.item.nomeExibicao}`
-      )
-      setCodigoBip('')
-    } catch (e) {
-      if (!(await tratarConcorrencia(e))) {
-        setErro(extrairMensagemApi(e, 'Bip não reconhecido.'))
-      }
-      setCodigoBip('')
-    } finally {
-      setAcao(false)
-      bipRef.current?.focus()
-    }
-  }
+  const leitura = useLeituraColetor({
+    ativo: !!sessao && editavel,
+    preparar: () => {
+      // Quantidade digitada e ainda não gravada: sai do campo (grava) antes desta leitura.
+      const foco = document.activeElement
+      if (foco instanceof HTMLInputElement && foco.name.startsWith('contagem-')) foco.blur()
+      return undefined
+    },
+    enviar: (codigo) =>
+      emOrdem(async () => {
+        setErro(null)
+        setMensagem(null)
+        try {
+          const { data } = await clienteHttp.post<{ item: ItemSessao; incremento: number; tipoBip: string; versao: number }>(`/contagens/${id}/bip`, {
+            codigoBarras: codigo,
+            versao: versaoRef.current,
+          })
+          limparRascunhoQtd(data.item.id)
+          atualizarItemLocal(data.item)
+          aplicarVersao(data.versao)
+          setMensagem(`+${data.incremento} ${data.item.unidade || 'UN'} em ${data.item.nomeExibicao}`)
+        } catch (e) {
+          const texto = extrairMensagemApi(e, 'Bip não reconhecido.')
+          if (await tratarConcorrencia(e)) throw new Error(`Outra pessoa mexeu nesta contagem. O código ${codigo} não foi contado: bipe de novo.`)
+          throw erroDaLeitura(e, texto)
+        }
+      }),
+  })
 
   async function salvarQtdManual(itemId: string, valor: number) {
     if (!id || !editavel || !sessao) return
     setAcao(true)
     setErro(null)
     try {
-      const { data } = await clienteHttp.patch<{ item: ItemSessao; versao: number }>(
-        `/contagens/${id}/itens/${itemId}`,
-        { qtdContada: valor, versao: sessao.versao }
-      )
-      limparRascunhoQtd(itemId)
-      atualizarItemLocal(data.item)
-      aplicarVersao(data.versao)
+      await emOrdem(async () => {
+        const { data } = await clienteHttp.patch<{ item: ItemSessao; versao: number }>(`/contagens/${id}/itens/${itemId}`, {
+          qtdContada: valor,
+          versao: versaoRef.current,
+        })
+        limparRascunhoQtd(itemId)
+        atualizarItemLocal(data.item)
+        aplicarVersao(data.versao)
+      })
     } catch (e) {
       if (!(await tratarConcorrencia(e))) {
         setErro(extrairMensagemApi(e, 'Falha ao gravar quantidade.'))
@@ -314,11 +328,12 @@ function ConteudoSessaoContagem() {
         sessao: SessaoContagem
       }>(`/contagens/${id}/gravar`, {
         observacao: observacao || null,
-        versao: sessao.versao,
+        versao: versaoRef.current,
         itensQtd: montarItensQtdFlush(),
       })
       setRascunhosQtd({})
       setSessao(data.sessao)
+      versaoRef.current = data.sessao.versao
       setDivergentes(data.divergentes ?? [])
       setMensagem(data.mensagem)
     } catch (e) {
@@ -355,11 +370,12 @@ function ConteudoSessaoContagem() {
       }>(`/contagens/${id}/finalizar`, {
         confirmarDivergencia,
         observacao: observacao || null,
-        versao: sessao.versao,
+        versao: versaoRef.current,
         itensQtd: montarItensQtdFlush(),
       })
       setRascunhosQtd({})
       setSessao(data.sessao)
+      versaoRef.current = data.sessao.versao
       const nomesDivergentes = data.divergentes ?? []
       setDivergentes(nomesDivergentes)
       setMensagem(data.mensagem)
@@ -395,7 +411,7 @@ function ConteudoSessaoContagem() {
     setConfirmacaoCancelar(false)
     setAcao(true)
     try {
-      await clienteHttp.post(`/contagens/${id}/cancelar`, { versao: sessao.versao })
+      await clienteHttp.post(`/contagens/${id}/cancelar`, { versao: versaoRef.current })
       router.push('/contagens')
     } catch (e) {
       if (!(await tratarConcorrencia(e))) {
@@ -421,21 +437,24 @@ function ConteudoSessaoContagem() {
   }
 
   const revisoes = sessao.revisoes ?? []
+  // Com bipe a caminho do servidor, gravar e finalizar esperam: nenhuma leitura fica de fora.
+  const gravando = acao || leitura.pendentes > 0
 
   return (
     <div className="flex flex-col gap-4 lg:flex-row">
+      <RetornoDaLeitura {...leitura} />
       <aside className="flex w-full shrink-0 flex-col gap-2 lg:w-40">
         <Button
           type="button"
           variant="secondary"
-          disabled={acao || !editavel}
+          disabled={gravando || !editavel}
           onClick={() => void gravarRascunho()}
         >
           Gravar
         </Button>
         <Button
           type="button"
-          disabled={acao || !editavel}
+          disabled={gravando || !editavel}
           onClick={solicitarFinalizar}
         >
           Finalizar
@@ -444,7 +463,7 @@ function ConteudoSessaoContagem() {
           type="button"
           variant="outline"
           className="border-orange-500/50 text-orange-700 dark:text-orange-400"
-          disabled={acao || !editavel}
+          disabled={gravando || !editavel}
           onClick={() => setConfirmacaoCancelar(true)}
         >
           Cancelar
@@ -452,7 +471,7 @@ function ConteudoSessaoContagem() {
         <Button
           type="button"
           variant="ghost"
-          disabled={acao}
+          disabled={gravando}
           onClick={solicitarSair}
         >
           Sair
@@ -535,27 +554,21 @@ function ConteudoSessaoContagem() {
         </section>
 
         {editavel && (
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="min-w-[min(220px,100%)] flex-1">
-              <Label htmlFor="campo-bip">Bipar código de barras</Label>
-              <Input
-                id="campo-bip"
-                ref={bipRef}
-                value={codigoBip}
-                disabled={acao}
-                autoComplete="off"
-                placeholder="Foque aqui e bipar / Enter"
-                className="mt-1"
-                onChange={(e) => setCodigoBip(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault()
-                    void enviarBip(codigoBip)
-                  }
-                }}
-              />
+          <form
+            className="flex flex-col gap-2 sm:flex-row sm:items-start"
+            onSubmit={(e) => {
+              e.preventDefault()
+              leitura.ler(codigoBip, true)
+              setCodigoBip('')
+            }}
+          >
+            <div className="min-w-0 flex-1">
+              <CampoLeitura ref={bipRef} id="campo-bip" rotulo="Bipe o código de barras" value={codigoBip} onChange={(e) => setCodigoBip(e.target.value)} />
             </div>
-          </div>
+            <Button type="submit" className="min-h-12 sm:mt-6" disabled={!codigoBip.trim()}>
+              Contar código
+            </Button>
+          </form>
         )}
 
         <section className="rounded-md border">

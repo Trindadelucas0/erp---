@@ -36,7 +36,8 @@ import { EVENTO_CONVOCACAO } from '@/components/logistica/aviso-tarefa-critica'
 import { QuadroTarefaLivre, type TarefaLivreDoOperador } from '@/components/logistica/quadro-tarefa-livre'
 import { TELAS_DO_COLETOR } from '@/lib/funcoes-logistica'
 import { aplicarLeituraLocal, projetarMissao, type LeituraPendente } from '@/lib/missao-offline'
-import { convocarPeloApp, manterAppAtivo, EVENTO_LEITURA_COLETOR, avisarPeloApp, type DetalheLeituraColetor } from '@/lib/coletor-app'
+import { convocarPeloApp, manterAppAtivo, avisarPeloApp } from '@/lib/coletor-app'
+import { useOuvirLeitor } from '@/hooks/use-leitura-coletor'
 import { cn } from '@/lib/utils'
 
 type RespostaMinha = {
@@ -69,8 +70,6 @@ const TEMPO_ENVIO_MS = 8000
 const REENVIO_MS = 3000
 /** O mesmo código de novo em menos que isto e pelo outro caminho (teclado e aviso do app) é a mesma leitura. */
 const LEITURA_REPETIDA_MS = 350
-/** Teclas mais espaçadas que isto não são do mesmo código (leitor manda em rajada). */
-const PAUSA_ENTRE_TECLAS_MS = 300
 
 function lerFilaGuardada(): LeituraPendente[] {
   try {
@@ -589,9 +588,26 @@ function ConteudoMissao() {
         audio.current = null
       }
     }
+    // Tudo separado: o que falta ler é a área de expedição, mesmo com o foco em outro lugar.
+    const naTela = projetarMissao(base, filaRef.current)
+    const areasCadastradas = dados?.metas.areasExpedicao ?? []
+    if (areasCadastradas.length && naTela.totalItens > 0 && naTela.itensCompletos === naTela.totalItens) {
+      const lida = areasCadastradas.find((a) => a.trim().toLowerCase() === valor.toLowerCase())
+      avisarLeitura(audio.current, !!lida)
+      if (lida) {
+        setArea(lida)
+        setPiscada((n) => n + 1)
+        setAviso({ tipo: 'ok', texto: `Área de expedição ${lida} confirmada.` })
+      } else {
+        const mensagem = `Os itens já estão separados e "${valor}" não é uma área de expedição. Áreas: ${areasCadastradas.join(', ')}.`
+        setAviso({ tipo: 'erro', texto: mensagem })
+        setAlertaErro(mensagem)
+      }
+      return
+    }
     const quantidade = qtdLeitura.trim() || undefined
     const requisicaoId = focoId ?? undefined
-    const { missao: depoisDaLeitura, resultado } = aplicarLeituraLocal(projetarMissao(base, filaRef.current), { valor, requisicaoId, quantidade })
+    const { missao: depoisDaLeitura, resultado } = aplicarLeituraLocal(naTela, { valor, requisicaoId, quantidade })
     avisarLeitura(audio.current, resultado.ok)
     // Sem item para receber a leitura (missão pausada ou tudo separado): nada a enviar.
     if (!resultado.ok && !resultado.requisicaoId) {
@@ -624,9 +640,6 @@ function ConteudoMissao() {
             : `${soma}Produto confirmado: ${formatarQtd(depois?.separada ?? 0)} de ${formatarQtd(depois?.quantidade ?? 0)}.`,
     })
   }
-  const registrarRef = useRef(registrarLeitura)
-  registrarRef.current = registrarLeitura
-
   function bipar(e: FormEvent) {
     e.preventDefault()
     const valor = codigo.trim()
@@ -640,55 +653,8 @@ function ConteudoMissao() {
     registrarLeitura(valor, digitado)
   }
 
-  // Leitor em modo teclado com o foco fora do campo (num botão, na página): a leitura vale do mesmo jeito.
-  const lendo = missao?.status === 'em_execucao'
-  useEffect(() => {
-    if (!lendo) return
-    let lido = ''
-    let marcas: number[] = []
-    const limpar = () => {
-      lido = ''
-      marcas = []
-    }
-    const aoTeclarFora = (e: globalThis.KeyboardEvent) => {
-      const alvo = e.target as HTMLElement | null
-      if (alvo && (['INPUT', 'TEXTAREA', 'SELECT'].includes(alvo.tagName) || alvo.isContentEditable)) return
-      if (e.ctrlKey || e.altKey || e.metaKey) return
-      const agora = performance.now()
-      if (marcas.length && agora - marcas[marcas.length - 1] > PAUSA_ENTRE_TECLAS_MS) limpar()
-      if (e.key === 'Enter' || e.key === 'Tab') {
-        if (lido.length >= 3) {
-          // Não deixa o Enter do leitor apertar o botão que estiver com o foco.
-          e.preventDefault()
-          const intervalos = marcas.slice(1).map((t, i) => t - marcas[i])
-          const valor = lido
-          limpar()
-          registrarRef.current(valor, leituraFoiDigitada(intervalos, false))
-        } else {
-          limpar()
-        }
-        return
-      }
-      if (e.key.length !== 1) return
-      if (lido) e.preventDefault()
-      lido += e.key
-      marcas.push(agora)
-    }
-    // App do coletor: a leitura chega direto do leitor, sem teclado e sem depender de foco.
-    const aoLerNoApp = (e: Event) => {
-      const valor = String((e as CustomEvent<DetalheLeituraColetor>).detail?.valor ?? '').trim()
-      // A etiqueta da área de expedição é lida no campo dela (o layout escreve no campo com o foco).
-      if (!valor || document.activeElement?.id === 'area-expedicao') return
-      e.preventDefault()
-      registrarRef.current(valor, false, 'app')
-    }
-    document.addEventListener('keydown', aoTeclarFora)
-    window.addEventListener(EVENTO_LEITURA_COLETOR, aoLerNoApp, { capture: true })
-    return () => {
-      document.removeEventListener('keydown', aoTeclarFora)
-      window.removeEventListener(EVENTO_LEITURA_COLETOR, aoLerNoApp, { capture: true })
-    }
-  }, [lendo])
+  // Leitor em modo teclado com o foco fora do campo (num botão, na quantidade) ou aviso do app: a leitura vale do mesmo jeito.
+  useOuvirLeitor(missao?.status === 'em_execucao', registrarLeitura)
 
   function concluir() {
     if (!missao) return
@@ -1020,6 +986,7 @@ function ConteudoMissao() {
                     ref={campoBip}
                     id="codigo-bipado"
                     name="codigo-bipado"
+                    data-leitura-principal=""
                     autoComplete="off"
                     // O leitor "digita" sozinho: o teclado da tela só abre quando a pessoa pede (botão abaixo).
                     inputMode={tecladoNaTela ? 'text' : 'none'}
@@ -1202,6 +1169,7 @@ function ConteudoMissao() {
                   <input
                     id="area-expedicao"
                     name="area-expedicao"
+                    data-recebe-leitura=""
                     autoComplete="off"
                     className={cn(classesCampo, 'min-h-12 text-base')}
                     value={area}

@@ -37,6 +37,13 @@
             android:label="@string/configuracao"
             android:theme="@android:style/Theme.Material.Light" />
 
+        <!-- Foto da entrega e da conferência: o arquivo emprestado à câmera na hora de tirar. -->
+        <provider
+            android:name=".FotoProvider"
+            android:authorities="${applicationId}.fotos"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <service
             android:name=".ServicoAtivo"
             android:exported="false"

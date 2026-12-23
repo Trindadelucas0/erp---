@@ -3,7 +3,9 @@ package tech.conexaoatacadista.coletor;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -17,12 +19,14 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.provider.MediaStore;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -33,6 +37,7 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 import android.window.OnBackInvokedDispatcher;
 
 import org.json.JSONObject;
@@ -46,6 +51,8 @@ public class MainActivity extends Activity {
     /** Voltar apertado este número de vezes seguidas abre a configuração. */
     private static final int TOQUES_PARA_CONFIGURAR = 5;
     private static final long JANELA_DOS_TOQUES_MS = 3000;
+
+    private static final int PEDIDO_DE_FOTO = 2;
 
     private Preferencias prefs;
     private WebView web;
@@ -61,6 +68,9 @@ public class MainActivity extends Activity {
     private boolean manterAtivo;
     /** O app está na frente, com a tela ligada. */
     private boolean naFrente;
+    /** A página está esperando uma foto (ou arquivo): sem resposta, o botão dela não funciona de novo. */
+    private ValueCallback<Uri[]> esperandoFoto;
+    private Uri fotoDaCamera;
     /** Com o app aberto o dia todo, procura versão nova de tempos em tempos, sem ninguém pedir. */
     private final Handler relogio = new Handler(Looper.getMainLooper());
     private final Runnable procurarAtualizacao = new Runnable() {
@@ -107,12 +117,28 @@ public class MainActivity extends Activity {
         ajustes.setSupportZoom(false);
         ajustes.setUserAgentString(ajustes.getUserAgentString() + " ColetorApp/" + versaoDoApp());
         web.addJavascriptInterface(new Ponte(), "ColetorApp");
-        web.setWebChromeClient(new WebChromeClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> resposta, FileChooserParams pedido) {
+                responderFoto(null);
+                esperandoFoto = resposta;
+                Intent abrir = pedido.isCaptureEnabled() ? camera() : pedido.createIntent();
+                try {
+                    startActivityForResult(abrir, PEDIDO_DE_FOTO);
+                } catch (ActivityNotFoundException | SecurityException naoAbriu) {
+                    responderFoto(null);
+                    Toast.makeText(MainActivity.this, R.string.sem_camera, Toast.LENGTH_LONG).show();
+                }
+                return true;
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest pedido) {
-                // Só o sistema abre aqui dentro: link para outro site não sai do app.
-                return !mesmoServidor(pedido.getUrl());
+                // Só o sistema abre aqui dentro. Para fora, só o telefone e o mapa das entregas.
+                if (mesmoServidor(pedido.getUrl())) return false;
+                abrirPorFora(pedido.getUrl());
+                return true;
             }
 
             @Override
@@ -137,6 +163,45 @@ public class MainActivity extends Activity {
     private boolean mesmoServidor(Uri destino) {
         Uri base = Uri.parse(prefs.endereco());
         return destino.getHost() != null && destino.getHost().equalsIgnoreCase(base.getHost());
+    }
+
+    private Intent camera() {
+        fotoDaCamera = FotoProvider.nova(this);
+        Intent camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+        camera.putExtra(MediaStore.EXTRA_OUTPUT, fotoDaCamera);
+        camera.setClipData(ClipData.newRawUri("", fotoDaCamera));
+        camera.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        return camera;
+    }
+
+    private void responderFoto(Uri[] fotos) {
+        ValueCallback<Uri[]> resposta = esperandoFoto;
+        esperandoFoto = null;
+        fotoDaCamera = null;
+        if (resposta != null) resposta.onReceiveValue(fotos);
+    }
+
+    @Override
+    protected void onActivityResult(int pedido, int resultado, Intent dados) {
+        super.onActivityResult(pedido, resultado, dados);
+        if (pedido != PEDIDO_DE_FOTO) return;
+        Uri daCamera = fotoDaCamera;
+        if (resultado != RESULT_OK) responderFoto(null);
+        else if (daCamera != null) responderFoto(FotoProvider.temConteudo(this, daCamera) ? new Uri[]{daCamera} : null);
+        else responderFoto(WebChromeClient.FileChooserParams.parseResult(resultado, dados));
+    }
+
+    private void abrirPorFora(Uri destino) {
+        boolean telefone = "tel".equalsIgnoreCase(destino.getScheme());
+        boolean mapa = "https".equalsIgnoreCase(destino.getScheme()) && "www.google.com".equalsIgnoreCase(destino.getHost())
+                && destino.getPath() != null && destino.getPath().startsWith("/maps/");
+        if (!telefone && !mapa) return;
+        try {
+            // Telefone: abre o discador com o número; quem liga é a pessoa.
+            startActivity(new Intent(telefone ? Intent.ACTION_DIAL : Intent.ACTION_VIEW, destino));
+        } catch (ActivityNotFoundException | SecurityException naoAbriu) {
+            Toast.makeText(this, telefone ? R.string.sem_telefone : R.string.sem_mapa, Toast.LENGTH_LONG).show();
+        }
     }
 
     private void carregar() {
@@ -226,6 +291,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        responderFoto(null);
         if (tom != null) tom.release();
         ligarServico(false);
         web.destroy();

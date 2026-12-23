@@ -11,8 +11,8 @@ android {
         // Android 7.0: cobre os coletores mais antigos ainda em uso.
         minSdk = 24
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
     }
 
     // Dois canais do mesmo app:

@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Modal } from '@/components/ui/modal'
 import { clienteHttp } from '@/services/api'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
+import { erroDaLeitura } from '@/hooks/use-leitura-coletor'
 import { formatarNumeroRequisicao, type RequisicaoWms } from '@/lib/requisicoes-wms'
 
 export default function PaginaSeparacaoItem() {
@@ -53,21 +54,16 @@ function Conteudo() {
     void carregar()
   }, [carregar])
 
-  async function bipar(valor: string) {
-    setOcupado('bipar')
+  async function bipar(valor: string): Promise<RequisicaoWms> {
     setErro('')
     setConfirmado(false)
     try {
-      const { data } = await clienteHttp.post<{ requisicao: RequisicaoWms }>(
-        `/requisicoes/${id}/bipar`,
-        { valor }
-      )
+      const { data } = await clienteHttp.post<{ requisicao: RequisicaoWms }>(`/requisicoes/${id}/bipar`, { valor })
       setItem(data.requisicao)
       setConfirmado(true)
+      return data.requisicao
     } catch (e) {
-      setErro(extrairMensagemApi(e, 'Não foi possível confirmar o produto.'))
-    } finally {
-      setOcupado(null)
+      throw erroDaLeitura(e, extrairMensagemApi(e, 'Não foi possível confirmar o produto.'))
     }
   }
 

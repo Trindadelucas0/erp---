@@ -14,7 +14,8 @@ import { ConferenciaQualidadeForm, RegistroQualidade, type DadosQualidade } from
 import { Button } from '@/components/ui/button'
 import { CardPadrao } from '@/components/ui/card-padrao'
 import { TituloPagina } from '@/components/ui/titulo-pagina'
-import { classesCampo } from '@/components/ui/classes-campo'
+import { CampoLeitura, RetornoDaLeitura } from '@/components/logistica/campo-leitura'
+import { erroDaLeitura, useLeituraColetor } from '@/hooks/use-leitura-coletor'
 import { Aviso, LinhaVazia, LinhasCarregando, Th, dataBr, mensagemDeErroApi } from '@/components/pessoas/comum'
 import { clienteHttp } from '@/services/api'
 import { ROTULO_STATUS_DEVOLUCAO, type ConferenciaQualidade, type StatusDevolucao } from '@/lib/devolucoes'
@@ -64,9 +65,7 @@ function Conteudo() {
   const [mensagem, setMensagem] = useState('')
   const [selecionadaId, setSelecionadaId] = useState<string | null>(null)
   const [codigo, setCodigo] = useState('')
-  const [erroBip, setErroBip] = useState('')
   const [okBip, setOkBip] = useState('')
-  const [bipando, setBipando] = useState(false)
   const [qualidadeItem, setQualidadeItem] = useState<string | null>(null)
   const [confirmando, setConfirmando] = useState(false)
   const [baixando, setBaixando] = useState(false)
@@ -95,33 +94,34 @@ function Conteudo() {
   function abrir(id: string) {
     setSelecionadaId(id)
     setCodigo('')
-    setErroBip('')
     setOkBip('')
     setQualidadeItem(null)
     setMensagem('')
     setTimeout(() => campoBip.current?.focus(), 50)
   }
 
-  async function bipar(e: FormEvent) {
-    e.preventDefault()
-    if (!atual) return
-    const valor = codigo.trim()
-    if (!valor) return
-    setCodigo('')
-    setBipando(true)
-    setErroBip('')
-    setOkBip('')
-    try {
-      const { data } = await clienteHttp.post<{ itemId: string }>(`/devolucoes-venda/${atual.id}/bipar`, { valor })
+  const leitura = useLeituraColetor<{ id: string; itens: ItemConferencia[] }>({
+    ativo: !!atual,
+    preparar: () => ({ id: atual?.id ?? '', itens: atual?.itens ?? [] }),
+    enviar: async (valor, { id, itens }) => {
+      setOkBip('')
+      let itemId = ''
+      try {
+        const { data } = await clienteHttp.post<{ itemId: string }>(`/devolucoes-venda/${id}/bipar`, { valor })
+        itemId = data.itemId
+      } catch (falha) {
+        throw erroDaLeitura(falha, mensagemDeErroApi(falha, 'Código não aceito.'))
+      }
       await carregar()
-      const item = atual.itens.find((i) => i.itemId === data.itemId)
+      const item = itens.find((i) => i.itemId === itemId)
       setOkBip(item ? `${item.descricao}: conferido +1.` : 'Conferido.')
-    } catch (falha) {
-      setErroBip(mensagemDeErroApi(falha, 'Código não aceito.'))
-    } finally {
-      setBipando(false)
-      campoBip.current?.focus()
-    }
+    },
+  })
+
+  function bipar(e: FormEvent) {
+    e.preventDefault()
+    leitura.ler(codigo, true)
+    setCodigo('')
   }
 
   async function registrarQualidade(itemId: string, dados: DadosQualidade) {
@@ -162,6 +162,7 @@ function Conteudo() {
 
   return (
     <div className="min-w-0 space-y-4">
+      <RetornoDaLeitura {...leitura} />
       <TituloPagina caminho="Logística > Confirmar devolução">Confirmar devolução</TituloPagina>
       {mensagem && <Aviso tipo="sucesso">{mensagem}</Aviso>}
       {erro && <Aviso tipo="erro">{erro}</Aviso>}
@@ -224,23 +225,11 @@ function Conteudo() {
           titulo={`2. Conferência da devolução nº ${atual.numero} — ${atual.clienteNome}`}
           descricao="Bipe cada unidade pelo código de barras e registre a condição de cada produto com foto. Só aparece o que o cliente está devolvendo."
         >
-          <form onSubmit={(e) => void bipar(e)} className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end">
-            <div className="min-w-0 flex-1 space-y-1.5">
-              <label htmlFor="devolucao-codigo-barras" className="text-sm font-medium">
-                Bipe o código de barras do produto devolvido
-              </label>
-              <input
-                ref={campoBip}
-                id="devolucao-codigo-barras"
-                name="devolucao-codigo-barras"
-                autoComplete="off"
-                value={codigo}
-                onChange={(e) => setCodigo(e.target.value)}
-                disabled={bipando}
-                className={cn(classesCampo, 'min-h-12 text-base')}
-              />
+          <form onSubmit={bipar} className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-start">
+            <div className="min-w-0 flex-1">
+              <CampoLeitura ref={campoBip} id="devolucao-codigo-barras" rotulo="Bipe o código de barras do produto devolvido" value={codigo} onChange={(e) => setCodigo(e.target.value)} />
             </div>
-            <Button type="submit" className="min-h-12" disabled={bipando || !codigo.trim()}>
+            <Button type="submit" className="min-h-12 sm:mt-6" disabled={!codigo.trim()}>
               Conferir código
             </Button>
           </form>
@@ -249,13 +238,6 @@ function Conteudo() {
               {okBip}
             </p>
           )}
-          {erroBip && (
-            <div className="mb-3 rounded-md border-2 border-destructive bg-destructive/10 px-3 py-2" role="alert">
-              {erroBip.startsWith('PRODUTO INCORRETO') && <p className="font-bold">PRODUTO INCORRETO</p>}
-              <p className="text-sm">{erroBip.replace(/^PRODUTO INCORRETO:\s*/, '')}</p>
-            </div>
-          )}
-
           <div className="space-y-3">
             {atual.itens.map((i) => {
               const completo = i.conferida >= i.quantidade
@@ -290,7 +272,7 @@ function Conteudo() {
             <p className={cn('text-sm', atual.pendencia ? 'text-amber-700' : 'text-emerald-700')}>
               {atual.pendencia || 'Tudo conferido. A baixa gera a nota de entrada, volta o estoque e cria a requisição de guardar.'}
             </p>
-            <Button type="button" disabled={!!atual.pendencia || baixando} onClick={() => setConfirmando(true)}>
+            <Button type="button" disabled={!!atual.pendencia || baixando || leitura.pendentes > 0} onClick={() => setConfirmando(true)}>
               Confirmar recebimento e dar baixa
             </Button>
           </div>

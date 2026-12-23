@@ -11,6 +11,8 @@ import { useSearchParams } from 'next/navigation'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { Button } from '@/components/ui/button'
 import { classesCampo } from '@/components/ui/classes-campo'
+import { CampoLeitura, RetornoDaLeitura } from '@/components/logistica/campo-leitura'
+import { erroDaLeitura, useLeituraColetor } from '@/hooks/use-leitura-coletor'
 import { clienteHttp } from '@/services/api'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { ROTULO_STATUS_CONFERENCIA, formatarQtd, type StatusConferencia } from '@/lib/missoes-separacao'
@@ -72,17 +74,32 @@ function ConteudoConferencia() {
     if (chamada) void abrir(chamada)
   }, [chamada, abrir])
 
-  async function acao(nome: 'conferencia-iniciar' | 'conferencia-bipar' | 'conferencia-finalizar' | 'conferencia-recontar', corpo: Record<string, unknown> = {}) {
+  // Cada bipe entra na fila com a missão e a quantidade daquele momento.
+  const leitura = useLeituraColetor<{ id: string; quantidade: string }>({
+    ativo: aberta?.status === 'em_andamento',
+    preparar: () => {
+      setQuantidade('')
+      return { id: aberta?.id ?? '', quantidade: quantidade.trim() }
+    },
+    enviar: async (valor, { id, quantidade: qtd }) => {
+      try {
+        const { data } = await clienteHttp.post<{ conferencia: ConferenciaTela }>(`/missoes-separacao/${id}/conferencia-bipar`, { valor, quantidade: qtd || undefined })
+        setAberta((a) => (a?.id === id ? data.conferencia : a))
+        setAviso({ tipo: 'ok', texto: `Leitura contada: ${valor}${qtd ? ` (quantidade ${qtd})` : ''}.` })
+      } catch (e) {
+        if (qtd) setQuantidade((q) => q || qtd)
+        throw erroDaLeitura(e, extrairMensagemApi(e, 'Leitura não aceita.'))
+      }
+    },
+  })
+
+  async function acao(nome: 'conferencia-iniciar' | 'conferencia-finalizar' | 'conferencia-recontar', corpo: Record<string, unknown> = {}) {
     if (!aberta) return
     setOcupado(true)
     setAviso(null)
     try {
       const { data } = await clienteHttp.post<{ conferencia: ConferenciaTela }>(`/missoes-separacao/${aberta.id}/${nome}`, corpo)
       setAberta(data.conferencia)
-      if (nome === 'conferencia-bipar') {
-        setQuantidade('')
-        setAviso({ tipo: 'ok', texto: 'Leitura contada.' })
-      }
       if (nome === 'conferencia-finalizar') {
         setAviso(
           data.conferencia.status === 'aprovada'
@@ -92,11 +109,6 @@ function ConteudoConferencia() {
       }
       void carregar()
     } catch (e) {
-      try {
-        navigator.vibrate?.([500])
-      } catch {
-        /* sem vibração */
-      }
       setAviso({ tipo: 'erro', texto: extrairMensagemApi(e, 'Ação não aceita.') })
     } finally {
       setOcupado(false)
@@ -105,16 +117,15 @@ function ConteudoConferencia() {
 
   function bipar(e: FormEvent) {
     e.preventDefault()
-    const valor = codigo.trim()
-    if (!valor || ocupado) return
+    leitura.ler(codigo, true)
     setCodigo('')
-    void acao('conferencia-bipar', { valor, quantidade: quantidade.trim() || undefined })
   }
 
   const status = aberta?.status as StatusConferencia | undefined
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4">
+      <RetornoDaLeitura {...leitura} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-lg font-bold">Conferência da separação</h1>
@@ -167,22 +178,8 @@ function ConteudoConferencia() {
           ) : null}
 
           {status === 'em_andamento' ? (
-            <form className="grid gap-2 sm:grid-cols-[1fr_8rem_auto] sm:items-end" onSubmit={bipar}>
-              <div className="space-y-1">
-                <label htmlFor="codigo-conferencia" className="text-sm font-medium">
-                  Bipe cada produto (ou a caixa fechada)
-                </label>
-                <input
-                  ref={campo}
-                  id="codigo-conferencia"
-                  name="codigo-conferencia"
-                  autoComplete="off"
-                  className={cn(classesCampo, 'min-h-12 text-base')}
-                  value={codigo}
-                  onChange={(e) => setCodigo(e.target.value)}
-                  disabled={ocupado}
-                />
-              </div>
+            <form className="grid gap-2 sm:grid-cols-[1fr_8rem_auto] sm:items-start" onSubmit={bipar}>
+              <CampoLeitura ref={campo} id="codigo-conferencia" rotulo="Bipe cada produto (ou a caixa fechada)" value={codigo} onChange={(e) => setCodigo(e.target.value)} />
               <div className="space-y-1">
                 <label htmlFor="quantidade-conferencia" className="text-sm font-medium">
                   Quantidade
@@ -196,10 +193,9 @@ function ConteudoConferencia() {
                   className={cn(classesCampo, 'min-h-12 text-base')}
                   value={quantidade}
                   onChange={(e) => setQuantidade(e.target.value)}
-                  disabled={ocupado}
                 />
               </div>
-              <Button type="submit" className="min-h-12" disabled={ocupado || !codigo.trim()}>
+              <Button type="submit" className="min-h-12 sm:mt-6" disabled={!codigo.trim()}>
                 Contar leitura
               </Button>
             </form>
@@ -238,7 +234,7 @@ function ConteudoConferencia() {
           </div>
 
           {status === 'em_andamento' ? (
-            <Button type="button" size="lg" disabled={ocupado} onClick={() => void acao('conferencia-finalizar')}>
+            <Button type="button" size="lg" disabled={ocupado || leitura.pendentes > 0} onClick={() => void acao('conferencia-finalizar')}>
               Finalizar conferência
             </Button>
           ) : null}

@@ -1,6 +1,8 @@
 'use client'
 
-import { FormEvent, useEffect, useState } from 'react'
+import { FormEvent, useEffect, useRef, useState } from 'react'
+import { CampoLeitura, RetornoDaLeitura } from '@/components/logistica/campo-leitura'
+import { useLeituraColetor } from '@/hooks/use-leitura-coletor'
 import { Button } from '@/components/ui/button'
 import { InputPadrao } from '@/components/ui/input-padrao'
 import {
@@ -19,7 +21,7 @@ type Props = {
   usuarioId: string
   ocupado: string | null
   erro: string
-  onConferir: (etapa: EtapaConferencia, valor: string) => Promise<void>
+  onConferir: (etapa: EtapaConferencia, valor: string) => Promise<RequisicaoWms>
   onPausar: () => void
   onRetomar: () => void
   onConcluir: () => void
@@ -45,6 +47,29 @@ export function TelaExecucaoRequisicao({
   const pausada = item.status === 'pausada'
   const podeBipar = ehResponsavel && emExecucao && Boolean(proximo)
 
+  // Leituras em sequência: cada uma vale para o passo em que a tarefa estiver na vez dela.
+  const itemRef = useRef(item)
+  const corrigindoRef = useRef(corrigindo)
+  useEffect(() => {
+    itemRef.current = item
+  }, [item])
+  useEffect(() => {
+    corrigindoRef.current = corrigindo
+  }, [corrigindo])
+  const leitura = useLeituraColetor({
+    ativo: ehResponsavel && emExecucao && passos.length > 0,
+    enviar: async (lido, _, digitado) => {
+      const agora = itemRef.current
+      const exigidos = agora.passosExigidos ?? []
+      const etapa = corrigindoRef.current && exigidos.includes('quantidade') ? 'quantidade' : exigidos.find((p) => !etapaJaConferida(agora, p))
+      if (!etapa) throw new Error('Todos os passos já foram confirmados. Conclua a tarefa.')
+      if (etapa === 'quantidade' && !digitado) throw new Error(`Agora é a quantidade: digite quanto foi. O código ${lido} não foi usado.`)
+      itemRef.current = await onConferir(etapa, lido)
+      corrigindoRef.current = false
+    },
+  })
+  const enviandoLeitura = leitura.pendentes > 0
+
   useEffect(() => {
     setValor('')
   }, [proximo, podeBipar, item.id])
@@ -54,10 +79,12 @@ export function TelaExecucaoRequisicao({
     setCorrigindo(false)
   }, [item.conferidoQuantidadeEm, item.id])
 
-  async function enviar(e: FormEvent) {
+  function enviar(e: FormEvent) {
     e.preventDefault()
-    if (!proximo || !valor.trim() || ocupado) return
-    await onConferir(proximo, valor.trim())
+    if (!valor.trim()) return
+    // Só o que foi escrito no campo da quantidade pode valer como quantidade.
+    leitura.ler(valor, proximo === 'quantidade')
+    setValor('')
   }
 
   if (!ehResponsavel) {
@@ -70,6 +97,7 @@ export function TelaExecucaoRequisicao({
 
   return (
     <div className="mx-auto w-full max-w-[480px] space-y-4">
+      <RetornoDaLeitura {...leitura} />
       <div className="rounded-lg border-2 border-border p-4 text-sm">
         <p className="font-medium">
           {item.tipoOperacao === 'armazenagem' ? 'Guardar' : ROTULO_TIPO_OPERACAO[item.tipoOperacao]}
@@ -130,19 +158,28 @@ export function TelaExecucaoRequisicao({
                 </div>
               ) : null}
               {ativo ? (
-                <form className="mt-3 space-y-3" onSubmit={(e) => void enviar(e)}>
-                  <InputPadrao
-                    rotulo={rotuloDoCampoDaEtapa(item, etapa)}
-                    id={`conferencia-${etapa}`}
-                    name={`conferencia-${etapa}`}
-                    value={valor}
-                    onChange={(ev) => setValor(ev.target.value)}
-                    className="min-h-12 text-base"
-                    autoFocus
-                    autoComplete="off"
-                    inputMode={etapa === 'quantidade' ? 'decimal' : 'text'}
-                    disabled={ocupado !== null}
-                  />
+                <form className="mt-3 space-y-3" onSubmit={enviar}>
+                  {etapa === 'quantidade' ? (
+                    <InputPadrao
+                      rotulo={rotuloDoCampoDaEtapa(item, etapa)}
+                      id={`conferencia-${etapa}`}
+                      name={`conferencia-${etapa}`}
+                      value={valor}
+                      onChange={(ev) => setValor(ev.target.value)}
+                      className="min-h-12 text-base"
+                      autoFocus
+                      autoComplete="off"
+                      inputMode="decimal"
+                    />
+                  ) : (
+                    <CampoLeitura
+                      rotulo={rotuloDoCampoDaEtapa(item, etapa)}
+                      id={`conferencia-${etapa}`}
+                      value={valor}
+                      onChange={(ev) => setValor(ev.target.value)}
+                      autoFocus
+                    />
+                  )}
                   <Button
                     type="submit"
                     className="min-h-12 w-full"
@@ -169,7 +206,7 @@ export function TelaExecucaoRequisicao({
             type="button"
             variant="outline"
             className="min-h-12 flex-1"
-            disabled={ocupado !== null}
+            disabled={ocupado !== null || enviandoLeitura}
             onClick={onPausar}
           >
             Pausar
@@ -188,7 +225,7 @@ export function TelaExecucaoRequisicao({
         <Button
           type="button"
           className="min-h-12 flex-1"
-          disabled={ocupado !== null || !podeConcluirExecucao(item, usuarioId)}
+          disabled={ocupado !== null || enviandoLeitura || !podeConcluirExecucao(item, usuarioId)}
           onClick={onConcluir}
         >
           {item.tipoOperacao === 'armazenagem' ? 'Guardar' : 'Concluir'}

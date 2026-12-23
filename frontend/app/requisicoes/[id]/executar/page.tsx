@@ -15,6 +15,7 @@ import { TelaExecucaoRequisicao } from '@/components/requisicoes-wms/tela-execuc
 import { ConferenciaQualidadeForm, RegistroQualidade, type DadosQualidade } from '@/components/compartilhado/conferencia-qualidade'
 import { clienteHttp } from '@/services/api'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
+import { erroDaLeitura } from '@/hooks/use-leitura-coletor'
 import {
   caminhoExecucaoRequisicao,
   formatarNumeroRequisicao,
@@ -59,19 +60,15 @@ function ConteudoExecutar() {
     }
   }, [item, router])
 
-  async function conferir(etapa: EtapaConferencia, valor: string) {
-    setOcupado('conferir')
+  /** Uma leitura (ou a quantidade digitada) por vez: a fila é da tela de execução, que mostra o erro. */
+  async function conferir(etapa: EtapaConferencia, valor: string): Promise<RequisicaoWms> {
     setErro('')
     try {
-      const { data } = await clienteHttp.post<{ requisicao: RequisicaoWms }>(
-        `/requisicoes/${id}/conferir`,
-        { etapa, valor }
-      )
+      const { data } = await clienteHttp.post<{ requisicao: RequisicaoWms }>(`/requisicoes/${id}/conferir`, { etapa, valor })
       setItem(data.requisicao)
+      return data.requisicao
     } catch (e) {
-      setErro(extrairMensagemApi(e, 'Conferência recusada.'))
-    } finally {
-      setOcupado(null)
+      throw erroDaLeitura(e, extrairMensagemApi(e, 'Conferência recusada.'))
     }
   }
 

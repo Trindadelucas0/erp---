@@ -3,6 +3,8 @@
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { clienteHttp } from '@/services/api'
 import { resolverUrlUpload } from '@/lib/resolver-url-upload'
+import { useOuvirLeitor } from '@/hooks/use-leitura-coletor'
+import { avisarLeitura } from '@/lib/som-leitura'
 import type { ConsultaColetor } from '@/lib/servidor/consulta-coletor'
 
 const formatarQtd = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 3 })
@@ -27,24 +29,34 @@ export default function PaginaConsultaRapida() {
     campo.current?.focus()
   }, [])
 
+  // Bipou outro antes da resposta: vale o último.
+  const vez = useRef(0)
   async function consultar(valor: string) {
     const limpo = valor.trim()
-    if (!limpo || buscando) return
+    if (!limpo) return
+    const minha = ++vez.current
+    setCodigo('')
     setBuscando(true)
     setErro('')
     setLido(limpo)
     try {
       const { data } = await clienteHttp.get<ConsultaColetor>('/consulta-coletor', { params: { codigo: limpo } })
+      if (minha !== vez.current) return
       setResultado(data)
+      avisarLeitura(true)
     } catch (e) {
+      if (minha !== vez.current) return
+      avisarLeitura(false)
       setResultado(null)
       setErro(mensagemDoErro(e))
     } finally {
-      setBuscando(false)
-      setCodigo('')
-      campo.current?.focus()
+      if (minha === vez.current) {
+        setBuscando(false)
+        campo.current?.focus()
+      }
     }
   }
+  useOuvirLeitor(true, (valor) => void consultar(valor))
 
   function aoEnviar(e: FormEvent) {
     e.preventDefault()
@@ -63,13 +75,14 @@ export default function PaginaConsultaRapida() {
             ref={campo}
             id="codigo-consulta"
             name="codigo-consulta"
+            data-leitura-principal=""
             autoComplete="off"
             inputMode={tecladoNaTela ? 'text' : 'none'}
             className="min-h-12 w-full rounded-md border border-input bg-background px-3 text-base"
             value={codigo}
             onChange={(e) => setCodigo(e.target.value)}
           />
-          <button type="submit" name="consultar" disabled={buscando || !codigo.trim()} className="min-h-12 rounded-md bg-primary px-4 text-base font-semibold text-primary-foreground disabled:opacity-50">
+          <button type="submit" name="consultar" disabled={!codigo.trim()} className="min-h-12 rounded-md bg-primary px-4 text-base font-semibold text-primary-foreground disabled:opacity-50">
             {buscando ? 'Consultando…' : 'Consultar'}
           </button>
         </div>

@@ -99,6 +99,7 @@ export function Modal({
 
   return (
     <div
+      data-janela=""
       className={cn(
         'fixed inset-0 flex justify-center bg-black/60 p-1.5 sm:p-4',
         camada === 'superior' ? 'z-[60]' : 'z-50',

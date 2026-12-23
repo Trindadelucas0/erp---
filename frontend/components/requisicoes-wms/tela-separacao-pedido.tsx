@@ -5,6 +5,8 @@ import Link from 'next/link'
 import { ArrowLeft, Printer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { InputPadrao } from '@/components/ui/input-padrao'
+import { CampoLeitura, RetornoDaLeitura } from '@/components/logistica/campo-leitura'
+import { useLeituraColetor } from '@/hooks/use-leitura-coletor'
 import { BadgeStatusRequisicao } from '@/components/requisicoes-wms/badges-requisicao'
 import {
   etapaDaBipagem,
@@ -24,7 +26,7 @@ type Props = {
   ocupado: string | null
   erro: string
   confirmado: boolean
-  onBipar: (valor: string) => Promise<void>
+  onBipar: (valor: string) => Promise<RequisicaoWms>
   onIniciar: () => void
   onPausar: () => void
   onRetomar: () => void
@@ -84,11 +86,9 @@ export function TelaSeparacaoPedido({
   const unidade = item.produtoUnidade ?? 'UN'
   const completo = pedida > 0 && separada >= pedida
   const percentual = pedida > 0 ? Math.min(100, Math.round((separada / pedida) * 100)) : 0
-  const podeBipar = ehResponsavel && emExecucao && !completo && ocupado === null
+  const podeBipar = ehResponsavel && emExecucao && !completo
   const passo = indicePasso(item.status)
   const etapaBip = etapaDaBipagem(item)
-  const produtoIncorreto = erro.startsWith('PRODUTO INCORRETO')
-  const enderecoIncorreto = erro.startsWith('ENDEREÇO INCORRETO')
   const mostraItem =
     filtro === 'todos' || (filtro === 'separados' ? completo : !completo)
   const podeCancelar =
@@ -103,17 +103,28 @@ export function TelaSeparacaoPedido({
     if (podeBipar) campoBip.current?.focus()
   }, [podeBipar, item.qtdExecutada, item.id])
 
-  async function enviar(e: FormEvent) {
+  const itemRef = useRef(item)
+  useEffect(() => {
+    itemRef.current = item
+  }, [item])
+  const leitura = useLeituraColetor({
+    ativo: ehResponsavel && emExecucao,
+    enviar: async (valor) => {
+      const { quantidade, qtdExecutada } = itemRef.current
+      if (quantidade && (qtdExecutada ?? 0) >= quantidade) throw new Error(`A quantidade já está completa. O código ${valor} não foi contado.`)
+      itemRef.current = await onBipar(valor)
+    },
+  })
+
+  function enviar(e: FormEvent) {
     e.preventDefault()
-    const valor = codigo.trim()
-    if (!valor || !podeBipar) return
+    leitura.ler(codigo, true)
     setCodigo('')
-    await onBipar(valor)
-    campoBip.current?.focus()
   }
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-4">
+      <RetornoDaLeitura {...leitura} />
       <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
         <Button asChild type="button" variant="outline" size="sm">
           <Link href="/separacao">
@@ -251,32 +262,24 @@ export function TelaSeparacaoPedido({
             </li>
           </ol>
 
-          <form className="space-y-3 print:hidden" onSubmit={(e) => void enviar(e)}>
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <form className="space-y-3 print:hidden" onSubmit={enviar}>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
               <div className="min-w-0 flex-1">
-                <InputPadrao
+                <CampoLeitura
                   ref={campoBip}
+                  id="codigo-bipado"
                   rotulo={
                     etapaBip === 'endereco'
                       ? `Bipe a etiqueta do endereço ${item.origemCodigo}`
                       : 'Bipe o código de barras do produto'
                   }
-                  name="codigo-bipado"
                   value={codigo}
                   onChange={(e) => setCodigo(e.target.value)}
-                  autoComplete="off"
                   disabled={!podeBipar}
-                  className="min-h-12 text-base"
                 />
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                className="min-h-12"
-                disabled={!podeBipar}
-                onClick={() => campoBip.current?.focus()}
-              >
-                Digitar código
+              <Button type="submit" variant="outline" className="min-h-12 sm:mt-6" disabled={!podeBipar || !codigo.trim()}>
+                Confirmar código
               </Button>
             </div>
             <p className="text-sm text-muted-foreground">
@@ -292,12 +295,7 @@ export function TelaSeparacaoPedido({
             </p>
           ) : null}
 
-          {produtoIncorreto || enderecoIncorreto ? (
-            <div className="rounded-lg border-2 border-destructive bg-destructive/10 px-3 py-3" role="alert">
-              <p className="text-base font-bold">{produtoIncorreto ? 'PRODUTO INCORRETO' : 'ENDEREÇO INCORRETO'}</p>
-              <p className="text-sm">{erro.replace(/^(PRODUTO|ENDEREÇO) INCORRETO:\s*/, '')}</p>
-            </div>
-          ) : erro ? (
+          {erro ? (
             <p className="text-sm text-destructive" role="alert">
               {erro}
             </p>
@@ -369,7 +367,7 @@ export function TelaSeparacaoPedido({
                 </Button>
               ) : null}
               {ehResponsavel && emExecucao ? (
-                <Button type="button" variant="outline" disabled={ocupado !== null} onClick={onPausar}>
+                <Button type="button" variant="outline" disabled={ocupado !== null || leitura.pendentes > 0} onClick={onPausar}>
                   Pausar
                 </Button>
               ) : null}
@@ -380,7 +378,7 @@ export function TelaSeparacaoPedido({
               ) : null}
               <Button
                 type="button"
-                disabled={!podeConcluirExecucao(item, usuarioId) || ocupado !== null}
+                disabled={!podeConcluirExecucao(item, usuarioId) || ocupado !== null || leitura.pendentes > 0}
                 onClick={onConcluir}
               >
                 Concluir separação

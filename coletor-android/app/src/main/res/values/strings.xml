@@ -18,6 +18,9 @@
     <string name="rotulo_extra_proprio">Nome do dado no aviso (extra) — opcional</string>
     <string name="rotulo_travar">Prender o aplicativo na tela</string>
     <string name="ajuda_travar">Ligado: o operador não sai do aplicativo sem destravar (o Android pede uma confirmação na primeira vez). Para voltar a esta configuração, aperte Voltar 5 vezes seguidas.</string>
+    <string name="sem_camera">Não foi possível abrir a câmera neste aparelho.</string>
+    <string name="sem_telefone">Este aparelho não tem discador para ligar.</string>
+    <string name="sem_mapa">Este aparelho não tem mapa nem navegador para abrir a rota.</string>
     <string name="salvar">Salvar</string>
     <string name="configuracao_salva">Configuração salva.</string>
     <string name="sair_da_conta">Sair da conta neste aparelho</string>

@@ -10,6 +10,8 @@ import { useSearchParams } from 'next/navigation'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { Button } from '@/components/ui/button'
 import { classesCampo } from '@/components/ui/classes-campo'
+import { CampoLeitura, RetornoDaLeitura } from '@/components/logistica/campo-leitura'
+import { erroDaLeitura, useLeituraColetor } from '@/hooks/use-leitura-coletor'
 import { ROTULO_STATUS_CARGA } from '@/lib/cargas'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { TELAS_DO_COLETOR } from '@/lib/funcoes-logistica'
@@ -49,21 +51,33 @@ function Conteudo() {
     if (aberta && !ocupado) campo.current?.focus()
   }, [aberta, ocupado])
 
-  async function enviar(acao: 'ler' | 'concluir', corpo: object = {}) {
+  const leitura = useLeituraColetor<string>({
+    ativo: aberta && !!carga?.conferirVolumes,
+    preparar: () => {
+      setQuantidade('')
+      return quantidade.trim()
+    },
+    enviar: async (valor, qtd) => {
+      try {
+        const { data } = await clienteHttp.post<{ mensagem?: string; carga: CargaNaTela }>(`/cargas/${id}/ler`, { codigo: valor, quantidade: qtd || undefined })
+        setCarga(data.carga)
+        setAviso({ tipo: 'ok', texto: data.mensagem ?? 'Volume no veículo.' })
+      } catch (e) {
+        if (qtd) setQuantidade((q) => q || qtd)
+        throw erroDaLeitura(e, extrairMensagemApi(e, 'Leitura não aceita.'))
+      }
+    },
+  })
+
+  async function concluir() {
     setOcupado(true)
     setAviso(null)
     try {
-      const { data } = await clienteHttp.post<{ mensagem?: string; carga: CargaNaTela }>(`/cargas/${id}/${acao}`, corpo)
+      const { data } = await clienteHttp.post<{ mensagem?: string; carga: CargaNaTela }>(`/cargas/${id}/concluir`, {})
       setCarga(data.carga)
-      setQuantidade('')
       if (data.mensagem) setAviso({ tipo: 'ok', texto: data.mensagem })
     } catch (e) {
-      try {
-        navigator.vibrate?.([500])
-      } catch {
-        /* sem vibração */
-      }
-      setAviso({ tipo: 'erro', texto: extrairMensagemApi(e, 'Leitura não aceita.') })
+      setAviso({ tipo: 'erro', texto: extrairMensagemApi(e, 'Não foi possível concluir a carga.') })
     } finally {
       setOcupado(false)
     }
@@ -71,14 +85,13 @@ function Conteudo() {
 
   function bipar(e: FormEvent) {
     e.preventDefault()
-    const valor = codigo.trim()
-    if (!valor || ocupado) return
+    leitura.ler(codigo, true)
     setCodigo('')
-    void enviar('ler', { codigo: valor, quantidade: quantidade.trim() || undefined })
   }
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4">
+      <RetornoDaLeitura {...leitura} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-lg font-bold">Carregar o veículo</h1>
         <Button asChild variant="outline" size="sm">
@@ -123,25 +136,20 @@ function Conteudo() {
               </Button>
             </div>
           ) : carga.conferirVolumes ? (
-            <form className="grid gap-2 sm:grid-cols-[1fr_8rem_auto] sm:items-end" onSubmit={bipar}>
-              <div className="space-y-1">
-                <label htmlFor="codigo-volume" className="text-sm font-medium">
-                  Bipe a etiqueta do volume (ou digite o nº do pedido)
-                </label>
-                <input ref={campo} id="codigo-volume" name="codigo-volume" autoComplete="off" className={cn(classesCampo, 'min-h-12 text-base')} value={codigo} onChange={(e) => setCodigo(e.target.value)} disabled={ocupado} />
-              </div>
+            <form className="grid gap-2 sm:grid-cols-[1fr_8rem_auto] sm:items-start" onSubmit={bipar}>
+              <CampoLeitura ref={campo} id="codigo-volume" rotulo="Bipe a etiqueta do volume (ou digite o nº do pedido)" value={codigo} onChange={(e) => setCodigo(e.target.value)} />
               <div className="space-y-1">
                 <label htmlFor="quantidade-volumes" className="text-sm font-medium">
                   Volumes
                 </label>
-                <input id="quantidade-volumes" name="quantidade-volumes" inputMode="numeric" autoComplete="off" placeholder="1" className={cn(classesCampo, 'min-h-12 text-base')} value={quantidade} onChange={(e) => setQuantidade(e.target.value)} disabled={ocupado} />
+                <input id="quantidade-volumes" name="quantidade-volumes" inputMode="numeric" autoComplete="off" placeholder="1" className={cn(classesCampo, 'min-h-12 text-base')} value={quantidade} onChange={(e) => setQuantidade(e.target.value)} />
               </div>
-              <Button type="submit" className="min-h-12" disabled={ocupado || !codigo.trim()}>
+              <Button type="submit" className="min-h-12 sm:mt-6" disabled={!codigo.trim()}>
                 Pôr no veículo
               </Button>
             </form>
           ) : (
-            <Button type="button" size="lg" disabled={ocupado || !!carga.espera} onClick={() => void enviar('concluir')}>
+            <Button type="button" size="lg" disabled={ocupado || !!carga.espera} onClick={() => void concluir()}>
               Terminei de carregar
             </Button>
           )}
