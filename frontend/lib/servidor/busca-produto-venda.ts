@@ -11,6 +11,7 @@
  * Cada linha sai com o estoque disponível (físico − reservado − o que não pode ser vendido) e o preço
  * de venda (o promocional, se houver). Custo e margem nunca saem daqui.
  */
+import { linhaDoProduto } from '@/lib/servidor/estoque-enderecos'
 import { normalizarTermoBusca, tokensBusca } from '@/lib/normalizar-busca'
 import { melhorPromocao, type Promocao } from '@/lib/vendas/promocoes'
 import { colecao, type Banco, type Registro } from './banco-json'
@@ -30,6 +31,8 @@ export type ProdutoBuscaVenda = {
   unidade: string
   /** Disponível para vender agora. */
   estoque: number
+  /** Com mais de um galpão: quanto há em cada um, para avisar o cliente quando houver duas retiradas. */
+  estoquePorGalpao: { nome: string; quantidade: number }[]
   /** Preço de venda (o promocional, quando há promoção); null = sem preço no cadastro. */
   preco: number | null
   /** Nome da promoção que deu o preço, ou ''. */
@@ -139,6 +142,7 @@ export function buscarProdutosParaVenda(banco: Banco, filtro: FiltroBuscaVenda, 
       marca: texto(a.produto.marca),
       unidade: texto(a.produto.unidade) || 'UN',
       estoque: estoqueDe(a),
+      estoquePorGalpao: linhaDoProduto(banco, a.produto).porGalpao.filter((g) => g.quantidade > 0).map((g) => ({ nome: g.nome, quantidade: g.quantidade })),
       preco: promocao ? promocao.preco : precoVenda,
       promocao: promocao ? promocao.promocao.nome : '',
       codigoExato: a.nivel === 0,

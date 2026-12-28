@@ -7,6 +7,7 @@ import { normalizarParametrosVendas, retiradaVencida } from '@/lib/entrega-agend
 import { etapaDoPedido, hojeLocal, modalidadeDoPedido } from '@/lib/logistica'
 import { colecao, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { baixarPedido, faltaDeEstoque, itensQueSaem, movimentar } from '@/lib/servidor/estoque'
+import { tirarDaExpedicao, voltarParaExpedicao } from '@/lib/servidor/estoque-enderecos'
 import { separacaoPendente } from '@/lib/servidor/logistica'
 import { gerarNotaDoPedido } from '@/lib/servidor/notas-fiscais'
 import { idDoPedidoDeVenda, nomeDoPedido } from '@/lib/servidor/partes-pedido'
@@ -54,6 +55,8 @@ export function registrarSaida(
   const em = new Date().toISOString()
   const por = String(usuario.nome ?? '')
   baixarPedido(banco, pedido, usuario)
+  // O que foi separado estava na expedição: com a saída, deixa de constar lá.
+  tirarDaExpedicao(banco, pedido, usuario)
   pedido.saidaEstoque = { em, por }
   pedido.status = entrega ? 'saiu_para_entrega' : 'entregue'
   pedido.entrega = entrega
@@ -94,6 +97,7 @@ export function desfazerSaidaDaEntrega(banco: Banco, pedido: Registro, usuario: 
       usuario,
     })
   }
+  voltarParaExpedicao(banco, pedido, usuario)
   const agora = new Date().toISOString()
   const tentativas = (pedido.tentativasEntrega as unknown[] | undefined) ?? []
   pedido.tentativasEntrega = [...tentativas, { em: agora, por: String(usuario.nome ?? ''), entrega: pedido.entrega ?? null, agendamento: pedido.agendamento ?? null, ...tentativa }]

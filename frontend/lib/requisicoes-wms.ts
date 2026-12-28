@@ -24,6 +24,12 @@ export const ROTULO_TIPO_OPERACAO: Record<TipoOperacaoRequisicao, string> = {
   armazenagem: 'Guardar mercadorias',
 }
 
+/** Nome da tarefa na tela: a movimentação entre galpões aparece como transferência. */
+export function rotuloDaTarefa(r: { tipoOperacao: string; transferencia?: boolean | null }): string {
+  if (r.tipoOperacao === 'movimentacao' && r.transferencia) return 'Transferência entre galpões'
+  return ROTULO_TIPO_OPERACAO[r.tipoOperacao as TipoOperacaoRequisicao] ?? r.tipoOperacao
+}
+
 export const OPCOES_TIPO_OPERACAO = TIPOS_OPERACAO_REQUISICAO.filter(
   // Limpeza agora é tarefa livre (Painel › Tarefas livres).
   (value) => value !== 'contagem_entrada' && value !== 'armazenagem' && value !== 'separacao' && value !== 'limpeza'
@@ -92,6 +98,10 @@ export type RequisicaoWms = {
   tipoOperacao: TipoOperacaoRequisicao
   prioridade: number
   status: StatusRequisicao
+  /** Movimentação de um galpão para o recebimento de outro. */
+  transferencia?: boolean | null
+  /** Quanto já saiu da origem e ainda não chegou (transferência). */
+  emTransito?: number | null
   origemEnderecoId: string | null
   origemCodigo: string | null
   destinoEnderecoId: string | null

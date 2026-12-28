@@ -26,6 +26,7 @@ import {
   OPCOES_STATUS,
   OPCOES_TIPO_OPERACAO,
   ROTULO_TIPO_OPERACAO,
+  rotuloDaTarefa,
   rotuloNfDaRequisicao,
   type ListaRequisicoes,
   type RequisicaoWms,
@@ -253,7 +254,7 @@ function ConteudoLista() {
                       <td className="px-2 py-2">
                         <BadgePrioridadeRequisicao prioridade={item.prioridade} />
                       </td>
-                      <td className="px-2 py-2">{ROTULO_TIPO_OPERACAO[item.tipoOperacao]}</td>
+                      <td className="px-2 py-2">{rotuloDaTarefa(item)}</td>
                       <td className="px-2 py-2">{rotuloNfDaRequisicao(item.nfeRecebidaChave) ?? '—'}</td>
                       <td className="px-2 py-2">{origemDestino(item)}</td>
                       <td className="px-2 py-2">{item.quantidade ?? '—'}</td>

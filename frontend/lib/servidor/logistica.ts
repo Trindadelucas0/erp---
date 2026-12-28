@@ -35,7 +35,7 @@ import { ATIVIDADES_DO_DEPOSITO, rotuloAtividade, type AtividadeLogistica } from
 import { atividadesDaPessoa, atividadesDoCargo } from '@/lib/servidor/funcoes-logistica'
 import { faltaDeEstoque, itensQueSaem, produtoDoItem, saldosDoProduto } from '@/lib/servidor/estoque'
 import { itensPorSeparar, textoPorSeparar } from '@/lib/servidor/cobertura-separacao'
-import { areaDoEndereco, defeitoComGuardaCancelada } from '@/lib/servidor/caminho-wms'
+import { areaDoEndereco, defeitoComGuardaCancelada, galpaoDoEndereco, nomeDoGalpao } from '@/lib/servidor/caminho-wms'
 import { aoCancelarGuardaDaDevolucao, aoGuardarDevolucao, aoReabrirGuardaDaDevolucao, pendenciaDaGuardaComProblema, reencaminharGuardaDaDevolucao } from '@/lib/servidor/devolucoes'
 import { validarQualidade } from '@/lib/devolucoes'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
@@ -49,7 +49,10 @@ import {
   enderecoControlado,
   faltaDestino,
   idDoEndereco,
+  levarParaExpedicao,
   moverSaldo,
+  outraChegadaDaTransferencia,
+  porEmTransito,
   saldoForaDeUso,
   saldoNoEndereco,
   talvezRepor,
@@ -333,7 +336,8 @@ export function criarOrdensDoItem(
   // Separada antes de o cliente vir: ninguém está esperando no balcão.
   const prioridade = pedido.separacaoAntecipada && !pedido.retiradaSolicitadaEm ? regraPrioridade.entregaDepois : prioridadeDaSeparacao(modalidade, horaParaPrioridade(pedido), regraPrioridade)
   const criadas: Registro[] = []
-  for (const parte of alocarSeparacao(banco, produto, quantidade, !!pedido.eraEncomenda || modalidade === 'encomenda')) {
+  const galpaoId = pedido.galpaoId ? String(pedido.galpaoId) : null
+  for (const parte of alocarSeparacao(banco, produto, quantidade, !!pedido.eraEncomenda || modalidade === 'encomenda', galpaoId)) {
     const parado = parte.semSaldo && produto?.id ? saldoForaDeUso(banco, String(produto.id)) : ''
     const req: Registro = {
       id: novoId(),
@@ -357,8 +361,8 @@ export function criarOrdensDoItem(
       responsavelNome: null,
       observacao:
         `Pedido nº ${pedido.numero} — ${pedido.clienteNome ?? ''} (${modalidade === 'entregar' ? 'entrega' : modalidade === 'no_ato' ? 'no ato' : 'retirada'}).` +
-        (parte.semSaldo ? ' Sem saldo nos endereços: procure na área de recebimento.' : '') +
-        (parado ? ` Há saldo em endereço bloqueado ou inativo (${parado}): libere em Estoque e endereços ou mova a mercadoria.` : '') +
+        (parte.semSaldo ? (galpaoId ? ` Sem saldo nos endereços do ${nomeDoGalpao(banco, galpaoId)}: procure no recebimento dele ou peça a transferência do outro galpão.` : ' Sem saldo nos endereços: procure na área de recebimento.') : '') +
+        (parado ? ` Há saldo em endereço bloqueado (${parado}): desbloqueie em Endereços ou mova a mercadoria.` : '') +
         (observacaoExtra ? ` ${observacaoExtra}` : ''),
       eventos: [],
       createdAt: agora(),
@@ -656,7 +660,7 @@ export function biparRequisicao(banco: Banco, r: Registro, valor: string, usuari
   const endereco = r.origemCodigo ? String(r.origemCodigo) : ''
   if (produtoId && endereco && enderecoControlado(banco, produtoId, endereco)) {
     moverSaldo(banco, produtoId, endereco, -soma, `Separação do pedido nº ${r.pedidoVendaNumero ?? '—'} (ordem nº ${r.numero})`, usuario, String(r.id))
-    r.baixaEndereco = arredQtd((Number(r.baixaEndereco) || 0) + soma)
+    levarParaExpedicao(banco, r, soma, usuario)
     talvezRepor(banco, produtoId, endereco)
   }
   return { tipo: 'produto', soma, embalagem: leitura.embalagem }
@@ -775,6 +779,19 @@ export function tratarRequisicoes(
     if (tipo !== 'armazenagem') {
       const semDestino = faltaDestino(banco, req)
       if (semDestino) throw new ErroLogistica(semDestino)
+    }
+    // Transferência só nasce em Onde está › Transferir; a tarefa criada à mão fica dentro do galpão.
+    delete req.transferencia
+    delete req.emTransito
+    if (tipo === 'movimentacao' || tipo === 'reposicao') {
+      const areaDaOrigem = areaDoEndereco(banco, req.origemCodigo)
+      if (areaDaOrigem === 'avaria') throw new ErroLogistica(`${req.origemCodigo} é área de avaria: a mercadoria só sai de lá por uma saída aprovada, em Estoque e endereços › Inventário › Avaria.`, 409)
+      if (areaDaOrigem === 'expedicao') throw new ErroLogistica(`${req.origemCodigo} é área de expedição: o que está lá já foi separado para pedidos.`, 409)
+      const galpaoOrigem = galpaoDoEndereco(banco, req.origemCodigo)
+      const galpaoDestino = galpaoDoEndereco(banco, req.destinoCodigo)
+      if (galpaoOrigem && galpaoDestino && galpaoOrigem !== galpaoDestino) {
+        throw new ErroLogistica(`${req.origemCodigo} e ${req.destinoCodigo} ficam em galpões diferentes. Use Transferir, em Estoque e endereços › Onde está.`, 409)
+      }
     }
     // Guarda sem destino escolhido: o sistema sugere (picking com espaço, pulmão ou endereço livre).
     if (tipo === 'armazenagem' && !req.destinoCodigo && produto) {
@@ -964,8 +981,10 @@ export function tratarRequisicoes(
         if (!confereEndereco(valor, esperado)) {
           // Guarda: a pessoa pode levar a outra posição. O bipe do lugar novo troca o destino da ordem.
           const trocaNaGuarda = etapa === 'destino' && r.tipoOperacao === 'armazenagem' && !!r.produtoId && !!esperado && !areaDoEndereco(banco, esperado)
-          if (!trocaNaGuarda) throw new ErroLogistica(`ENDEREÇO INCORRETO: esperado ${esperado || '(sem endereço)'}.`, 409)
-          const novo = outroDestinoDaGuarda(banco, r, valor)
+          // Transferência: a chegada pode ser bipada no recebimento de outro galpão (até no de saída, se a viagem não aconteceu).
+          const trocaNaTransferencia = etapa === 'destino' && !!r.transferencia
+          if (!trocaNaGuarda && !trocaNaTransferencia) throw new ErroLogistica(`ENDEREÇO INCORRETO: esperado ${esperado || '(sem endereço)'}.`, 409)
+          const novo = trocaNaTransferencia ? outraChegadaDaTransferencia(banco, r, valor) : outroDestinoDaGuarda(banco, r, valor)
           if ('problema' in novo) throw new ErroLogistica(novo.problema, 409)
           r.destinoSugeridoCodigo = r.destinoSugeridoCodigo ?? esperado
           r.destinoCodigo = novo.codigo
@@ -980,6 +999,7 @@ export function tratarRequisicoes(
         r.conferidoProdutoEm = agora()
         r.conferidoProdutoValor = valor
       } else if (etapa === 'quantidade') {
+        if (Number(r.emTransito) > 0) throw new ErroLogistica(`A quantidade desta transferência (${r.emTransito}) já saiu de ${r.origemCodigo}. Agora bipe o recebimento de chegada.`, 409)
         const lida = lerQuantidadeExecutada(banco, r, valor)
         if ('problema' in lida) throw new ErroLogistica(lida.problema, 409)
         r.qtdExecutada = lida.quantidade
@@ -987,6 +1007,7 @@ export function tratarRequisicoes(
         if (r.tipoOperacao === 'inventario' && r.produtoId && r.origemCodigo) {
           r.saldoNaContagem = saldoNoEndereco(banco, String(r.produtoId), String(r.origemCodigo))
         }
+        porEmTransito(banco, r, usuario)
         r.conferidoQuantidadeEm = agora()
       } else {
         throw new ErroLogistica('Etapa de conferência desconhecida.')
@@ -1039,6 +1060,9 @@ export function tratarRequisicoes(
       if (encerrada) throw new ErroLogistica('Requisição já encerrada.', 409)
       const motivo = String(corpo.motivo ?? '').trim()
       if (!motivo) throw new ErroLogistica('Informe o motivo do cancelamento.')
+      if (Number(r.emTransito) > 0) {
+        throw new ErroLogistica(`A mercadoria desta transferência já saiu de ${r.origemCodigo} e está em trânsito. Conclua bipando o recebimento onde ela chegou (pode ser o do galpão de saída).`, 409)
+      }
       evento(r, 'cancelar', 'cancelada', usuario, motivo)
       if (r.tipoOperacao === 'separacao') {
         // O que já saiu do endereço precisa voltar para ele.

@@ -65,32 +65,43 @@ export function tiposDoOrcamento(orcamento: Registro): string[] {
 }
 
 /**
- * Divide o pedido recém-criado em partes, uma por tipo de entrega dos itens. Com um tipo só,
- * não faz nada (o pedido segue como sempre). `itens` do pedido já trazem `tipoEntrega`.
+ * Divide o pedido recém-criado em partes: uma por tipo de entrega dos itens e, dentro do tipo,
+ * uma por galpão de onde os itens saem (cada galpão separa e expede o seu). Com um tipo e um
+ * galpão só, não faz nada (o pedido segue como sempre). `itens` do pedido já trazem
+ * `tipoEntrega` e, quando a empresa tem mais de um galpão, `galpaoId`.
  * O frete vai para a parte que entrega; data e período da entrega, só para "Entregar";
  * o prazo de retirada, só para "A retirar".
  */
-export function dividirPedido(banco: Banco, pedido: Registro, opcoes: { hoje: string; diasRetirada: number }): Registro[] {
+export function dividirPedido(banco: Banco, pedido: Registro, opcoes: { hoje: string; diasRetirada: number; nomeDoGalpao?: (galpaoId: string) => string }): Registro[] {
   const itens = (pedido.itens as Item[] | undefined) ?? []
   const padrao = String(pedido.prazoEntrega ?? 'no_ato')
   const tipoDe = (i: Item) => String(i.tipoEntrega ?? padrao)
   const ordem = OPCOES_TIPO_ENTREGA.map((o) => o.value)
   const tipos = [...new Set(itens.map(tipoDe))].sort((a, b) => (ordem.indexOf(a) + 1 || 99) - (ordem.indexOf(b) + 1 || 99))
-  if (tipos.length < 2) return []
+  const galpaoDe = (i: Item) => (i.galpaoId ? String(i.galpaoId) : null)
+  const galpoesDoPedido = [...new Set(itens.map(galpaoDe))]
+  // Uma parte por tipo de entrega e galpão, na ordem dos tipos.
+  const chaves = tipos.flatMap((tipo) => [...new Set(itens.filter((i) => tipoDe(i) === tipo).map(galpaoDe))].map((galpaoId) => ({ tipo, galpaoId })))
+  if (chaves.length < 2) return []
 
   const frete = Number(pedido.valorFrete) || 0
   // Quem leva o frete: "Entregar"; sem ele, o primeiro tipo que tem frete (por encomenda).
   const tipoDoFrete = frete > 0 ? (tipos.includes('entregar') ? 'entregar' : tipos.find((t) => !entregaSemFrete(t)) ?? null) : null
-  const partes = tipos.map((tipo, indice) => {
-    const daParte = itens.filter((i) => tipoDe(i) === tipo)
+  const parteDoFrete = chaves.find((c) => c.tipo === tipoDoFrete)
+  const partes = chaves.map((chave, indice) => {
+    const { tipo, galpaoId } = chave
+    const daParte = itens.filter((i) => tipoDe(i) === tipo && galpaoDe(i) === galpaoId)
     const totalSt = daParte.reduce((s, i) => s + (Number(i.valorSt) || 0), 0)
-    const valorFrete = tipo === tipoDoFrete ? frete : 0
+    const valorFrete = chave === parteDoFrete ? frete : 0
+    // Com mais de um galpão no pedido, o nome da parte diz de onde ela sai.
+    const rotuloGalpao = galpoesDoPedido.length > 1 && galpaoId ? ` · ${opcoes.nomeDoGalpao?.(galpaoId) ?? 'outro galpão'}` : ''
     const parte: Registro = {
       id: novoId(),
       pedidoPaiId: pedido.id,
-      parteRotulo: rotuloTipoEntrega(tipo),
+      parteRotulo: rotuloTipoEntrega(tipo) + rotuloGalpao,
       parteIndice: indice + 1,
-      parteDe: tipos.length,
+      parteDe: chaves.length,
+      galpaoId,
       numero: pedido.numero,
       data: pedido.data,
       clienteId: pedido.clienteId ?? null,

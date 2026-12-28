@@ -1,17 +1,21 @@
 /**
  * Saldo por endereço (WMS) na API local.
  *
- * O estoque do produto (produto.estoque) continua sendo o total físico. Este módulo guarda
- * quanto dele está em cada endereço (coleção saldosEndereco) e o histórico (movimentosEndereco).
- * O que não está em nenhum endereço aparece como "sem endereço" (ex.: recebido e ainda não
- * guardado). Produto sem nenhum saldo por endereço funciona como antes: o endereço da
- * separação é o picking do cadastro, sem controle de quantidade.
+ * Estoque = soma dos lugares. Cada lugar tem o seu saldo (coleção saldosEndereco) e o seu
+ * histórico (movimentosEndereco): posições, recebimento, expedição e avaria de cada galpão, e
+ * "em trânsito" (entre galpões). O que é do estoque do produto e ainda não consta em lugar
+ * nenhum aparece como "A endereçar"; quando todos os lugares foram contados, o supervisor
+ * encerra essa sobra e o estoque passa a ser a soma dos lugares. Produto sem nenhum saldo por
+ * endereço sai do picking do cadastro, sem controle de quantidade por lugar.
  *
  *  - Picking: o endereço fixo do produto, no cadastro dele, com mínimo e máximo.
  *  - Pulmão: a reserva. Não tem cadastro: é qualquer outra posição onde o produto tem saldo.
  *  - Separação: aloca o pedido nos endereços com saldo livre (picking, depois pulmão na ordem
- *    do caminho e, em último caso, o recebimento) e baixa do endereço a cada leitura; o que
- *    foi separado fica "em expedição" até a saída do pedido.
+ *    do caminho e, em último caso, o recebimento), sempre no galpão do pedido, e baixa do
+ *    endereço a cada leitura; o que foi separado passa a constar na expedição do galpão até
+ *    a saída do pedido.
+ *  - Transferência: de um galpão ao outro, passando por "em trânsito" até o bipe da chegada.
+ *  - Avaria: sai por devolução ao fornecedor, perda ou volta para a venda, com aprovação.
  *  - Reposição: quando o picking fica abaixo do mínimo, cria a ordem de reposição do pulmão.
  *  - Guardar, mover e repor (requisições concluídas) somam no destino e tiram da origem.
  *  - Inventário: a diferença entre o contado e o saldo na hora da contagem corrige o endereço.
@@ -23,13 +27,18 @@
  *   GET  /estoque-enderecos/ajustes-inventario   → { pendentes, decididos, podeDecidir }
  *   POST /estoque-enderecos/ajustes-inventario/:id/aprovar   → ajusta o estoque total (perda/sobra)
  *   POST /estoque-enderecos/ajustes-inventario/:id/dispensar → { motivo } não ajusta o estoque
+ *   POST /estoque-enderecos/encerrar-a-enderecar → { produtoId } a sobra vira diferença para o supervisor
+ *   POST /estoque-enderecos/transferir           → { produtoId, origem, quantidade, galpaoId }
+ *   GET  /estoque-enderecos/avaria               → { naAvaria, pendentes, decididas, tipos, podeDecidir }
+ *   POST /estoque-enderecos/avaria               → { produtoId, endereco, quantidade, tipo, motivo }
+ *   POST /estoque-enderecos/avaria/:id/aprovar | recusar → { motivo }
  */
 import { arredQtd, compararEnderecos } from '@/lib/missoes-separacao'
 import { normalizarCodigo } from '@/lib/logistica'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
-import { pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
-import { tratarOperacoesWms } from '@/lib/servidor/wms-operacoes'
-import { areaForaDaVenda, areasEspeciais, comparadorDoCaminho, enderecosForaDeUso } from '@/lib/servidor/caminho-wms'
+import { acharPedidoDaLogistica } from '@/lib/servidor/partes-pedido'
+import { gerarGuarda, tratarOperacoesWms } from '@/lib/servidor/wms-operacoes'
+import { areaDoGalpao, areaDoTipo, areaForaDaVenda, areasEspeciais, comparadorDoCaminho, ehEmTransito, enderecosForaDeUso, galpaoDoEndereco, galpoes, leitorDeGalpao, LUGAR_EM_TRANSITO, nomeDoGalpao } from '@/lib/servidor/caminho-wms'
 import { movimentar } from '@/lib/servidor/estoque'
 import { numeroRecebido } from '@/lib/numero-brasileiro'
 
@@ -149,18 +158,14 @@ export function reservadoNoEndereco(banco: Banco, produtoId: string, endereco: s
   return arredQtd(total)
 }
 
-/** Separado e ainda não saiu (fora dos endereços, na área de expedição). */
+/** O que está na expedição (área e vagas de todos os galpões): separado, esperando o cliente ou a entrega. */
 export function emExpedicao(banco: Banco, produtoId: string): number {
-  const pedidos = pedidosDaLogistica(banco)
-  let total = 0
-  for (const r of colecao(banco, 'requisicoes')) {
-    if (r.tipoOperacao !== 'separacao' || r.produtoId !== produtoId || !(Number(r.baixaEndereco) > 0)) continue
-    if (r.status === 'cancelada') continue
-    const pedido = pedidos.find((p) => p.id === r.pedidoVendaId)
-    if (pedido?.saidaEstoque) continue
-    total += Number(r.baixaEndereco) || 0
-  }
-  return arredQtd(total)
+  const areas = areasEspeciais(banco)
+  return arredQtd(
+    saldosDoProdutoPorEndereco(banco, produtoId)
+      .filter((s) => areas.get(normalizarCodigo(s.endereco)) === 'expedicao')
+      .reduce((total, s) => total + (Number(s.quantidade) || 0), 0)
+  )
 }
 
 function registrarMovimento(
@@ -228,16 +233,91 @@ export function definirSaldo(banco: Banco, produtoId: string, endereco: string, 
   return moverSaldo(banco, produtoId, endereco, quantidade - atual, motivo, usuario, referencia)
 }
 
+// ─── Expedição: o que foi separado consta lá até sair ────────────────────────
+
+/** Expedição onde fica o que a ordem separou: a do galpão do pedido ou, sem ele, a do endereço de onde saiu. */
+function expedicaoDaOrdem(banco: Banco, r: Registro): string | null {
+  if (r.expedicaoCodigo) return String(r.expedicaoCodigo)
+  const pedido = r.pedidoVendaId ? acharPedidoDaLogistica(banco, r.pedidoVendaId) : undefined
+  const galpao = (pedido?.galpaoId as string | undefined) ?? galpaoDoEndereco(banco, r.origemCodigo)
+  return areaDoGalpao(banco, galpao, 'expedicao') ?? areaDoTipo(banco, 'expedicao')
+}
+
+/**
+ * A leitura da separação tirou `quantidade` do endereço: ela passa a constar na expedição do
+ * galpão. Quantidade negativa desfaz a leitura.
+ */
+export function levarParaExpedicao(banco: Banco, r: Registro, quantidade: number, usuario: Registro | null) {
+  r.baixaEndereco = arredQtd(Math.max(0, (Number(r.baixaEndereco) || 0) + quantidade))
+  const expedicao = expedicaoDaOrdem(banco, r)
+  if (!expedicao || !r.produtoId) return
+  r.expedicaoCodigo = expedicao
+  const motivo = quantidade > 0 ? 'Separado para o' : 'Leitura desfeita do'
+  moverSaldo(banco, String(r.produtoId), expedicao, quantidade, `${motivo} pedido nº ${r.pedidoVendaNumero ?? '—'} (ordem nº ${r.numero})`, usuario, String(r.id))
+}
+
+const separadasNaExpedicao = (banco: Banco, pedidoId: unknown) =>
+  colecao(banco, 'requisicoes').filter(
+    (r) => r.tipoOperacao === 'separacao' && r.pedidoVendaId === pedidoId && r.status !== 'cancelada' && r.produtoId && r.expedicaoCodigo && Number(r.baixaEndereco) > 0
+  )
+
+/** Quanto do produto está nesta expedição já separado para pedidos, esperando a saída. */
+export function separadoNaExpedicao(banco: Banco, produtoId: string, expedicao: string): number {
+  return arredQtd(
+    colecao(banco, 'requisicoes')
+      .filter((r) => r.tipoOperacao === 'separacao' && r.produtoId === produtoId && r.status !== 'cancelada' && !r.saiuDaExpedicaoEm && mesmoEndereco(r.expedicaoCodigo, expedicao))
+      .reduce((total, r) => total + (Number(r.baixaEndereco) || 0), 0)
+  )
+}
+
+/** O pedido saiu (cliente levou ou foi para a entrega): a mercadoria dele deixa a expedição. */
+export function tirarDaExpedicao(banco: Banco, pedido: Registro, usuario: Registro | null) {
+  for (const r of separadasNaExpedicao(banco, pedido.id)) {
+    if (r.saiuDaExpedicaoEm) continue
+    moverSaldo(banco, String(r.produtoId), String(r.expedicaoCodigo), -(Number(r.baixaEndereco) || 0), `Saída do pedido nº ${pedido.numero}`, usuario, String(r.id))
+    r.saiuDaExpedicaoEm = agora()
+  }
+}
+
+/** A entrega não aconteceu: a mercadoria volta para a expedição, já separada. */
+export function voltarParaExpedicao(banco: Banco, pedido: Registro, usuario: Registro | null) {
+  for (const r of separadasNaExpedicao(banco, pedido.id)) {
+    if (!r.saiuDaExpedicaoEm) continue
+    moverSaldo(banco, String(r.produtoId), String(r.expedicaoCodigo), Number(r.baixaEndereco) || 0, `Pedido nº ${pedido.numero} voltou da entrega`, usuario, String(r.id))
+    r.saiuDaExpedicaoEm = null
+  }
+}
+
+/** Quem separou bipou uma vaga (ou outra área de expedição): o que estas ordens separaram passa a constar nela. */
+export function levarParaVaga(banco: Banco, ordens: Registro[], vaga: string, usuario: Registro | null) {
+  for (const r of ordens) {
+    const atual = r.expedicaoCodigo ? String(r.expedicaoCodigo) : ''
+    const quantidade = Number(r.baixaEndereco) || 0
+    if (!atual || !r.produtoId || quantidade <= 0 || r.saiuDaExpedicaoEm || mesmoEndereco(atual, vaga)) continue
+    moverSaldo(banco, String(r.produtoId), atual, -quantidade, `Levado para ${vaga} (ordem nº ${r.numero})`, usuario, String(r.id))
+    moverSaldo(banco, String(r.produtoId), vaga, quantidade, `Veio de ${atual} (ordem nº ${r.numero})`, usuario, String(r.id))
+    r.expedicaoCodigo = vaga.toUpperCase()
+  }
+}
+
 /**
  * De onde separar `quantidade` do produto: endereços com saldo livre, picking antes de pulmão,
  * na ordem do caminho, e só então o que ainda está no recebimento. O que não couber vai sem
  * endereço (endereco null) ou, para produto sem controle por endereço, no picking do cadastro.
  * `encomenda`: a mercadoria pode ter ido do recebimento direto para a expedição, e sai de lá primeiro.
+ * `galpaoId`: o pedido (ou a parte dele) sai deste galpão, e só os endereços dele servem.
  */
-export function alocarSeparacao(banco: Banco, produto: Registro | undefined, quantidade: number, encomenda = false): { endereco: string | null; quantidade: number; semSaldo: boolean }[] {
+export function alocarSeparacao(
+  banco: Banco,
+  produto: Registro | undefined,
+  quantidade: number,
+  encomenda = false,
+  galpaoId: string | null = null
+): { endereco: string | null; quantidade: number; semSaldo: boolean }[] {
   const pickings = pickingsDoProduto(produto)
   if (!produto || !controlaEndereco(banco, String(produto.id))) {
-    return [{ endereco: pickings[0]?.endereco ?? null, quantidade, semSaldo: false }]
+    const doGalpao = galpaoId ? pickings.find((c) => galpaoDoEndereco(banco, c.endereco) === galpaoId) : undefined
+    return [{ endereco: (doGalpao ?? pickings[0])?.endereco ?? null, quantidade, semSaldo: false }]
   }
   const produtoId = String(produto.id)
   const noCaminho = comparadorDoCaminho(banco)
@@ -245,7 +325,10 @@ export function alocarSeparacao(banco: Banco, produto: Registro | undefined, qua
   const foraDeUso = enderecosForaDeUso(banco)
   // Ordem de preferência: expedição (só encomenda que foi direto para lá), picking, pulmão e recebimento.
   // Avaria e expedição comum não são lugar de separar.
+  const galpaoDe = leitorDeGalpao(banco)
   const preferencia = (endereco: string): number | null => {
+    // Em trânsito só se separa depois de chegar; de outro galpão, só por transferência.
+    if (ehEmTransito(endereco) || (galpaoId && galpaoDe(endereco) !== galpaoId)) return null
     const area = areas.get(normalizarCodigo(endereco))
     if (area === 'expedicao') return encomenda ? 0 : null
     if (area === 'avaria') return null
@@ -341,11 +424,24 @@ export function talvezRepor(banco: Banco, produtoId: string, enderecoPicking: st
   // Só o que está livre no pulmão (sem o prometido a separações) e fora de bloqueio de contagem.
   const areas = areasEspeciais(banco)
   const noCaminho = comparadorDoCaminho(banco)
-  const pulmoes = saldosDoProdutoPorEndereco(banco, produtoId)
-    .filter((s) => !mesmoEndereco(s.endereco, picking.endereco) && !s.bloqueadoAteContagem && !areas.has(normalizarCodigo(s.endereco)) && !foraDeUso.has(normalizarCodigo(s.endereco)))
+  const galpaoDe = leitorDeGalpao(banco)
+  const galpaoDoPicking = galpaoDe(picking.endereco)
+  const livres = saldosDoProdutoPorEndereco(banco, produtoId)
+    .filter((s) => !mesmoEndereco(s.endereco, picking.endereco) && !s.bloqueadoAteContagem && !ehEmTransito(s.endereco) && !areas.has(normalizarCodigo(s.endereco)) && !foraDeUso.has(normalizarCodigo(s.endereco)))
     .map((s) => ({ endereco: String(s.endereco), livre: arredQtd((Number(s.quantidade) || 0) - reservadoNoEndereco(banco, produtoId, String(s.endereco))) }))
     .filter((s) => s.livre > 0)
     .sort((a, b) => noCaminho(a.endereco, b.endereco))
+  const pulmoes = livres.filter((s) => galpaoDe(s.endereco) === galpaoDoPicking)
+  // Pulmão só em outro galpão: completar o picking vira uma transferência (uma por vez).
+  if (!pulmoes.length && livres.length && galpaoDoPicking) {
+    const aCaminho = colecao(banco, 'requisicoes').some(
+      (r) => r.transferencia && r.produtoId === produtoId && REQ_ATIVAS.includes(String(r.status)) && galpaoDe(r.destinoCodigo) === galpaoDoPicking
+    )
+    if (aCaminho || saldoNoEndereco(banco, produtoId, LUGAR_EM_TRANSITO) > 0) return null
+    const falta = arredQtd(Math.min(livres[0].livre, Math.max(0, alvo - projetado)))
+    if (falta <= 0) return null
+    return criarTransferencia(banco, { produtoId, origem: livres[0].endereco, quantidade: falta, galpaoId: galpaoDoPicking }, null, `Completar o picking ${picking.endereco}, que está abaixo do mínimo (${picking.minimo}).`)
+  }
   const origem = pulmoes[0]
   if (!origem) return null
   // Com máximo cadastrado, não manda mais do que cabe agora no picking.
@@ -373,6 +469,149 @@ export function talvezRepor(banco: Banco, produtoId: string, enderecoPicking: st
     },
     urgente ? 'Picking não cobre os pedidos da fila.' : 'Picking abaixo do mínimo.'
   )
+}
+
+// ─── De que galpão o pedido sai ──────────────────────────────────────────────
+
+/** Quanto do produto dá para separar em cada galpão agora (posições e recebimento em uso, sem o prometido). */
+function livrePorGalpao(banco: Banco, produtoId: string): Map<string, number> {
+  const areas = areasEspeciais(banco)
+  const foraDeUso = enderecosForaDeUso(banco)
+  const galpaoDe = leitorDeGalpao(banco)
+  const livre = new Map<string, number>()
+  for (const s of saldosDoProdutoPorEndereco(banco, produtoId)) {
+    const codigo = normalizarCodigo(s.endereco)
+    const area = areas.get(codigo)
+    const galpao = galpaoDe(s.endereco)
+    if (!galpao || s.bloqueadoAteContagem || foraDeUso.has(codigo) || area === 'avaria' || area === 'expedicao') continue
+    const sobra = arredQtd((Number(s.quantidade) || 0) - reservadoNoEndereco(banco, produtoId, String(s.endereco)))
+    if (sobra > 0) livre.set(galpao, arredQtd((livre.get(galpao) ?? 0) + sobra))
+  }
+  return livre
+}
+
+/**
+ * Marca em cada item do pedido o galpão de onde ele sai (`galpaoId`). O sistema tenta tirar o
+ * pedido inteiro de um galpão só; se não der, usa o menor número de galpões. Item que nenhum
+ * galpão atende inteiro vai para o que tem mais; sem saldo por endereço, para o galpão do
+ * picking do produto ou para o primeiro. Com um galpão só na empresa, não marca nada.
+ * Devolve os galpões usados, na ordem da tela Endereços.
+ */
+export function definirGalpaoDosItens(banco: Banco, pedido: Registro, produtoDoItem: (item: Record<string, unknown>) => Registro | undefined): string[] {
+  const lista = galpoes(banco)
+  if (lista.length < 2) return []
+  const itens = (pedido.itens as Record<string, unknown>[] | undefined) ?? []
+  const galpaoDe = leitorDeGalpao(banco)
+  const opcoes = itens.map((item) => {
+    const produto = produtoDoItem(item)
+    const livre = produto ? livrePorGalpao(banco, String(produto.id)) : new Map<string, number>()
+    const quantidade = Number(item.quantidade) || 0
+    const inteiro = lista.filter((g) => (livre.get(g.id) ?? 0) >= quantidade - 1e-9).map((g) => g.id)
+    const comMais = [...livre.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
+    const doPicking = pickingsDoProduto(produto).map((c) => galpaoDe(c.endereco)).find((g) => !!g)
+    return { item, inteiro, reserva: comMais ?? doPicking ?? lista[0].id }
+  })
+  // Menor número de galpões: a cada volta, o galpão que atende inteiro mais itens ainda sem dono.
+  const semDono = new Set(opcoes.filter((o) => o.inteiro.length))
+  while (semDono.size) {
+    const melhor = lista.map((g) => ({ id: g.id, atende: [...semDono].filter((o) => o.inteiro.includes(g.id)) })).sort((a, b) => b.atende.length - a.atende.length)[0]
+    for (const o of melhor.atende) {
+      o.item.galpaoId = melhor.id
+      semDono.delete(o)
+    }
+  }
+  for (const o of opcoes) if (!o.inteiro.length) o.item.galpaoId = o.reserva
+  const usados = lista.map((g) => g.id).filter((id) => itens.some((i) => i.galpaoId === id))
+  pedido.galpaoId = usados.length === 1 ? usados[0] : null
+  return usados
+}
+
+// ─── Transferência entre galpões ─────────────────────────────────────────────
+
+/**
+ * Leva mercadoria de um galpão ao outro: sai do endereço de origem, fica "em trânsito" e chega no
+ * recebimento do galpão de destino, de onde é guardada. Devolve a ordem criada.
+ */
+export function criarTransferencia(
+  banco: Banco,
+  dados: { produtoId: unknown; origem: unknown; quantidade: unknown; galpaoId: unknown },
+  usuario: Registro | null,
+  motivo = ''
+): Registro {
+  const produto = colecao(banco, 'produtos').find((p) => p.id === dados.produtoId)
+  if (!produto) throw new ErroEndereco('Escolha o produto.', 404)
+  const produtoId = String(produto.id)
+  const origem = String(dados.origem ?? '').trim().toUpperCase()
+  const area = areasEspeciais(banco).get(normalizarCodigo(origem))
+  if (!origem || ehEmTransito(origem) || !enderecoControlado(banco, produtoId, origem)) throw new ErroEndereco(`O produto não tem saldo em ${origem || 'nenhum endereço informado'}.`, 404)
+  if (area === 'expedicao' || area === 'avaria') throw new ErroEndereco(`${origem} é área de ${area === 'avaria' ? 'avaria' : 'expedição'}: de lá a mercadoria não sai por transferência.`, 409)
+  if (enderecosForaDeUso(banco).has(normalizarCodigo(origem))) throw new ErroEndereco(`${origem} está bloqueado. Desbloqueie em Endereços antes de transferir.`, 409)
+  const galpaoOrigem = galpaoDoEndereco(banco, origem)
+  const destino = galpoes(banco).find((g) => g.id === dados.galpaoId)
+  if (!destino) throw new ErroEndereco('Escolha o galpão de destino.', 404)
+  if (destino.id === galpaoOrigem) throw new ErroEndereco(`${origem} já fica no ${nomeDoGalpao(banco, destino.id)}. Dentro do mesmo galpão, use Mover.`, 409)
+  const chegada = areaDoGalpao(banco, destino.id, 'recebimento')
+  if (!chegada) throw new ErroEndereco(`O recebimento do ${nomeDoGalpao(banco, destino.id)} está bloqueado. Desbloqueie em Endereços.`, 409)
+  const quantidade = arredQtd(numeroRecebido(dados.quantidade))
+  if (!Number.isFinite(quantidade) || quantidade <= 0) throw new ErroEndereco('Informe a quantidade a transferir (maior que zero).')
+  const livre = arredQtd(saldoNoEndereco(banco, produtoId, origem) - reservadoNoEndereco(banco, produtoId, origem))
+  if (quantidade > livre + 1e-9) throw new ErroEndereco(`${origem} só tem ${livre} livre(s) deste produto (o resto já está prometido a separações).`, 409)
+  const r = novaRequisicao(
+    banco,
+    {
+      tipoOperacao: 'movimentacao',
+      transferencia: true,
+      prioridade: 2,
+      produtoId,
+      produtoNome: produto.nomeVenda ?? null,
+      produtoSku: produto.sku ?? null,
+      origemCodigo: origem,
+      destinoCodigo: chegada,
+      quantidade,
+      observacao: [`Transferência do ${nomeDoGalpao(banco, galpaoOrigem)} para o ${nomeDoGalpao(banco, destino.id)}: bipe a saída em ${origem} e a chegada em ${chegada}.`, motivo].filter(Boolean).join(' '),
+    },
+    'Transferência entre galpões.'
+  )
+  if (usuario) r.pedidoPor = String(usuario.nome ?? usuario.id ?? '')
+  return r
+}
+
+/** Transferência: a quantidade conferida saiu do endereço e fica em trânsito até o bipe da chegada. */
+export function porEmTransito(banco: Banco, r: Registro, usuario: Registro) {
+  if (!r.transferencia || !r.produtoId || !r.origemCodigo) return
+  const delta = arredQtd((Number(r.qtdExecutada) || 0) - (Number(r.emTransito) || 0))
+  if (!delta) return
+  const ref = `transferência, requisição nº ${r.numero}`
+  moverSaldo(banco, String(r.produtoId), String(r.origemCodigo), -delta, `Saiu para outro galpão (${ref})`, usuario, String(r.id))
+  moverSaldo(banco, String(r.produtoId), LUGAR_EM_TRANSITO, delta, `Saiu de ${r.origemCodigo} (${ref})`, usuario, String(r.id))
+  r.emTransito = Number(r.qtdExecutada) || 0
+}
+
+/**
+ * Na chegada da transferência a pessoa bipou outro recebimento (a carga foi para outro galpão, ou
+ * voltou para o de saída). Devolve o código da nova chegada, ou o motivo da recusa.
+ */
+export function outraChegadaDaTransferencia(banco: Banco, r: Registro, bipado: string): { codigo: string } | { problema: string } {
+  const semSeparador = (v: unknown) => normalizarCodigo(v).replace(/[^A-Z0-9]/g, '')
+  const cadastro = colecao(banco, 'enderecosWms').find((a) => a.area === 'recebimento' && a.codigoCompleto && semSeparador(a.codigoCompleto) === semSeparador(bipado))
+  if (!cadastro) return { problema: `ENDEREÇO INCORRETO: a transferência chega em um recebimento. O esperado é ${r.destinoCodigo}.` }
+  const codigo = String(cadastro.codigoCompleto)
+  if (enderecosForaDeUso(banco).has(normalizarCodigo(codigo))) return { problema: `${codigo} está bloqueado. Desbloqueie em Endereços ou leve a ${r.destinoCodigo}.` }
+  return { codigo }
+}
+
+/** Chegada da transferência: sai de "em trânsito", entra no recebimento bipado e ganha a ordem de guarda. */
+function concluirTransferencia(banco: Banco, r: Registro, usuario: Registro) {
+  const produtoId = String(r.produtoId)
+  const quantidade = Number(r.emTransito) || 0
+  if (quantidade <= 0 || !r.destinoCodigo) return
+  const ref = `transferência, requisição nº ${r.numero}`
+  moverSaldo(banco, produtoId, LUGAR_EM_TRANSITO, -quantidade, `Chegou a ${r.destinoCodigo} (${ref})`, usuario, String(r.id))
+  moverSaldo(banco, produtoId, String(r.destinoCodigo), quantidade, `Veio de ${r.origemCodigo} (${ref})`, usuario, String(r.id))
+  r.emTransito = 0
+  const produto = colecao(banco, 'produtos').find((p) => p.id === produtoId)
+  const guardas = produto ? gerarGuarda(banco, produto, quantidade, `transferência nº ${r.numero}`, String(r.destinoCodigo)) : []
+  if (guardas.length) r.observacao = [r.observacao, `Chegou a ${r.destinoCodigo}. Guarda: requisição nº ${guardas.map((g) => g.numero).join(', nº ')}.`].filter(Boolean).join(' ')
 }
 
 /** Varre todos os pickings com mínimo e cria as reposições que faltam. Devolve as criadas. */
@@ -433,7 +672,8 @@ export function criarDevolucaoAoEndereco(banco: Banco, r: Registro, motivo: stri
       produtoId: r.produtoId,
       produtoNome: r.produtoNome ?? null,
       produtoSku: r.produtoSku ?? null,
-      origemCodigo: null,
+      // O que foi separado está na expedição: é de lá que volta.
+      origemCodigo: r.expedicaoCodigo ?? null,
       destinoCodigo: r.origemCodigo,
       quantidade: qtd,
       observacao: `Devolver ao endereço ${r.origemCodigo}: ${motivo}`,
@@ -501,6 +741,190 @@ function registrarDiferencaDeInventario(banco: Banco, r: Registro, usuario: Regi
   })
 }
 
+/** "A endereçar": o que é do estoque do produto e não consta em nenhum lugar. Não é endereço de verdade. */
+export const LUGAR_A_ENDERECAR = 'A ENDEREÇAR'
+
+/**
+ * Todos os lugares do produto já foram contados e ainda sobra (ou falta) no "A endereçar": a
+ * diferença vai para o supervisor. Aprovada, o estoque do produto passa a ser a soma dos lugares.
+ */
+function encerrarAEnderecar(banco: Banco, produtoId: unknown, usuario: Registro): AjusteInventario {
+  const produto = colecao(banco, 'produtos').find((p) => p.id === produtoId)
+  if (!produto) throw new ErroEndereco('Escolha o produto.', 404)
+  const linha = linhaDoProduto(banco, produto)
+  if (Math.abs(linha.aEnderecar) < 1e-9) throw new ErroEndereco(`${linha.produtoNome} não tem nada a endereçar: o estoque já é a soma dos lugares.`, 409)
+  const guardaAberta = colecao(banco, 'requisicoes').some((r) => r.tipoOperacao === 'armazenagem' && r.produtoId === produto.id && REQ_ATIVAS.includes(String(r.status)) && !r.origemCodigo)
+  if (guardaAberta) throw new ErroEndereco(`Há ordem de guarda aberta de ${linha.produtoNome}. Conclua ou cancele a guarda antes de encerrar o que falta endereçar.`, 409)
+  const lista = ajustesInventario(banco)
+  const diferenca = arredQtd(-linha.aEnderecar)
+  const aberto = lista.find((a) => a.status === 'pendente' && a.produtoId === linha.produtoId && a.endereco === LUGAR_A_ENDERECAR)
+  if (aberto) {
+    aberto.diferenca = diferenca
+    aberto.contadoPor = String(usuario.nome ?? usuario.id ?? '')
+    return aberto
+  }
+  const novo: AjusteInventario = {
+    id: novoId(),
+    produtoId: linha.produtoId,
+    produtoNome: linha.produtoNome,
+    sku: linha.sku,
+    unidade: linha.unidade,
+    endereco: LUGAR_A_ENDERECAR,
+    requisicoes: [],
+    diferenca,
+    status: 'pendente',
+    contadoPor: String(usuario.nome ?? usuario.id ?? ''),
+    criadoEm: agora(),
+  }
+  lista.push(novo)
+  return novo
+}
+
+// ─── Saída da avaria, com aprovação ──────────────────────────────────────────
+
+export const TIPOS_SAIDA_AVARIA = ['fornecedor', 'perda', 'venda'] as const
+export type TipoSaidaAvaria = (typeof TIPOS_SAIDA_AVARIA)[number]
+const ROTULO_SAIDA_AVARIA: Record<TipoSaidaAvaria, string> = {
+  fornecedor: 'Devolver ao fornecedor',
+  perda: 'Dar baixa como perda',
+  venda: 'Voltar para a venda',
+}
+
+export type SaidaAvaria = {
+  id: string
+  produtoId: string
+  produtoNome: string
+  sku: string | null
+  unidade: string
+  /** Área de avaria de onde sai (ex.: A-AVA). */
+  endereco: string
+  quantidade: number
+  tipo: TipoSaidaAvaria
+  motivo: string
+  status: 'pendente' | 'aprovada' | 'recusada'
+  pedidoPor: string
+  criadoEm: string
+  decididoPor?: string | null
+  decididoEm?: string | null
+  motivoDecisao?: string | null
+  /** Ordens de guarda criadas quando a mercadoria volta para a venda. */
+  guardas?: number[]
+}
+
+const saidasAvaria = (banco: Banco) => colecao(banco, 'saidasAvaria') as unknown as SaidaAvaria[]
+
+/** Saídas da avaria esperando o supervisor (também alimenta o sino de pendências). */
+export function saidasAvariaPendentes(banco: Banco): SaidaAvaria[] {
+  return saidasAvaria(banco).filter((x) => x.status === 'pendente')
+}
+
+/** O que está na avaria, por produto e área, com o que já tem saída pedida. */
+function mercadoriaNaAvaria(banco: Banco) {
+  const areas = areasEspeciais(banco)
+  const pendentes = saidasAvariaPendentes(banco)
+  return saldos(banco)
+    .filter((s) => areas.get(normalizarCodigo(s.endereco)) === 'avaria' && (Number(s.quantidade) || 0) > 0)
+    .map((s) => {
+      const produto = colecao(banco, 'produtos').find((p) => p.id === s.produtoId)
+      // Conta também a volta para a venda já aprovada, enquanto a guarda não tira a mercadoria daqui.
+      const comGuardaAberta = colecao(banco, 'requisicoes')
+        .filter((r) => r.tipoOperacao === 'armazenagem' && r.produtoId === s.produtoId && REQ_ATIVAS.includes(String(r.status)) && mesmoEndereco(r.origemCodigo, s.endereco))
+        .reduce((t, r) => t + (Number(r.quantidade) || 0), 0)
+      const comSaidaPedida = arredQtd(pendentes.filter((x) => x.produtoId === s.produtoId && mesmoEndereco(x.endereco, s.endereco)).reduce((t, x) => t + x.quantidade, 0) + comGuardaAberta)
+      return {
+        produtoId: String(s.produtoId),
+        produtoNome: String(produto?.nomeVenda ?? produto?.descricao ?? ''),
+        sku: (produto?.sku as string) ?? null,
+        unidade: String(produto?.unidade ?? 'UN'),
+        endereco: String(s.endereco),
+        quantidade: Number(s.quantidade) || 0,
+        comSaidaPedida,
+      }
+    })
+    .sort((a, b) => a.produtoNome.localeCompare(b.produtoNome, 'pt-BR') || compararEnderecos(a.endereco, b.endereco))
+}
+
+function tratarSaidasAvaria(banco: Banco, metodo: string, saidaId: string | undefined, acao: string | undefined, corpo: Record<string, unknown>, usuario: Registro, supervisor: boolean): Resposta {
+  if (metodo === 'GET' && !saidaId) {
+    const todas = saidasAvaria(banco)
+    return {
+      corpo: {
+        naAvaria: mercadoriaNaAvaria(banco),
+        pendentes: todas.filter((x) => x.status === 'pendente'),
+        decididas: todas
+          .filter((x) => x.status !== 'pendente')
+          .sort((a, b) => String(b.decididoEm).localeCompare(String(a.decididoEm)))
+          .slice(0, 20),
+        tipos: TIPOS_SAIDA_AVARIA.map((valor) => ({ valor, rotulo: ROTULO_SAIDA_AVARIA[valor] })),
+        podeDecidir: supervisor,
+      },
+    }
+  }
+  if (metodo === 'POST' && !saidaId) {
+    const tipo = String(corpo.tipo ?? '') as TipoSaidaAvaria
+    if (!TIPOS_SAIDA_AVARIA.includes(tipo)) throw new ErroEndereco('Escolha a saída: devolver ao fornecedor, dar baixa como perda ou voltar para a venda.')
+    const linha = mercadoriaNaAvaria(banco).find((x) => x.produtoId === corpo.produtoId && mesmoEndereco(x.endereco, corpo.endereco))
+    if (!linha) throw new ErroEndereco('Este produto não está nesta área de avaria.', 404)
+    const quantidade = arredQtd(numeroRecebido(corpo.quantidade))
+    if (!Number.isFinite(quantidade) || quantidade <= 0) throw new ErroEndereco('Informe a quantidade que sai da avaria (maior que zero).')
+    const livre = arredQtd(linha.quantidade - linha.comSaidaPedida)
+    if (quantidade > livre + 1e-9) throw new ErroEndereco(`Só há ${livre} ${linha.unidade} na avaria sem saída pedida.`, 409)
+    const motivo = String(corpo.motivo ?? '').trim().slice(0, 300)
+    if (!motivo) throw new ErroEndereco('Escreva o motivo da saída (ex.: fornecedor aceitou a troca, produto quebrado sem conserto).')
+    const saida: SaidaAvaria = {
+      id: novoId(),
+      produtoId: linha.produtoId,
+      produtoNome: linha.produtoNome,
+      sku: linha.sku,
+      unidade: linha.unidade,
+      endereco: linha.endereco,
+      quantidade,
+      tipo,
+      motivo,
+      status: 'pendente',
+      pedidoPor: String(usuario.nome ?? usuario.id ?? ''),
+      criadoEm: agora(),
+    }
+    saidasAvaria(banco).push(saida)
+    return { corpo: { saida }, status: 201 }
+  }
+  if (metodo === 'POST' && saidaId && (acao === 'aprovar' || acao === 'recusar')) {
+    if (!supervisor) throw new ErroEndereco('Só o supervisor (ou o Administrador) decide a saída da avaria.', 403)
+    const saida = saidasAvaria(banco).find((x) => x.id === saidaId)
+    if (!saida) throw new ErroEndereco('Saída da avaria não encontrada.', 404)
+    if (saida.status !== 'pendente') throw new ErroEndereco('Esta saída já foi decidida.', 409)
+    const motivoDecisao = String(corpo.motivo ?? '').trim().slice(0, 300)
+    if (acao === 'recusar' && !motivoDecisao) throw new ErroEndereco('Escreva por que a saída foi recusada.')
+    if (acao === 'aprovar') {
+      const produto = colecao(banco, 'produtos').find((p) => p.id === saida.produtoId)
+      if (!produto) throw new ErroEndereco('O produto desta saída não existe mais.', 404)
+      const naArea = saldoNoEndereco(banco, saida.produtoId, saida.endereco)
+      if (saida.quantidade > naArea + 1e-9) throw new ErroEndereco(`A avaria ${saida.endereco} só tem ${naArea} ${saida.unidade} deste produto agora. Recuse e peça de novo com a quantidade certa.`, 409)
+      if (saida.tipo === 'venda') {
+        // Volta para a venda: a mercadoria só conta de novo depois de guardada na prateleira.
+        saida.guardas = gerarGuarda(banco, produto, saida.quantidade, `saída da avaria ${saida.endereco}: volta para a venda`, saida.endereco).map((g) => Number(g.numero))
+      } else {
+        moverSaldo(banco, saida.produtoId, saida.endereco, -saida.quantidade, `Saída da avaria: ${ROTULO_SAIDA_AVARIA[saida.tipo].toLowerCase()}`, usuario, saida.id)
+        movimentar(banco, {
+          item: { produtoId: saida.produtoId },
+          quantidade: -saida.quantidade,
+          tipoMovimento: 'ajuste',
+          origem: 'avaria',
+          origemId: saida.id,
+          motivo: `${saida.tipo === 'perda' ? 'Perda' : 'Devolução ao fornecedor'} (saída da avaria ${saida.endereco}): ${saida.motivo}`,
+          usuario,
+        })
+      }
+    }
+    saida.status = acao === 'aprovar' ? 'aprovada' : 'recusada'
+    saida.decididoPor = String(usuario.nome ?? usuario.id ?? '')
+    saida.decididoEm = agora()
+    saida.motivoDecisao = motivoDecisao || null
+    return { corpo: { saida } }
+  }
+  throw new ErroEndereco('Rota de saída da avaria não encontrada.', 404)
+}
+
 /** Diferenças de inventário esperando o supervisor (também alimenta o sino de pendências). */
 export function ajustesInventarioPendentes(banco: Banco): AjusteInventario[] {
   return ajustesInventario(banco).filter((a) => a.status === 'pendente')
@@ -509,14 +933,14 @@ export function ajustesInventarioPendentes(banco: Banco): AjusteInventario[] {
 function tratarAjustesInventario(banco: Banco, metodo: string, ajusteId: string | undefined, acao: string | undefined, corpo: Record<string, unknown>, usuario: Registro, supervisor: boolean): Resposta {
   if (metodo === 'GET' && !ajusteId) {
     const todos = ajustesInventario(banco)
-    const comSemEndereco = (a: AjusteInventario) => {
+    const comAEnderecar = (a: AjusteInventario) => {
       const p = colecao(banco, 'produtos').find((x) => x.id === a.produtoId)
       const linha = p ? linhaDoProduto(banco, p) : null
-      return { ...a, estoque: linha?.estoque ?? 0, semEndereco: linha?.semEndereco ?? 0 }
+      return { ...a, estoque: linha?.estoque ?? 0, aEnderecar: linha?.aEnderecar ?? 0 }
     }
     return {
       corpo: {
-        pendentes: todos.filter((a) => a.status === 'pendente').map(comSemEndereco),
+        pendentes: todos.filter((a) => a.status === 'pendente').map(comAEnderecar),
         decididos: todos
           .filter((a) => a.status !== 'pendente')
           .sort((a, b) => String(b.decididoEm).localeCompare(String(a.decididoEm)))
@@ -531,7 +955,7 @@ function tratarAjustesInventario(banco: Banco, metodo: string, ajusteId: string 
     if (!a) throw new ErroEndereco('Diferença de inventário não encontrada.', 404)
     if (a.status !== 'pendente') throw new ErroEndereco('Esta diferença já foi decidida.', 409)
     const motivo = String(corpo.motivo ?? '').trim().slice(0, 300)
-    if (acao === 'dispensar' && !motivo) throw new ErroEndereco('Informe por que o estoque não será ajustado (ex.: a mercadoria estava sem endereço).')
+    if (acao === 'dispensar' && !motivo) throw new ErroEndereco('Informe por que o estoque não será ajustado (ex.: a mercadoria estava em outro endereço).')
     if (acao === 'aprovar') {
       const produto = colecao(banco, 'produtos').find((p) => p.id === a.produtoId)
       if (!produto) throw new ErroEndereco('O produto desta contagem não existe mais.', 404)
@@ -547,7 +971,7 @@ function tratarAjustesInventario(banco: Banco, metodo: string, ajusteId: string 
         tipoMovimento: 'ajuste',
         origem: 'inventario',
         origemId: a.id,
-        motivo: `${a.diferenca < 0 ? 'Perda' : 'Sobra'} no inventário do endereço ${a.endereco} (requisição nº ${a.requisicoes.join(', nº ')})${motivo ? `: ${motivo}` : ''}`,
+        motivo: `${a.diferenca < 0 ? 'Perda' : 'Sobra'} no inventário ${a.endereco === LUGAR_A_ENDERECAR ? 'do que estava a endereçar' : `do endereço ${a.endereco}`}${a.requisicoes.length ? ` (requisição nº ${a.requisicoes.join(', nº ')})` : ''}${motivo ? `: ${motivo}` : ''}`,
         usuario,
       })
     }
@@ -594,6 +1018,7 @@ export function aoConcluirRequisicaoEndereco(banco: Banco, r: Registro, usuario:
     return
   }
   if (!['reposicao', 'movimentacao', 'armazenagem'].includes(String(r.tipoOperacao)) || qtd <= 0) return
+  if (r.transferencia) return concluirTransferencia(banco, r, usuario)
   const semDestino = faltaDestino(banco, r)
   if (semDestino) throw new ErroEndereco(semDestino, 409)
   // Guarda só tira da origem quando ela é um endereço com saldo (ex.: a área de recebimento).
@@ -609,16 +1034,20 @@ export function aoConcluirRequisicaoEndereco(banco: Banco, r: Registro, usuario:
 }
 
 /**
- * Produto ainda sem picking: a posição onde ele foi guardado pela primeira vez vira o picking.
- * Área do local e posição que já é picking de outro produto não servem.
+ * Produto ainda sem picking no galpão: a posição onde ele foi guardado pela primeira vez vira o
+ * picking (um por galpão). Área do local e posição que já é picking de outro produto não servem.
  */
 function adotarPickingNaPrimeiraGuarda(banco: Banco, produtoId: string, destino: string): boolean {
   const produto = colecao(banco, 'produtos').find((p) => p.id === produtoId)
-  if (!produto || pickingsDoProduto(produto).length) return false
+  if (!produto) return false
+  const galpaoDe = leitorDeGalpao(banco)
+  const pickings = pickingsDoProduto(produto)
+  if (pickings.some((c) => galpaoDe(c.endereco) === galpaoDe(destino))) return false
   const cadastro = colecao(banco, 'enderecosWms').find((a) => mesmoEndereco(a.codigoCompleto, destino))
   if (!cadastro || areasEspeciais(banco).has(normalizarCodigo(destino))) return false
   if (colecao(banco, 'produtos').some((p) => p.id !== produtoId && pickingsDoProduto(p).some((c) => mesmoEndereco(c.endereco, destino)))) return false
-  produto.enderecosEstoque = [{ endereco: String(cadastro.codigoCompleto), ordem: 1, minimo: null, maximo: null }]
+  const lista = Array.isArray(produto.enderecosEstoque) ? (produto.enderecosEstoque as Record<string, unknown>[]) : []
+  produto.enderecosEstoque = [...lista, { endereco: String(cadastro.codigoCompleto), ordem: lista.length + 1, minimo: null, maximo: null }]
   return true
 }
 
@@ -627,22 +1056,28 @@ function adotarPickingNaPrimeiraGuarda(banco: Banco, produtoId: string, destino:
 export function linhaDoProduto(banco: Banco, p: Registro) {
   const produtoId = String(p.id)
   const config = pickingsDoProduto(p)
-  const lancados = saldosDoProdutoPorEndereco(banco, produtoId)
+  // "Em trânsito" só aparece enquanto há mercadoria viajando.
+  const todos = saldosDoProdutoPorEndereco(banco, produtoId)
+  const lancados = todos.filter((s) => !ehEmTransito(String(s.endereco)) || (Number(s.quantidade) || 0) > 0)
   const codigos = [...new Set([...config.map((c) => c.endereco.toUpperCase()), ...lancados.map((s) => String(s.endereco).toUpperCase())])].sort(compararEnderecos)
   const areas = areasEspeciais(banco)
   const foraDeUso = enderecosForaDeUso(banco)
+  const galpaoDe = leitorDeGalpao(banco)
   const enderecos = codigos.map((codigo) => {
     const c = config.find((x) => mesmoEndereco(x.endereco, codigo))
     const s = lancados.find((x) => mesmoEndereco(x.endereco, codigo))
+    const area = ehEmTransito(codigo) ? ('transito' as const) : areas.get(normalizarCodigo(codigo)) ?? null
     return {
       endereco: codigo,
-      /** Área do local (recebimento, expedição ou avaria) ou null se é posição comum. */
-      area: areas.get(normalizarCodigo(codigo)) ?? null,
+      /** Área do local (recebimento, expedição ou avaria), "transito" (entre galpões) ou null se é posição comum. */
+      area,
+      /** Galpão onde o endereço fica (id do local dono das áreas); null para "em trânsito". */
+      galpaoId: galpaoDe(codigo),
       /** Posição bloqueada (ela ou algo acima dela): o que está nela não é vendido nem separado. */
       foraDeUso: foraDeUso.has(normalizarCodigo(codigo)),
       bloqueadoAteContagem: !!s?.bloqueadoAteContagem,
       /** Picking é o endereço do cadastro; pulmão é qualquer outra posição onde o produto está. */
-      tipo: c ? ('picking' as const) : areas.has(normalizarCodigo(codigo)) ? null : ('pulmao' as const),
+      tipo: c ? ('picking' as const) : area ? null : ('pulmao' as const),
       minimo: c?.minimo ?? 0,
       maximo: c?.maximo ?? 0,
       quantidade: saldoNoEndereco(banco, produtoId, codigo),
@@ -650,18 +1085,33 @@ export function linhaDoProduto(banco: Banco, p: Registro) {
     }
   })
   const fisico = Number(p.estoque) || 0
-  const enderecado = arredQtd(enderecos.reduce((s, e) => s + e.quantidade, 0))
-  const expedicao = emExpedicao(banco, produtoId)
+  const soma = (filtro: (e: (typeof enderecos)[number]) => boolean) => arredQtd(enderecos.filter(filtro).reduce((s, e) => s + e.quantidade, 0))
+  const expedicao = soma((e) => e.area === 'expedicao')
+  const emTransito = soma((e) => e.area === 'transito')
+  const enderecado = soma((e) => e.area !== 'expedicao' && e.area !== 'transito')
+  // O que conta para vender em cada galpão: posições e recebimento em uso (o reservado dos pedidos ainda não foi descontado).
+  const lista = galpoes(banco)
+  const porGalpao =
+    lista.length > 1
+      ? lista.map((g) => ({
+          id: g.id,
+          nome: nomeDoGalpao(banco, g.id),
+          quantidade: soma((e) => e.galpaoId === g.id && !e.foraDeUso && (e.area === null || e.area === 'recebimento')),
+        }))
+      : []
   return {
     produtoId,
     produtoNome: String(p.nomeVenda ?? p.descricao ?? ''),
     sku: (p.sku as string) ?? null,
     unidade: String(p.unidade ?? 'UN'),
     estoque: fisico,
-    controlaEndereco: lancados.length > 0,
+    controlaEndereco: todos.length > 0,
     enderecado,
     emExpedicao: expedicao,
-    semEndereco: arredQtd(fisico - enderecado - expedicao),
+    emTransito,
+    /** "A endereçar": o que é do estoque e ainda não consta em lugar nenhum. Estoque = soma dos lugares + isto. */
+    aEnderecar: arredQtd(fisico - enderecado - expedicao - emTransito),
+    porGalpao,
     enderecos,
   }
 }
@@ -684,6 +1134,12 @@ export function tratarEstoqueEnderecos(
 ): Resposta {
   const [, id] = segmentos
   if (id === 'ajustes-inventario') return tratarAjustesInventario(banco, metodo, segmentos[2], segmentos[3], corpo, usuario, acesso.supervisor)
+  if (id === 'avaria') return tratarSaidasAvaria(banco, metodo, segmentos[2], segmentos[3], corpo, usuario, acesso.supervisor)
+  if (metodo === 'POST' && id === 'encerrar-a-enderecar') return { corpo: { ajuste: encerrarAEnderecar(banco, corpo.produtoId, usuario) }, status: 201 }
+  if (metodo === 'POST' && id === 'transferir') {
+    const r = criarTransferencia(banco, { produtoId: corpo.produtoId, origem: corpo.origem, quantidade: corpo.quantidade, galpaoId: corpo.galpaoId }, usuario)
+    return { corpo: { requisicao: { id: r.id, numero: r.numero, origemCodigo: r.origemCodigo, destinoCodigo: r.destinoCodigo, quantidade: r.quantidade } }, status: 201 }
+  }
   if (metodo === 'GET' && !id) {
     const termo = normalizarCodigo(params.get('q') ?? '')
     const produtoId = params.get('produtoId')
@@ -699,7 +1155,7 @@ export function tratarEstoqueEnderecos(
           l.enderecos.some((e) => normalizarCodigo(e.endereco).includes(termo))
       )
       .sort((a, b) => a.produtoNome.localeCompare(b.produtoNome, 'pt-BR'))
-    return { corpo: { linhas } }
+    return { corpo: { linhas, galpoes: galpoes(banco).map((g) => ({ id: g.id, nome: nomeDoGalpao(banco, g.id) })) } }
   }
   if (metodo === 'GET' && id === 'movimentos') {
     const produtoId = params.get('produtoId')
@@ -723,11 +1179,12 @@ export function tratarEstoqueEnderecos(
     if (!motivo) throw new ErroEndereco('Informe o motivo do ajuste (ex.: inventário, guarda inicial).')
     const linha = linhaDoProduto(banco, produto)
     const atual = saldoNoEndereco(banco, String(produto.id), endereco)
-    const depois = arredQtd(linha.enderecado - atual + quantidade)
-    const limite = arredQtd(linha.estoque - linha.emExpedicao)
+    // Estoque = soma dos lugares: os lugares juntos nunca passam do estoque do produto.
+    const depois = arredQtd(linha.enderecado + linha.emExpedicao + linha.emTransito - atual + quantidade)
+    const limite = linha.estoque
     if (depois > limite + 1e-9) {
       throw new ErroEndereco(
-        `Os endereços somariam ${depois} ${linha.unidade}, mais que o estoque físico disponível (${limite}). Confira a contagem ou dê entrada na nota antes.`,
+        `Os lugares somariam ${depois} ${linha.unidade}, mais que o estoque do produto (${limite}). Confira a contagem ou dê entrada na nota antes.`,
         409
       )
     }

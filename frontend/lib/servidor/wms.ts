@@ -25,7 +25,8 @@ import {
   type ParteEnderecoWms,
 } from '@/lib/endereco-wms'
 import { alterarBanco, colecao, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
-import { areaDoRegistro, enderecosForaDeUso } from '@/lib/servidor/caminho-wms'
+import { areaDoRegistro, enderecosForaDeUso, locaisWms } from '@/lib/servidor/caminho-wms'
+import { atividadesDaPessoa } from '@/lib/servidor/funcoes-logistica'
 import { normalizarCodigo } from '@/lib/logistica'
 import { acompanharEnderecosRenomeados, limparSaldosZerados, usoDoEndereco } from '@/lib/servidor/enderecos-em-uso'
 import { numeroRecebido } from '@/lib/numero-brasileiro'
@@ -401,6 +402,20 @@ function reposicionar(irmaos: Registro[], item: Registro, alvo: Registro, posica
   })
 }
 
+/** Quem trabalha no depósito (a função do cargo tem atividade da logística) e os locais de cada um. */
+function pessoasELocais(banco: Banco) {
+  const locais = locaisWms(banco).map((l) => ({ id: String(l.id), codigo: String(l.codigo), nome: String(l.nome ?? l.codigo) }))
+  const pessoas = colecao(banco, 'funcionarios')
+    .filter((f) => f.ativo !== false && atividadesDaPessoa(banco, String(f.id)).length > 0)
+    .map((f) => ({
+      id: String(f.id),
+      nome: String(f.nome ?? ''),
+      locais: (Array.isArray(f.locaisDeTrabalho) ? (f.locaisDeTrabalho as unknown[]).map(String) : []).filter((id) => locais.some((l) => l.id === id)),
+    }))
+    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+  return { locais, pessoas }
+}
+
 // ─── Entrada ─────────────────────────────────────────────────────────────────
 
 export async function tratarWms(
@@ -412,6 +427,29 @@ export async function tratarWms(
   const [recurso, id, acao] = segmentos
 
   if (recurso === 'estrutura-wms') {
+    // Separadores por local: em que locais cada pessoa do depósito trabalha (vazio = todos).
+    if (id === 'pessoas') {
+      if (metodo === 'GET') {
+        const banco = await lerBanco()
+        return { corpo: pessoasELocais(banco) }
+      }
+      if (metodo === 'PUT' && acao) {
+        const resultado = await alterarBanco((banco) => {
+          const pessoa = colecao(banco, 'funcionarios').find((f) => f.id === acao)
+          if (!pessoa) throw new ErroWms('Pessoa não encontrada.', 404)
+          if (!Array.isArray(corpo.locais)) throw new ErroWms('Informe os locais em que a pessoa trabalha.')
+          const validos = locaisWms(banco).map((l) => String(l.id))
+          const marcados = [...new Set((corpo.locais as unknown[]).map(String))]
+          const estranho = marcados.find((l) => !validos.includes(l))
+          if (estranho) throw new ErroWms('Um dos locais marcados não existe mais em Endereços. Atualize a tela e marque de novo.', 409)
+          // Todos marcados é o mesmo que nenhum: a pessoa trabalha em qualquer local, inclusive nos que forem criados depois.
+          pessoa.locaisDeTrabalho = marcados.length === validos.length ? [] : marcados
+          return pessoasELocais(banco)
+        })
+        return { corpo: resultado }
+      }
+      throw new ErroWms('Ação não suportada.', 405)
+    }
     if (metodo === 'GET' && !id) {
       const banco = await lerBanco()
       return { corpo: { arvore: montarArvore(banco) } }

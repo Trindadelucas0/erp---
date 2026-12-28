@@ -2,7 +2,7 @@
 
 /**
  * Operações do WMS, usadas por partes em Onde está, Endereços, Inventário, Indicadores e nos parâmetros:
- *  - indicadores (acurácia do inventário, ocupação, sem endereço, guarda, entregas no prazo);
+ *  - indicadores (acurácia do inventário, ocupação, a endereçar, guarda, entregas no prazo);
  *  - reposição preventiva (cria as reposições que faltam);
  *  - inventário cíclico por curva ABC (prazos por classe e geração das contagens às cegas);
  *  - etiquetas com código de barras de endereços e de produtos.
@@ -188,10 +188,10 @@ export function PainelOperacoesWms({ partes, podeGravar, aoMudar }: { partes: re
         },
         {
           id: 'sem-endereco',
-          rotulo: 'Mercadoria sem endereço',
-          valor: `${indicadores.semEndereco.produtos} produto(s)`,
-          detalhe: `${formatarQtd(indicadores.semEndereco.unidades)} unidade(s) esperando guarda`,
-          alerta: indicadores.semEndereco.produtos > 0,
+          rotulo: 'Mercadoria a endereçar',
+          valor: `${indicadores.aEnderecar.produtos} produto(s)`,
+          detalhe: `${formatarQtd(indicadores.aEnderecar.unidades)} unidade(s) esperando guarda`,
+          alerta: indicadores.aEnderecar.produtos > 0,
         },
         {
           id: 'guarda',

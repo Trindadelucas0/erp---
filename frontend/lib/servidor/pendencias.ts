@@ -11,7 +11,7 @@ import { etapaDoPedido, modalidadeDoPedido, normalizarCodigo } from '@/lib/logis
 import { colecao, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { destinoDaNota } from '@/lib/servidor/destino-nota'
 import { idDoPedidoDeVenda, pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
-import { ajustesInventarioPendentes, faltaDestino, pickingsDoProduto } from '@/lib/servidor/estoque-enderecos'
+import { ajustesInventarioPendentes, faltaDestino, pickingsDoProduto, saidasAvariaPendentes } from '@/lib/servidor/estoque-enderecos'
 import { recebimentoParado } from '@/lib/servidor/painel-logistica'
 import { planoCiclico } from '@/lib/servidor/wms-operacoes'
 import { ctesParaResolver } from '@/lib/servidor/focus-ctes-recebidos'
@@ -337,6 +337,21 @@ function logistica(banco: Banco, agora: Date, itens: PendenciaDoServidor[]) {
       href: '/entregas',
       setor: 'logistica',
       telas: ['entregas'],
+    })
+  }
+
+  // Saída da avaria (fornecedor, perda ou volta para a venda) esperando o supervisor.
+  const saidas = saidasAvariaPendentes(banco)
+  if (saidas.length) {
+    itens.push({
+      id: 'saidas-avaria',
+      tipo: 'saida_avaria',
+      urgencia: 'hoje',
+      titulo: `${saidas.length} saída(s) da avaria para decidir`,
+      descricao: 'Alguém pediu para tirar mercadoria da avaria: aprove ou recuse em Estoque e endereços › Inventário.',
+      href: '/saldos-endereco/inventario',
+      setor: 'logistica',
+      telas: ['saldos-endereco'],
     })
   }
 

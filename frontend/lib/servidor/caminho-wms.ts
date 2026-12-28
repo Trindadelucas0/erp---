@@ -8,6 +8,8 @@
  *  - Áreas: cada local tem recebimento, expedição e avaria prontas (ou usa as de outro local).
  *    Área não entra na guarda dirigida; do recebimento só se separa em último caso; o que
  *    está na avaria não conta como disponível para venda.
+ *  - Galpão: o local dono das áreas mais os vizinhos que usam as áreas dele. Cada galpão recebe,
+ *    separa e expede por conta própria; entre galpões a mercadoria anda por transferência.
  *  - Bloqueio: bloquear local, rua, prédio ou nível bloqueia todas as posições abaixo. O que
  *    está em posição bloqueada não é separado nem vendido.
  */
@@ -59,25 +61,97 @@ export function localDasAreas(banco: Banco, local: Registro): Registro {
   return outro ?? local
 }
 
+/** Em trânsito: o que saiu de um galpão por transferência e ainda não chegou ao outro. Ninguém cadastra. */
+export const LUGAR_EM_TRANSITO = 'EM-TRANSITO'
+export const ehEmTransito = (codigo: unknown) => normalizarCodigo(codigo) === normalizarCodigo(LUGAR_EM_TRANSITO)
+
+/** Local (galpão) em que o endereço fica: posições e áreas começam pela sigla do local (A-07-12-2-03, A-REC). */
+export function localDoEndereco(banco: Banco, codigo: unknown): Registro | undefined {
+  if (!codigo || ehEmTransito(codigo)) return undefined
+  const sigla = String(codigo).trim().toUpperCase().split('-')[0]
+  return locaisWms(banco).find((l) => String(l.codigo).toUpperCase() === sigla)
+}
+
 /**
- * Endereço da área (ex.: o recebimento) que vale para a operação: o do primeiro local que tem
- * áreas próprias e não está bloqueado. Nesta etapa a empresa opera como um galpão só.
+ * Galpão do endereço, para a operação: o id do local dono das áreas (recebimento, expedição e
+ * avaria) que o local do endereço usa. Locais vizinhos que dividem as áreas formam um galpão só.
+ */
+export function galpaoDoEndereco(banco: Banco, codigo: unknown): string | null {
+  const local = localDoEndereco(banco, codigo)
+  return local ? String(localDasAreas(banco, local).id) : null
+}
+
+/** O mesmo, para muitos endereços de uma vez (lê os locais uma vez só). */
+export function leitorDeGalpao(banco: Banco): (codigo: unknown) => string | null {
+  const porSigla = new Map(locaisWms(banco).map((l) => [String(l.codigo).toUpperCase(), String(localDasAreas(banco, l).id)]))
+  return (codigo) => (codigo && !ehEmTransito(codigo) ? porSigla.get(String(codigo).trim().toUpperCase().split('-')[0]) ?? null : null)
+}
+
+/**
+ * Separadores por local: a pessoa só recebe trabalho dos locais marcados no cadastro dela
+ * (`locaisDeTrabalho`, ids de locais). Sem nenhum marcado, trabalha em todos. O supervisor
+ * continua podendo entregar a tarefa a qualquer pessoa na hora.
+ */
+export function trabalhaNosEnderecos(banco: Banco, pessoaId: string, codigos: unknown[]): boolean {
+  const pessoa = colecao(banco, 'funcionarios').find((f) => f.id === pessoaId)
+  const marcados = Array.isArray(pessoa?.locaisDeTrabalho) ? (pessoa.locaisDeTrabalho as unknown[]).map(String) : []
+  if (!marcados.length) return true
+  const locais = locaisWms(banco)
+  const validos = marcados.filter((id) => locais.some((l) => l.id === id))
+  if (!validos.length) return true
+  return codigos.every((codigo) => {
+    const local = localDoEndereco(banco, codigo)
+    return !local || validos.includes(String(local.id))
+  })
+}
+
+/** Galpões da empresa: cada local com áreas próprias, com os vizinhos que usam as áreas dele. */
+export function galpoes(banco: Banco): { id: string; codigo: string; nome: string; locais: string[] }[] {
+  const locais = locaisWms(banco)
+  return locais
+    .filter((l) => localDasAreas(banco, l).id === l.id)
+    .map((dono) => ({
+      id: String(dono.id),
+      codigo: String(dono.codigo),
+      nome: String(dono.nome ?? dono.codigo),
+      locais: locais.filter((l) => localDasAreas(banco, l).id === dono.id).map((l) => String(l.codigo)),
+    }))
+}
+
+/** "Galpão A" ou, com vizinhos, "Galpão A (locais A e C)". */
+export function nomeDoGalpao(banco: Banco, galpaoId: unknown): string {
+  const g = galpoes(banco).find((x) => x.id === galpaoId)
+  if (!g) return 'galpão'
+  return g.locais.length > 1 ? `Galpão ${g.codigo} (locais ${g.locais.join(', ')})` : `Galpão ${g.codigo}`
+}
+
+/** Endereço da área (ex.: o recebimento) de um galpão, se existe e não está bloqueada. */
+export function areaDoGalpao(banco: Banco, galpaoId: unknown, area: AreaDoLocal): string | null {
+  if (!galpaoId) return null
+  const registro = colecao(banco, 'enderecosWms').find((a) => a.localId === galpaoId && a.area === area && !a.vaga && a.codigoCompleto)
+  return registro && !enderecosForaDeUso(banco).has(normalizarCodigo(registro.codigoCompleto)) ? String(registro.codigoCompleto) : null
+}
+
+/**
+ * Endereço da área que vale quando a operação não diz o galpão: a do primeiro galpão (na ordem da
+ * tela Endereços) que não está bloqueada.
  */
 export function areaDoTipo(banco: Banco, area: AreaDoLocal): string | null {
-  const foraDeUso = enderecosForaDeUso(banco)
-  for (const local of locaisWms(banco)) {
-    if (local.usaAreasDe) continue
-    const registro = colecao(banco, 'enderecosWms').find((a) => a.localId === local.id && a.area === area && !a.vaga && a.codigoCompleto)
-    if (registro && !foraDeUso.has(normalizarCodigo(registro.codigoCompleto))) return String(registro.codigoCompleto)
+  for (const g of galpoes(banco)) {
+    const codigo = areaDoGalpao(banco, g.id, area)
+    if (codigo) return codigo
   }
   return null
 }
 
-/** Etiquetas que valem como expedição ao concluir a separação: a área e as vagas, fora as bloqueadas. */
-export function lugaresDaExpedicao(banco: Banco): string[] {
+/**
+ * Etiquetas que valem como expedição ao concluir a separação: a área e as vagas, fora as
+ * bloqueadas. Com `galpaoId`, só as daquele galpão.
+ */
+export function lugaresDaExpedicao(banco: Banco, galpaoId?: string | null): string[] {
   const foraDeUso = enderecosForaDeUso(banco)
   return colecao(banco, 'enderecosWms')
-    .filter((a) => a.area === 'expedicao' && a.codigoCompleto && !foraDeUso.has(normalizarCodigo(a.codigoCompleto)))
+    .filter((a) => a.area === 'expedicao' && a.codigoCompleto && (!galpaoId || a.localId === galpaoId) && !foraDeUso.has(normalizarCodigo(a.codigoCompleto)))
     .map((a) => String(a.codigoCompleto))
     .sort(compararEnderecos)
 }
@@ -173,7 +247,8 @@ export function foraDaVendaPorProduto(banco: Banco): Map<string, number> {
   if (areas.size || foraDeUso.size) {
     for (const s of colecao(banco, 'saldosEndereco')) {
       const codigo = normalizarCodigo(s.endereco)
-      if (!foraDeUso.has(codigo) && !areaForaDaVenda(areas.get(codigo))) continue
+      // O que está na expedição já foi vendido: sai do disponível pela reserva do pedido, não por aqui.
+      if (areas.get(codigo) === 'expedicao' || (!foraDeUso.has(codigo) && !areaForaDaVenda(areas.get(codigo)))) continue
       const id = String(s.produtoId)
       total.set(id, (total.get(id) ?? 0) + (Number(s.quantidade) || 0))
     }

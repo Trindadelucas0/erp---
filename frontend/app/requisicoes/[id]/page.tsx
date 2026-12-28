@@ -30,7 +30,7 @@ import {
   origemDestino,
   caminhoExecucaoRequisicao,
   rotuloNfDaRequisicao,
-  ROTULO_TIPO_OPERACAO,
+  rotuloDaTarefa,
   type RequisicaoWms,
 } from '@/lib/requisicoes-wms'
 
@@ -153,7 +153,7 @@ function ConteudoFicha() {
       ) : (
         <>
           <p className="text-sm text-muted-foreground">
-            {ROTULO_TIPO_OPERACAO[item.tipoOperacao]} · criada em{' '}
+            {rotuloDaTarefa(item)} · criada em{' '}
             {new Date(item.createdAt).toLocaleString('pt-BR')}
             {item.produtoNome ? ` · ${item.produtoNome}` : ''}
             {item.origemCodigo || item.destinoCodigo ? ` · ${origemDestino(item)}` : ''}

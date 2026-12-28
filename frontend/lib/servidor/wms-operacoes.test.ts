@@ -162,7 +162,7 @@ describe('indicadores do WMS', () => {
     expect(i.acuraciaInventario).toMatchObject({ percentual: 50, contagens: 2, certas: 1 })
     // 4 endereços ativos (o bloqueado não conta), 2 com saldo.
     expect(i.ocupacao).toMatchObject({ percentual: 50, ocupados: 2, enderecosAtivos: 4 })
-    expect(i.semEndereco).toEqual({ produtos: 1, unidades: 35 })
+    expect(i.aEnderecar).toEqual({ produtos: 1, unidades: 35 })
     expect(i.pickingsAbaixoDoMinimo).toBe(1)
     expect(i.guarda).toMatchObject({ concluidas30Dias: 1, tempoMedioHoras: 3 })
     expect(i.entregasNoPrazo.percentual).toBeNull()

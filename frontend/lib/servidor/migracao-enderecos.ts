@@ -8,6 +8,7 @@
  *    avaria ou quarentena passa para a área pronta do local (quarentena vai para a avaria), com
  *    o saldo junto. As áreas de expedição que eram texto nas metas da separação viram vagas;
  *  - o limite de peso sai da posição e vai para o nível (o menor limite das posições dele);
+ *  - o que já estava separado e ainda não saiu passa a constar na expedição;
  *  - no produto fica só o picking, com mínimo e máximo (a antiga capacidade). O pulmão não tem
  *    mais cadastro: é a posição onde o produto está guardado.
  */
@@ -16,6 +17,8 @@ import { normalizarCodigo } from '@/lib/logistica'
 import { alterarBanco, colecao, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { areaDoRegistro, locaisWms } from '@/lib/servidor/caminho-wms'
 import { acompanharEnderecosRenomeados } from '@/lib/servidor/enderecos-em-uso'
+import { moverSaldo } from '@/lib/servidor/estoque-enderecos'
+import { acharPedidoDaLogistica } from '@/lib/servidor/partes-pedido'
 import { garantirAreasDoLocal, recalcularApartamentos } from '@/lib/servidor/wms'
 
 export const VERSAO_ENDERECOS = 1
@@ -133,6 +136,23 @@ function deixarSoOPickingNosProdutos(banco: Banco) {
   }
 }
 
+/**
+ * O que já tinha sido separado e ainda não saiu passa a constar na expedição (antes era só uma
+ * conta à parte). Pedido que já saiu, foi cancelado ou não existe mais fica de fora.
+ */
+function levarSeparadoParaExpedicao(banco: Banco, principal: Registro | undefined) {
+  if (!principal) return
+  const expedicao = codigoDaArea(String(principal.codigo), 'expedicao')
+  for (const r of colecao(banco, 'requisicoes')) {
+    const quantidade = Number(r.baixaEndereco) || 0
+    if (r.tipoOperacao !== 'separacao' || r.status === 'cancelada' || quantidade <= 0 || r.expedicaoCodigo || !r.produtoId) continue
+    const pedido = acharPedidoDaLogistica(banco, r.pedidoVendaId)
+    if (!pedido || pedido.saidaEstoque || pedido.estoqueBaixado || ['cancelado', 'devolvido'].includes(String(pedido.status))) continue
+    moverSaldo(banco, String(r.produtoId), expedicao, quantidade, `Já estava separado para o pedido nº ${r.pedidoVendaNumero ?? '—'} (conversão dos endereços)`, null, String(r.id))
+    r.expedicaoCodigo = expedicao
+  }
+}
+
 /** Converte os endereços para o modelo atual. Idempotente. */
 export function migrarEnderecos(banco: Banco): boolean {
   if (Number(banco.versaoEnderecos) >= VERSAO_ENDERECOS) return false
@@ -143,6 +163,7 @@ export function migrarEnderecos(banco: Banco): boolean {
   levarAreasDasMetasParaVagas(banco, principal)
   // Códigos no formato novo: produtos, saldos e requisições acompanham a troca.
   recalcularApartamentos(banco)
+  levarSeparadoParaExpedicao(banco, principal)
   banco.versaoEnderecos = VERSAO_ENDERECOS
   return true
 }

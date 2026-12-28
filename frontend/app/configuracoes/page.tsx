@@ -30,6 +30,7 @@ import { PainelCompras, type SecaoCompras } from '@/components/configuracoes/pai
 import { PainelTiposVeiculo } from '@/components/configuracoes/painel-tipos-veiculo'
 import { PainelFrete } from '@/components/configuracoes/painel-frete'
 import { PainelDistribuicaoTrabalho } from '@/components/configuracoes/painel-distribuicao-trabalho'
+import { PainelLocaisDasPessoas } from '@/components/configuracoes/painel-locais-das-pessoas'
 import { PainelParametrosLogistica } from '@/components/configuracoes/painel-parametros-logistica'
 import { PainelMetasSeparacao } from '@/components/configuracoes/painel-metas-separacao'
 import { PainelVeiculos } from '@/components/configuracoes/painel-veiculos'
@@ -758,6 +759,7 @@ function ConteudoDaPaginaDeConfiguracoes() {
               <PainelParametrosLogistica key="chamada" secao="chamada" podeAlterar={ehAdmin || podeEditarConfiguracoes} />
               <PainelParametrosLogistica key="livres" secao="livres" podeAlterar={ehAdmin || podeEditarConfiguracoes} />
               <PainelDistribuicaoTrabalho podeAlterar={ehAdmin || podeEditarConfiguracoes} />
+              {temTela('enderecos-wms') ? <PainelLocaisDasPessoas podeAlterar={ehAdmin || podeEditarConfiguracoes} /> : null}
             </>
           )}
           {secaoLogistica === 'inventario' && podeFuncoesLogistica && (

@@ -24,12 +24,13 @@ import { normalizarCodigo } from '@/lib/logistica'
 import { numeroRecebido } from '@/lib/numero-brasileiro'
 import { colecao, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
-import { areaDoRegistro, areasEspeciais, comparadorDoCaminho, defeitoComGuardaCancelada, enderecosForaDeUso, enderecosNoCaminho, limitesDePeso, parametrosCaminho } from '@/lib/servidor/caminho-wms'
+import { areaDoRegistro, areasEspeciais, comparadorDoCaminho, defeitoComGuardaCancelada, ehEmTransito, enderecosForaDeUso, enderecosNoCaminho, galpaoDoEndereco, galpoes, leitorDeGalpao, limitesDePeso, parametrosCaminho } from '@/lib/servidor/caminho-wms'
 import {
   ErroEndereco,
   pickingsDoProduto,
   controlaEndereco,
   criarInventarioEndereco,
+  enderecoControlado,
   linhaDoProduto,
   novaRequisicao,
   reporPorDemanda,
@@ -95,18 +96,21 @@ const pesoUnitario = (produto: Registro) => Number(produto.pesoKg ?? produto.pes
  *  4. nenhum: avisa em texto para a pessoa escolher.
  * Posição bloqueada e área do local nunca são sugeridas, nem posição cujo nível não aguenta o peso.
  */
-export function sugerirEnderecoGuarda(banco: Banco, produto: Registro, quantidade: number, ignorar: string[] = []): SugestaoGuarda {
+export function sugerirEnderecoGuarda(banco: Banco, produto: Registro, quantidade: number, ignorar: string[] = [], galpaoId: string | null = null): SugestaoGuarda {
   const produtoId = String(produto.id)
   const foraDeUso = enderecosForaDeUso(banco)
   const limites = limitesDePeso(banco)
   const pesoTotal = pesoUnitario(produto) * quantidade
+  const galpaoDe = leitorDeGalpao(banco)
   const serve = (codigo: string) => {
     const chave = normalizarCodigo(codigo)
-    if (foraDeUso.has(chave) || ignorar.some((i) => mesmo(i, codigo))) return false
+    if (foraDeUso.has(chave) || ehEmTransito(codigo) || ignorar.some((i) => mesmo(i, codigo))) return false
+    // A guarda é sempre no galpão onde a mercadoria está.
+    if (galpaoId && galpaoDe(codigo) !== galpaoId) return false
     const limite = limites.get(chave)
     return !(pesoTotal > 0 && limite && pesoTotal > limite)
   }
-  const pickings = pickingsDoProduto(produto)
+  const pickings = pickingsDoProduto(produto).filter((c) => !galpaoId || galpaoDe(c.endereco) === galpaoId)
 
   for (const c of pickings.filter((x) => serve(x.endereco))) {
     const ocupado = arredQtd(saldoNoEndereco(banco, produtoId, c.endereco) + aCaminho(banco, produtoId, c.endereco))
@@ -186,24 +190,26 @@ export function pendenteDeGuarda(banco: Banco, produto: Registro): number {
   const linha = linhaDoProduto(banco, produto)
   let emGuarda = 0
   for (const r of colecao(banco, 'requisicoes')) {
-    // Vale também a volta de separação cancelada ou reduzida: o que ela leva já não conta como "em expedição".
-    if (r.tipoOperacao !== 'armazenagem' || r.produtoId !== produto.id) continue
+    // Guarda que sai de um lugar com saldo (recebimento, expedição, avaria) não mexe no que está a endereçar.
+    if (r.tipoOperacao !== 'armazenagem' || r.produtoId !== produto.id || (r.origemCodigo && enderecoControlado(banco, String(produto.id), String(r.origemCodigo)))) continue
     // Devolvido com problema e guarda cancelada: não vira guarda comum, no meio da mercadoria de venda.
     if (REQ_ATIVAS.includes(String(r.status)) || r.status === 'bloqueada' || defeitoComGuardaCancelada(banco, r)) emGuarda += Number(r.quantidade) || 0
   }
-  return arredQtd(Math.max(0, linha.semEndereco - emGuarda))
+  return arredQtd(Math.max(0, linha.aEnderecar - emGuarda))
 }
 
 /**
  * Cria as ordens de guarda do que está sem endereço: enche o picking primeiro e manda o
- * resto para o pulmão ou para uma posição livre. Devolve as ordens criadas.
+ * resto para o pulmão ou para uma posição livre, sempre no galpão onde a mercadoria está
+ * (o da origem). Devolve as ordens criadas.
  */
 export function gerarGuarda(banco: Banco, produto: Registro, quantidade: number, origem: string, origemCodigo: string | null = null): Registro[] {
   const criadas: Registro[] = []
   const usados: string[] = []
   let falta = arredQtd(quantidade)
+  const galpaoId = galpoes(banco).length > 1 ? galpaoDoEndereco(banco, origemCodigo) : null
   for (let volta = 0; volta < 6 && falta > 1e-9; volta++) {
-    const s = sugerirEnderecoGuarda(banco, produto, falta, usados)
+    const s = sugerirEnderecoGuarda(banco, produto, falta, usados, galpaoId)
     const qtd = s.cabe != null ? arredQtd(Math.min(falta, s.cabe)) : falta
     criadas.push(
       novaRequisicao(
@@ -375,16 +381,16 @@ export function indicadoresWms(banco: Banco, agora = new Date()) {
   const ocupados = ativos.filter((a) => comSaldo.has(normalizarCodigo(a.codigoCompleto))).length
 
   // Mercadoria sem endereço e pickings abaixo do mínimo.
-  let produtosSemEndereco = 0
-  let unidadesSemEndereco = 0
+  let produtosAEnderecar = 0
+  let unidadesAEnderecar = 0
   let pickingsAbaixo = 0
   let bloqueados = 0
   for (const p of colecao(banco, 'produtos')) {
     if (p.ativo === false || !controlaEndereco(banco, String(p.id))) continue
     const linha = linhaDoProduto(banco, p)
-    if (linha.semEndereco > 1e-9) {
-      produtosSemEndereco++
-      unidadesSemEndereco = arredQtd(unidadesSemEndereco + linha.semEndereco)
+    if (linha.aEnderecar > 1e-9) {
+      produtosAEnderecar++
+      unidadesAEnderecar = arredQtd(unidadesAEnderecar + linha.aEnderecar)
     }
     for (const e of linha.enderecos) {
       if (e.tipo === 'picking' && e.minimo > 0 && e.quantidade < e.minimo) pickingsAbaixo++
@@ -417,7 +423,7 @@ export function indicadoresWms(banco: Banco, agora = new Date()) {
   return {
     acuraciaInventario: { percentual: percentual(certas, contagens.length), contagens: contagens.length, certas, periodoDias: 90 },
     ocupacao: { percentual: percentual(ocupados, ativos.length), ocupados, enderecosAtivos: ativos.length },
-    semEndereco: { produtos: produtosSemEndereco, unidades: unidadesSemEndereco },
+    aEnderecar: { produtos: produtosAEnderecar, unidades: unidadesAEnderecar },
     pickingsAbaixoDoMinimo: pickingsAbaixo,
     enderecosBloqueados: bloqueados,
     guarda: {
