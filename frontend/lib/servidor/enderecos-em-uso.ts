@@ -1,5 +1,5 @@
 /**
- * Quem usa o código de um endereço WMS fora do cadastro dele: saldo por endereço, requisições
+ * Quem usa o código de um endereço fora do cadastro dele: picking de produto, saldo por endereço, requisições
  * e diferenças de inventário. Excluir é recusado enquanto houver uso; renomear (ou mover na
  * árvore) leva todos para o código novo.
  */
@@ -17,9 +17,9 @@ export function usoDoEndereco(banco: Banco, ap: Registro): string {
   const nomeDo = (id: unknown) => String(produtos.find((p) => p.id === id)?.nomeVenda ?? 'produto')
 
   const noCadastro = produtos.find((p) =>
-    ((p.enderecosEstoque as Record<string, unknown>[] | undefined) ?? []).some((e) => e.enderecoId === ap.id || mesmo(e.codigoCompleto) || mesmo(e.endereco))
+    ((p.enderecosEstoque as Record<string, unknown>[] | undefined) ?? []).some((e) => mesmo(e.endereco))
   )
-  if (noCadastro) return `${ap.codigoCompleto} está no cadastro de ${nomeDo(noCadastro.id)}`
+  if (noCadastro) return `${ap.codigoCompleto} é o picking de ${nomeDo(noCadastro.id)}`
   const saldo = colecao(banco, 'saldosEndereco').find((s) => (Number(s.quantidade) || 0) > 0 && mesmo(s.endereco))
   if (saldo) return `${ap.codigoCompleto} tem ${(Number(saldo.quantidade) || 0).toLocaleString('pt-BR')} de ${nomeDo(saldo.produtoId)}`
   const ordem = colecao(banco, 'requisicoes').find(

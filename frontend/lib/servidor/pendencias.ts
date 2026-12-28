@@ -11,7 +11,7 @@ import { etapaDoPedido, modalidadeDoPedido, normalizarCodigo } from '@/lib/logis
 import { colecao, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { destinoDaNota } from '@/lib/servidor/destino-nota'
 import { idDoPedidoDeVenda, pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
-import { ajustesInventarioPendentes, configEnderecos, faltaDestino } from '@/lib/servidor/estoque-enderecos'
+import { ajustesInventarioPendentes, faltaDestino, pickingsDoProduto, saidasAvariaPendentes } from '@/lib/servidor/estoque-enderecos'
 import { recebimentoParado } from '@/lib/servidor/painel-logistica'
 import { planoCiclico } from '@/lib/servidor/wms-operacoes'
 import { ctesParaResolver } from '@/lib/servidor/focus-ctes-recebidos'
@@ -340,6 +340,21 @@ function logistica(banco: Banco, agora: Date, itens: PendenciaDoServidor[]) {
     })
   }
 
+  // Saída da avaria (fornecedor, perda ou volta para a venda) esperando o supervisor.
+  const saidas = saidasAvariaPendentes(banco)
+  if (saidas.length) {
+    itens.push({
+      id: 'saidas-avaria',
+      tipo: 'saida_avaria',
+      urgencia: 'hoje',
+      titulo: `${saidas.length} saída(s) da avaria para decidir`,
+      descricao: 'Alguém pediu para tirar mercadoria da avaria: aprove ou recuse em Estoque e endereços › Inventário.',
+      href: '/saldos-endereco/inventario',
+      setor: 'logistica',
+      telas: ['saldos-endereco'],
+    })
+  }
+
   // Diferença de inventário esperando o supervisor aprovar o ajuste do estoque.
   const ajustes = ajustesInventarioPendentes(banco)
   if (ajustes.length) {
@@ -398,8 +413,8 @@ function logistica(banco: Banco, agora: Date, itens: PendenciaDoServidor[]) {
   let abaixo = 0
   let semReposicao = 0
   for (const produto of colecao(banco, 'produtos')) {
-    for (const c of configEnderecos(produto)) {
-      if (c.tipo !== 'picking' || !c.minimo) continue
+    for (const c of pickingsDoProduto(produto)) {
+      if (!c.minimo) continue
       const chave = `${produto.id}|${normalizarCodigo(c.endereco)}`
       // Produto que ainda não controla endereço não tem saldo lançado: não é pendência de picking.
       if (!saldo.has(chave) || (saldo.get(chave) ?? 0) >= c.minimo) continue

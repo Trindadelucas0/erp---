@@ -63,8 +63,6 @@ export type MetasSeparacao = {
   conferenciaAcimaDe: number
   /** Há alguma conferência ligada (acompanha `conferencia`). */
   exigirConferencia: boolean
-  /** Áreas de expedição (etiquetas) onde o operador deixa a separação; vazio = texto livre. */
-  areasExpedicao: string[]
   /** Custo de uma hora de quem separa, em R$ (0 = não informado). Dá o custo do picking. */
   custoHoraSeparacao: number
 }
@@ -85,7 +83,6 @@ export const METAS_PADRAO: MetasSeparacao = {
   conferencia: 'desligada',
   conferenciaAcimaDe: 0,
   exigirConferencia: false,
-  areasExpedicao: [],
   custoHoraSeparacao: 0,
 }
 
@@ -159,10 +156,6 @@ export function validarMetas(m: Partial<MetasSeparacao>): { erro: string } | { m
   const custo = Number(metas.custoHoraSeparacao ?? 0)
   if (!Number.isFinite(custo) || custo < 0 || custo > CUSTO_HORA_MAX) return { erro: `Custo da hora da separação: informe de 0 a ${CUSTO_HORA_MAX} reais.` }
   metas.custoHoraSeparacao = Math.round(custo * 100) / 100
-  const areas = Array.isArray(metas.areasExpedicao)
-    ? metas.areasExpedicao
-    : String(metas.areasExpedicao ?? '').split(/[,;\n]/)
-  metas.areasExpedicao = [...new Set(areas.map((a) => String(a).trim().toUpperCase()).filter(Boolean))].slice(0, 50)
   return { metas }
 }
 

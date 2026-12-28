@@ -61,6 +61,8 @@ type RespostaMinha = {
   conferenciasPendentes: number
   meuDia: IndicadoresSeparacao
   metas: MetasSeparacao
+  /** Etiquetas da expedição (área e vagas, de Endereços); vazio = campo livre e opcional. */
+  areasExpedicao: string[]
 }
 
 /** Leituras ainda não confirmadas pelo servidor: ficam no aparelho (sobrevivem a recarregar a tela). */
@@ -590,7 +592,7 @@ function ConteudoMissao() {
     }
     // Tudo separado: o que falta ler é a área de expedição, mesmo com o foco em outro lugar.
     const naTela = projetarMissao(base, filaRef.current)
-    const areasCadastradas = dados?.metas.areasExpedicao ?? []
+    const areasCadastradas = dados?.areasExpedicao ?? []
     if (areasCadastradas.length && naTela.totalItens > 0 && naTela.itensCompletos === naTela.totalItens) {
       const lida = areasCadastradas.find((a) => a.trim().toLowerCase() === valor.toLowerCase())
       avisarLeitura(audio.current, !!lida)
@@ -682,7 +684,7 @@ function ConteudoMissao() {
   const proximoItem = missao && itemAtual ? missao.itens.find((i) => !i.completo && !i.emFalta && i.requisicaoId !== itemAtual.requisicaoId) ?? null : null
   const desfazivel = missao?.desfazer && itemAtual && pendentes === 0 ? missao.itens.find((i) => i.requisicaoId === missao.desfazer?.requisicaoId) ?? null : null
   const semConexaoSeg = Math.round((agora - ultimaRespostaEm) / 1000)
-  const areas = dados?.metas.areasExpedicao ?? []
+  const areas = dados?.areasExpedicao ?? []
   const volumesOk = !!missao && missao.pedidos.every((p) => {
     const v = Number(volumes[String(p.id)] ?? '')
     return Number.isInteger(v) && v >= 1 && v <= 999

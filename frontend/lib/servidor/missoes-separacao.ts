@@ -34,11 +34,11 @@ import {
   type PedidoDaMissao,
   type StatusMissao,
 } from '@/lib/missoes-separacao'
-import { estaNoTurno, hojeLocal, lerCodigoProduto, modalidadeDoPedido, normalizarCodigo } from '@/lib/logistica'
+import { confereEndereco, estaNoTurno, hojeLocal, lerCodigoProduto, modalidadeDoPedido, normalizarCodigo } from '@/lib/logistica'
 import { LEITURAS_LEMBRADAS, LEITURAS_NA_TELA, codigosAceitosDoProduto } from '@/lib/missao-offline'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { acharPedidoDaLogistica, pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
-import { comparadorDoCaminho } from '@/lib/servidor/caminho-wms'
+import { comparadorDoCaminho, galpaoDoEndereco, lugaresDaExpedicao, trabalhaNosEnderecos } from '@/lib/servidor/caminho-wms'
 import {
   ErroLogistica,
   type LeituraSeparacao,
@@ -51,7 +51,7 @@ import {
 import { ATIVIDADES_DO_COLETOR } from '@/lib/funcoes-logistica'
 import { atenderInterrupcao, convocarEquipe, interrupcaoPendenteDe, proximaTarefaDoDeposito } from '@/lib/servidor/convocacao'
 import { contagemConvocadaPara } from '@/lib/servidor/entrada-notas'
-import { bloquearAteContagem, criarInventarioEndereco, enderecoControlado, moverSaldo } from '@/lib/servidor/estoque-enderecos'
+import { bloquearAteContagem, criarInventarioEndereco, enderecoControlado, levarParaExpedicao, levarParaVaga, moverSaldo } from '@/lib/servidor/estoque-enderecos'
 import { itensQueSaem } from '@/lib/servidor/estoque'
 import { parametrosLogisticaDe } from '@/lib/servidor/parametros-logistica'
 import { minhaTarefaLivre } from '@/lib/servidor/tarefas-livres'
@@ -362,6 +362,8 @@ function formarLote(banco: Banco, m: MissaoRegistro, fila: MissaoRegistro[], abs
   for (const outra of fila) {
     if (m.pedidos.length >= Math.min(metas.loteMaxPedidos, LETRAS_LOTE.length)) break
     if (outra.id === m.id || absorvidas.has(outra.id) || !cabeNoLote(banco, outra, metas)) continue
+    // Cada galpão separa e expede o seu: o lote não mistura galpões nem leva a pessoa a um local que não é dela.
+    if (galpaoDaMissao(banco, outra) !== galpaoDaMissao(banco, m) || !trabalhaNosEnderecos(banco, pessoaId, enderecosDaMissao(banco, outra))) continue
     if (outra.recusas.some((r) => r.pessoaId === pessoaId && agora.getTime() - new Date(r.em).getTime() < BLOQUEIO_APOS_RECUSA_MS)) continue
     const letra = LETRAS_LOTE[m.pedidos.length]
     const [p] = pedidosDa(outra)
@@ -607,15 +609,36 @@ function lerVolumes(m: MissaoRegistro, valor: unknown): Record<string, number> {
   return r
 }
 
-function lerArea(metas: MetasSeparacao, valor: unknown): string | null {
-  const area = normalizarCodigo(valor).slice(0, 30)
-  if (metas.areasExpedicao.length) {
-    if (!area) throw new ErroLogistica(`Bipe a etiqueta da área de expedição onde deixou a separação (${metas.areasExpedicao.join(', ')}).`)
-    const certa = metas.areasExpedicao.find((a) => normalizarCodigo(a) === area || normalizarCodigo(a).replace(/[^A-Z0-9]/g, '') === area.replace(/[^A-Z0-9]/g, ''))
-    if (!certa) throw new ErroLogistica(`ÁREA INCORRETA: "${area}" não é uma área de expedição. Use: ${metas.areasExpedicao.join(', ')}.`, 409)
-    return certa
+/** Endereços de onde a missão separa (para saber em que locais a pessoa vai trabalhar). */
+export function enderecosDaMissao(banco: Banco, m: MissaoRegistro): unknown[] {
+  return itensDa(banco, m).map((r) => r.origemCodigo)
+}
+
+/** Galpão de onde a missão sai: o do pedido (ou da parte dele) ou, sem ele, o do primeiro endereço de onde separa. */
+function galpaoDaMissao(banco: Banco, m: MissaoRegistro): string | null {
+  for (const p of pedidosDa(m)) {
+    const pedido = acharPedidoDaLogistica(banco, p.id)
+    if (pedido?.galpaoId) return String(pedido.galpaoId)
   }
-  return area || null
+  for (const codigo of enderecosDaMissao(banco, m)) {
+    const galpao = galpaoDoEndereco(banco, codigo)
+    if (galpao) return galpao
+  }
+  return null
+}
+
+/**
+ * Onde a separação pronta ficou: a etiqueta da expedição do galpão da missão (a área ou uma vaga
+ * dela, de Endereços). Sem nenhum local cadastrado, o campo é texto livre e opcional.
+ */
+function lerArea(banco: Banco, m: MissaoRegistro, valor: unknown): string | null {
+  const area = normalizarCodigo(valor).slice(0, 30)
+  const lugares = lugaresDaExpedicao(banco, galpaoDaMissao(banco, m))
+  if (!lugares.length) return area || null
+  if (!area) throw new ErroLogistica(`Bipe a etiqueta da expedição onde deixou a separação (${lugares.join(', ')}).`)
+  const certa = lugares.find((a) => confereEndereco(area, a))
+  if (!certa) throw new ErroLogistica(`ÁREA INCORRETA: "${area}" não é da expedição deste galpão. Use: ${lugares.join(', ')}.`, 409)
+  return certa
 }
 
 /** Começou a conferir e largou: outra pessoa pode assumir, do zero. */
@@ -740,7 +763,7 @@ function acaoDaMissao(banco: Banco, m: MissaoRegistro, acao: string, corpo: Reco
       r.updatedAt = iso
       if (ultima.baixou && r.produtoId && r.origemCodigo) {
         moverSaldo(banco, String(r.produtoId), String(r.origemCodigo), ultima.soma, `Leitura desfeita na separação (ordem nº ${r.numero})`, usuario, String(r.id))
-        r.baixaEndereco = arredQtd(Math.max(0, (Number(r.baixaEndereco) || 0) - ultima.soma))
+        levarParaExpedicao(banco, r, -ultima.soma, usuario)
       }
       eventoRequisicao(r, 'desfazer-leitura', 'em_execucao', usuario, `Leitura de ${ultima.soma} desfeita pelo operador.`)
       m.ultimaSoma = null
@@ -795,7 +818,9 @@ function acaoDaMissao(banco: Banco, m: MissaoRegistro, acao: string, corpo: Reco
         throw new ErroLogistica(`Faltam ${faltando.length} item(ns) para separar: ${faltando.map((r) => r.produtoNome).join(', ')}.`, 409)
       }
       const volumes = lerVolumes(m, corpo.volumes)
-      const area = lerArea(metas, corpo.areaExpedicao)
+      const area = lerArea(banco, m, corpo.areaExpedicao)
+      // A mercadoria separada passa a constar no lugar bipado (a área ou a vaga).
+      if (area && lugaresDaExpedicao(banco).includes(area)) levarParaVaga(banco, itens, area, usuario)
       m.ultimaSoma = null
       for (const r of itens) {
         if (r.status === 'concluida' || r.status === 'falta') continue
@@ -1197,6 +1222,7 @@ export function tratarMissoesSeparacao(
         conferenciasPendentes: lista.filter((x) => x.status === 'concluida' && x.conferencia && ['pendente', 'divergente'].includes(x.conferencia.status) && x.responsavelId !== usuarioId).length,
         meuDia: calcularIndicadores(lista, { de: hoje, ate: hoje }, usuarioId),
         metas: metasParaTela(banco, podeSupervisionar),
+        areasExpedicao: lugaresDaExpedicao(banco, m ? galpaoDaMissao(banco, m) : null),
       },
     }
   }

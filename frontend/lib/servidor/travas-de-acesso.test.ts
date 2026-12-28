@@ -61,6 +61,8 @@ function bancoDeTeste() {
       { id: 'f1', razaoSocial: 'Fornecedor usado', nome: 'Fornecedor usado', cnpj: '99.888.777/0001-66', ativo: true },
       { id: 'f2', razaoSocial: 'Fornecedor livre', nome: 'Fornecedor livre', cnpj: '55.444.333/0001-22', ativo: true },
     ],
+    // Posição cadastrada em Endereços: o picking do produto precisa existir lá.
+    enderecosWms: [{ id: 'e1', codigoCompleto: 'A-01-01-1-01', status: 'ativo' }],
     produtos: [
       { id: 'p1', sku: '000001', nomeVenda: 'Lâmpada', precoVenda: 100, precoCusto: 50, ultimoCustoCompra: 51, ativo: true },
       { id: 'p2', sku: '000002', nomeVenda: 'Sem uso', precoVenda: 10, precoCusto: 5, ativo: true },
@@ -184,8 +186,11 @@ describe('caminho desconhecido (21)', () => {
     expect((await chamar('tudo', 'PATCH', '/clientes/c1/ativo', { ativo: false })).status).toBe(200)
     expect((await chamar('tudo', 'PATCH', '/clientes/c1/aprovacao', {})).status).toBe(200)
     expect((await chamar('tudo', 'PATCH', '/pedidos-compra/pc1/cancelar', { motivo: 'teste' })).status).toBe(200)
-    expect((await chamar('tudo', 'PUT', '/produtos/p1/enderecos-estoque', { enderecosEstoque: [{ endereco: 'A1' }], precoVenda: 1 })).status).toBe(200)
-    expect(achar('produtos', 'p1')).toMatchObject({ enderecosEstoque: [{ endereco: 'A1' }], precoVenda: 100 })
+    expect((await chamar('tudo', 'PUT', '/produtos/p1/enderecos-estoque', { enderecosEstoque: [{ endereco: 'A-01-01-1-01' }], precoVenda: 1 })).status).toBe(200)
+    expect(achar('produtos', 'p1')).toMatchObject({ enderecosEstoque: [{ endereco: 'A-01-01-1-01' }], precoVenda: 100 })
+    // Endereço que não existe em Endereços, ou que já é picking de outro produto, é recusado.
+    expect((await chamar('tudo', 'PUT', '/produtos/p1/enderecos-estoque', { enderecosEstoque: [{ endereco: 'A1' }] })).status).toBe(409)
+    expect((await chamar('tudo', 'PUT', '/produtos/p2/enderecos-estoque', { enderecosEstoque: [{ endereco: 'A-01-01-1-01' }] })).status).toBe(409)
   })
 })
 

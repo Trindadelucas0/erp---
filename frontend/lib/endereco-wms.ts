@@ -1,11 +1,17 @@
 /**
- * Endereçamento WMS: DEPARTAMENTO-RUA-PRÉDIO-NÍVEL-APARTAMENTO (ex.: 14-7-41-0-203).
+ * Endereço do estoque: LOCAL-RUA-PRÉDIO-NÍVEL-POSIÇÃO (ex.: A-07-12-2-03).
  *
- * - Departamento: 2 dígitos (13, 05)
- * - Rua: até 2 dígitos (7, 16)
- * - Prédio: até 2 dígitos (4, 41)
- * - Nível: 1 dígito (0 a 9)
- * - Apartamento: 3 dígitos (203)
+ * - Local: o galpão, 1 ou 2 letras ou números (A, B, G1)
+ * - Rua: 2 dígitos (07)
+ * - Prédio: 2 dígitos (12)
+ * - Nível: 1 dígito (1 = chão)
+ * - Posição: 2 dígitos (03)
+ *
+ * Cada local tem também três áreas prontas, com código próprio: A-REC (recebimento),
+ * A-EXP (expedição, que pode ter vagas: A-EXP-01) e A-AVA (avaria).
+ *
+ * Os nomes internos das partes (`departamento` = local, `apartamento` = posição) são os que
+ * já estão gravados nos dados; na tela aparecem só Local e Posição.
  *
  * Funções puras: usadas pela tela e pela API local (app/api).
  */
@@ -22,36 +28,65 @@ export const PARTES_ENDERECO_WMS: readonly ParteEnderecoWms[] = [
 
 type RegraParte = {
   rotulo: string
-  /** Máximo de dígitos aceitos. */
+  /** Máximo de caracteres aceitos. */
   max: number
-  /** Quantidade fixa (completa com zeros à esquerda). Ausente = sem zeros à esquerda. */
+  /** Completa com zeros à esquerda até este tamanho. Ausente = fica como foi digitado. */
   fixo?: number
+  /** Aceita letras além de números (só o local). */
+  letras?: boolean
   dica: string
 }
 
 export const REGRAS_ENDERECO_WMS: Record<ParteEnderecoWms, RegraParte> = {
-  departamento: { rotulo: 'Departamento', max: 2, fixo: 2, dica: '2 dígitos (ex.: 14)' },
-  rua: { rotulo: 'Rua', max: 2, dica: 'até 2 dígitos (ex.: 7)' },
-  predio: { rotulo: 'Prédio', max: 2, dica: 'até 2 dígitos (ex.: 41)' },
-  nivel: { rotulo: 'Nível', max: 1, dica: '1 dígito (ex.: 0)' },
-  apartamento: { rotulo: 'Apartamento', max: 3, fixo: 3, dica: '3 dígitos (ex.: 203)' },
+  departamento: { rotulo: 'Local', max: 2, letras: true, dica: '1 ou 2 letras ou números (ex.: A)' },
+  rua: { rotulo: 'Rua', max: 2, fixo: 2, dica: '2 dígitos (ex.: 07)' },
+  predio: { rotulo: 'Prédio', max: 2, fixo: 2, dica: '2 dígitos (ex.: 12)' },
+  nivel: { rotulo: 'Nível', max: 1, dica: '1 dígito (1 = chão)' },
+  // Aceita 3 dígitos para as posições que já existiam com número acima de 99.
+  apartamento: { rotulo: 'Posição', max: 3, fixo: 2, dica: '2 dígitos (ex.: 03)' },
 }
 
-export const FORMATO_ENDERECO_WMS = 'DEP-RUA-PRÉDIO-NÍVEL-APTO'
-export const EXEMPLO_ENDERECO_WMS = '14-7-41-0-203'
+export const FORMATO_ENDERECO_WMS = 'LOCAL-RUA-PRÉDIO-NÍVEL-POSIÇÃO'
+export const EXEMPLO_ENDERECO_WMS = 'A-07-12-2-03'
 
-/** Deixa só dígitos, no limite da parte (usar enquanto digita). */
+// ─── Áreas prontas de cada local ─────────────────────────────────────────────
+
+export const AREAS_DO_LOCAL = ['recebimento', 'expedicao', 'avaria'] as const
+export type AreaDoLocal = (typeof AREAS_DO_LOCAL)[number]
+
+/** Sigla da área no código do endereço (sem acento, para a etiqueta e o leitor). */
+export const SIGLA_AREA: Record<AreaDoLocal, string> = { recebimento: 'REC', expedicao: 'EXP', avaria: 'AVA' }
+
+export const ROTULO_AREA: Record<AreaDoLocal, string> = { recebimento: 'Recebimento', expedicao: 'Expedição', avaria: 'Avaria' }
+
+/** Código da área de um local (A-REC) ou de uma vaga da expedição (A-EXP-01). */
+export function codigoDaArea(local: string, area: AreaDoLocal, vaga?: string | null): string {
+  return [local, SIGLA_AREA[area], ...(vaga ? [vaga] : [])].join('-')
+}
+
+/** Número da vaga da expedição com 2 dígitos, ou '' se não for número de 1 a 99. */
+export function normalizarVagaExpedicao(valor: unknown): string {
+  const digitos = String(valor ?? '').trim()
+  if (!/^\d{1,2}$/.test(digitos) || Number(digitos) < 1) return ''
+  return digitos.padStart(2, '0')
+}
+
+// ─── Partes do código ────────────────────────────────────────────────────────
+
+/** Deixa só o que a parte aceita, no limite dela (usar enquanto digita). */
 export function mascaraParteEnderecoWms(parte: ParteEnderecoWms, valor: string): string {
-  return String(valor ?? '').replace(/\D/g, '').slice(0, REGRAS_ENDERECO_WMS[parte].max)
+  const regra = REGRAS_ENDERECO_WMS[parte]
+  const limpo = regra.letras ? String(valor ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '') : String(valor ?? '').replace(/\D/g, '')
+  return limpo.slice(0, regra.max)
 }
 
-/** Forma final da parte: completa zeros (dep/apto) ou tira zeros à esquerda (rua/prédio). */
+/** Forma final da parte: o local como foi digitado (maiúsculo); as outras com os zeros à esquerda. */
 export function normalizarParteEnderecoWms(parte: ParteEnderecoWms, valor: string): string {
-  const digitos = mascaraParteEnderecoWms(parte, valor)
-  if (!digitos) return ''
+  const limpo = mascaraParteEnderecoWms(parte, valor)
+  if (!limpo) return ''
   const regra = REGRAS_ENDERECO_WMS[parte]
-  if (regra.fixo) return digitos.padStart(regra.fixo, '0')
-  return String(Number(digitos))
+  if (regra.letras) return limpo
+  return String(Number(limpo)).padStart(regra.fixo ?? 1, '0')
 }
 
 /** Mensagem de erro da parte, ou '' se estiver válida. */
@@ -59,7 +94,9 @@ export function validarParteEnderecoWms(parte: ParteEnderecoWms, valor: string):
   const regra = REGRAS_ENDERECO_WMS[parte]
   const bruto = String(valor ?? '').trim()
   if (!bruto) return `Informe ${regra.rotulo.toLowerCase()}.`
-  if (!/^\d+$/.test(bruto)) return `${regra.rotulo} aceita só números.`
+  if (regra.letras ? !/^[A-Za-z0-9]+$/.test(bruto) : !/^\d+$/.test(bruto)) {
+    return regra.letras ? `${regra.rotulo} aceita só letras e números.` : `${regra.rotulo} aceita só números.`
+  }
   if (bruto.length > regra.max) return `${regra.rotulo}: ${regra.dica}.`
   return ''
 }
@@ -124,7 +161,7 @@ export function resumirListaWms(valores: string[], max = 6): string {
 export type ErroLinhaCodigoWms = { linha: number; texto: string; erro: string }
 
 /**
- * Lê vários códigos colados, um por linha. Aceita "14-7-41-0-203", "14 7 41 0 203"
+ * Lê vários códigos colados, um por linha. Aceita "A-07-12-2-03", "A 07 12 2 03"
  * ou colunas copiadas de planilha (tab). Devolve códigos válidos e erros por linha.
  */
 export function interpretarCodigosWms(texto: string): {
@@ -143,7 +180,7 @@ export function interpretarCodigosWms(texto: string): {
         erros.push({
           linha: indice + 1,
           texto: linha,
-          erro: `Precisa de 5 partes (dep, rua, prédio, nível, apto); veio ${partes.length}.`,
+          erro: `Precisa de 5 partes (local, rua, prédio, nível, posição); veio ${partes.length}.`,
         })
         return
       }
@@ -157,16 +194,10 @@ export function interpretarCodigosWms(texto: string): {
   return { codigos: [...codigos], erros }
 }
 
-export function montarCodigoEnderecoWms(c: ComponentesEnderecoWms): string | null {
-  const partes = PARTES_ENDERECO_WMS.map((p) => normalizarParteEnderecoWms(p, c[p]))
-  if (partes.some((p) => !p)) return null
-  return partes.join('-')
-}
-
 export function segmentosCodigoEnderecoWms(codigo: string): ComponentesEnderecoWms | null {
   const partes = String(codigo ?? '').trim().split('-')
   if (partes.length !== PARTES_ENDERECO_WMS.length) return null
-  if (partes.some((p) => !/^\d+$/.test(p))) return null
+  if (PARTES_ENDERECO_WMS.some((p, i) => validarParteEnderecoWms(p, partes[i]))) return null
   const [departamento, rua, predio, nivel, apartamento] = partes
   return { departamento, rua, predio, nivel, apartamento }
 }

@@ -30,10 +30,12 @@ import {
 import { atualizarChamadas, ocupadosComChamada } from '@/lib/servidor/chamadas-logistica'
 import { faltaDestino } from '@/lib/servidor/estoque-enderecos'
 import { atividadesDaPessoa, podeContarEntrada } from '@/lib/servidor/funcoes-logistica'
+import { trabalhaNosEnderecos } from '@/lib/servidor/caminho-wms'
 import { ErroLogistica, eventoRequisicao, situacaoDosColaboradores } from '@/lib/servidor/logistica'
 import {
   conferenciaParada,
   devolverMissaoSemRecusa,
+  enderecosDaMissao,
   entraNaChamada,
   entregarMissao,
   manterMissoes,
@@ -116,10 +118,10 @@ function filaDeTrabalho(banco: Banco, agora: Date): Trabalho[] {
 
 /** A pessoa pode pegar este trabalho? (a função do cargo é conferida na ordenação) */
 function podePegar(banco: Banco, pessoaId: string, t: Trabalho, agora: Date): boolean {
-  if (t.missao) return !recusouHaPouco(t.missao, pessoaId, agora)
+  if (t.missao) return !recusouHaPouco(t.missao, pessoaId, agora) && trabalhaNosEnderecos(banco, pessoaId, enderecosDaMissao(banco, t.missao))
   if (t.nota) return (!t.nota.contagemResponsavelId || t.nota.contagemResponsavelId === pessoaId) && podeContarEntrada(banco, pessoaId)
-  // Quem deu a baixa de uma devolução não guarda a mercadoria dela.
-  return t.requisicao?.bloqueadoParaId !== pessoaId
+  // Quem deu a baixa de uma devolução não guarda a mercadoria dela. E cada pessoa só recebe tarefa dos locais dela.
+  return t.requisicao?.bloqueadoParaId !== pessoaId && trabalhaNosEnderecos(banco, pessoaId, [t.requisicao?.origemCodigo ?? t.requisicao?.destinoCodigo])
 }
 
 function candidatosDe(banco: Banco, pessoaId: string, fila: readonly Trabalho[], regras: RegrasConvocacao, agora: Date): Trabalho[] {

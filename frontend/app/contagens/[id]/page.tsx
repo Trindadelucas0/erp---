@@ -72,6 +72,9 @@ type SessaoContagem = {
   entradas: EntradaSessao[]
   itens: ItemSessao[]
   revisoes?: RevisaoSessao[]
+  /** Galpões para escolher onde a mercadoria chegou (vazio quando só há um). */
+  galpoes?: { id: string; nome: string }[]
+  galpaoId?: string | null
 }
 
 function formatarData(iso: string | null): string {
@@ -147,6 +150,7 @@ function ConteudoSessaoContagem() {
   const bipRef = useRef<HTMLInputElement>(null)
 
   const [sessao, setSessao] = useState<SessaoContagem | null>(null)
+  const [galpaoEscolhido, setGalpaoEscolhido] = useState('')
   const [carregando, setCarregando] = useState(true)
   const [acao, setAcao] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
@@ -345,8 +349,16 @@ function ConteudoSessaoContagem() {
     }
   }
 
+  const galpoesDaEntrada = sessao?.galpoes ?? []
+  const galpaoId = galpaoEscolhido || sessao?.galpaoId || ''
+
   function solicitarFinalizar() {
     if (acao || !editavel || !sessao) return
+    if (galpoesDaEntrada.length > 1 && !galpaoId) {
+      setErro('Escolha o galpão onde a mercadoria chegou antes de finalizar.')
+      document.getElementById('contagem-galpao')?.focus()
+      return
+    }
     if (divergentes.length > 0) {
       setConfirmacaoFinalizarDivergencia(true)
       return
@@ -369,6 +381,7 @@ function ConteudoSessaoContagem() {
         sessao: SessaoContagem
       }>(`/contagens/${id}/finalizar`, {
         confirmarDivergencia,
+        galpaoId: galpaoId || undefined,
         observacao: observacao || null,
         versao: versaoRef.current,
         itensQtd: montarItensQtdFlush(),
@@ -526,6 +539,30 @@ function ConteudoSessaoContagem() {
             ) : null}
           </div>
         )}
+
+        {galpoesDaEntrada.length > 1 ? (
+          <div className="max-w-sm space-y-1">
+            <label htmlFor="contagem-galpao" className="text-sm font-medium">
+              Galpão onde a mercadoria chegou
+            </label>
+            <select
+              id="contagem-galpao"
+              name="contagem-galpao"
+              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+              value={galpaoId}
+              disabled={!editavel}
+              onChange={(e) => setGalpaoEscolhido(e.target.value)}
+            >
+              <option value="">Escolha…</option>
+              {galpoesDaEntrada.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.nome}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-muted-foreground">A mercadoria entra no recebimento deste galpão e a guarda é feita nele.</p>
+          </div>
+        ) : null}
 
         <section className="rounded-md border">
           <h2 className="border-b bg-muted/40 px-3 py-2 text-sm font-medium">Entradas</h2>

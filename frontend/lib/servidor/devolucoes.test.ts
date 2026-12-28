@@ -12,17 +12,22 @@ function banco(comAvaria = true): Banco {
         sku: 'CIM',
         estoque: 100,
         enderecosEstoque: [
-          { endereco: 'A-01-01-01-01', tipo: 'picking', minimo: 10, capacidade: 40 },
-          { endereco: 'A-01-05-03-01', tipo: 'pulmao' },
+          // Só o picking fica no cadastro. O pulmão é a outra posição onde o produto tem saldo.
+          { endereco: 'A-01-01-01-01', minimo: 10, maximo: 40 },
         ],
       },
     ],
     enderecosWms: [
       { id: 'e1', codigoCompleto: 'A-01-01-01-01', status: 'ativo' },
       { id: 'e2', codigoCompleto: 'A-01-05-03-01', status: 'ativo' },
-      ...(comAvaria ? [{ id: 'e9', codigoCompleto: 'Z-01-01-01-01', status: 'ativo', tipoEndereco: 'avaria' }] : []),
+      // A avaria é a área pronta do local (sem local cadastrado, não há área).
+      ...(comAvaria ? [{ id: 'e9', localId: 'local-a', area: 'avaria', codigo: 'AVA', codigoCompleto: 'A-AVA', status: 'ativo' }] : []),
     ],
-    saldosEndereco: [{ id: 's1', produtoId: 'p1', endereco: 'A-01-01-01-01', quantidade: 40 }],
+    estruturaWms: comAvaria ? [{ id: 'local-a', nivel: 'departamento', codigo: 'A', nome: 'A', parentId: null, sequencia: 1, status: 'ativo' }] : [],
+    saldosEndereco: [
+      { id: 's1', produtoId: 'p1', endereco: 'A-01-01-01-01', quantidade: 40 },
+      { id: 's2', produtoId: 'p1', endereco: 'A-01-05-03-01', quantidade: 5 },
+    ],
     requisicoes: [],
   } as unknown as Banco
 }
@@ -40,7 +45,7 @@ describe('destino da mercadoria devolvida', () => {
     const b = banco()
     for (const condicao of ['avariada', 'incompleta', 'embalagem_danificada'] as const) {
       const d = destinoDaMercadoriaDevolvida(b, produto(b), 5, condicao)
-      expect([d.endereco, d.regra]).toEqual(['Z-01-01-01-01', 'avaria'])
+      expect([d.endereco, d.regra]).toEqual(['A-AVA', 'avaria'])
     }
   })
 
@@ -120,15 +125,15 @@ describe('qualidade refeita por quem guarda', () => {
     const b = banco()
     const r = ordem({ qualidade: { condicao: 'avariada' } })
     const aviso = reencaminharGuardaDaDevolucao(b, r)
-    expect(r.destinoCodigo).toBe('Z-01-01-01-01')
+    expect(r.destinoCodigo).toBe('A-AVA')
     expect(r.destinoEnderecoId).toBe('e9')
     expect(r.conferidoDestinoEm).toBeNull()
-    expect(aviso).toContain('Z-01-01-01-01')
+    expect(aviso).toContain('A-AVA')
   })
 
   it('estava indo para a avaria e está perfeita: volta para a guarda dirigida', () => {
     const b = banco()
-    const r = ordem({ destinoCodigo: 'Z-01-01-01-01', qualidade: { condicao: 'perfeita' } })
+    const r = ordem({ destinoCodigo: 'A-AVA', qualidade: { condicao: 'perfeita' } })
     reencaminharGuardaDaDevolucao(b, r)
     expect(r.destinoCodigo).toBe('A-01-05-03-01')
   })

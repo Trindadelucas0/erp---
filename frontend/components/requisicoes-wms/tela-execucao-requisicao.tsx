@@ -11,7 +11,7 @@ import {
   podeConcluirExecucao,
   rotuloDoCampoDaEtapa,
   ROTULO_ETAPA_CONFERENCIA,
-  ROTULO_TIPO_OPERACAO,
+  rotuloDaTarefa,
   type EtapaConferencia,
   type RequisicaoWms,
 } from '@/lib/requisicoes-wms'
@@ -100,7 +100,7 @@ export function TelaExecucaoRequisicao({
       <RetornoDaLeitura {...leitura} />
       <div className="rounded-lg border-2 border-border p-4 text-sm">
         <p className="font-medium">
-          {item.tipoOperacao === 'armazenagem' ? 'Guardar' : ROTULO_TIPO_OPERACAO[item.tipoOperacao]}
+          {item.tipoOperacao === 'armazenagem' ? 'Guardar' : rotuloDaTarefa(item)}
           {item.produtoSku ? ` · ${item.produtoSku}` : ''}
           {item.produtoNome ? ` · ${item.produtoNome}` : ''}
         </p>
@@ -109,14 +109,28 @@ export function TelaExecucaoRequisicao({
           {item.qtdDisponivel != null ? ` · Disponível: ${item.qtdDisponivel} UN` : ''}
         </p>
         {item.tipoOperacao === 'armazenagem' ? (
-          <p className="mt-2 break-all text-base font-semibold">
-            Destino: {item.destinoCodigo || '—'}
-          </p>
+          <>
+            <p className="mt-2 break-all text-base font-semibold">Destino: {item.destinoCodigo || '—'}</p>
+            {item.destinoSugeridoCodigo && item.destinoSugeridoCodigo !== item.destinoCodigo ? (
+              <p role="status" className="mt-1 text-sm font-medium text-amber-700">
+                Destino trocado pelo bipe. O sugerido era {item.destinoSugeridoCodigo}.
+              </p>
+            ) : item.destinoCodigo && item.destinoSugerido !== 'avaria' && item.destinoSugerido !== 'expedicao' && !item.conferidoDestinoEm ? (
+              <p className="mt-1 text-xs text-muted-foreground">Vai guardar em outra posição? Bipe a etiqueta dela e o destino muda.</p>
+            ) : null}
+          </>
         ) : (
           <p className="mt-1 break-all text-muted-foreground">
             {(item.origemCodigo || '—') + ' → ' + (item.destinoCodigo || '—')}
           </p>
         )}
+        {item.transferencia ? (
+          <p role="status" className="mt-1 text-sm font-medium">
+            {(item.emTransito ?? 0) > 0
+              ? `Em trânsito: ${item.emTransito} ${item.produtoUnidade ?? 'UN'}. Na chegada, bipe a etiqueta do recebimento (${item.destinoCodigo || '—'}) e conclua.`
+              : 'Depois de conferir a quantidade, a mercadoria fica em trânsito até você bipar o recebimento do outro galpão.'}
+          </p>
+        ) : null}
       </div>
 
       {item.faltaDestino ? (

@@ -55,7 +55,7 @@ function banco(extra: Record<string, unknown> = {}): Banco {
         unidade: 'SC',
         codigoBarras: '7891000000011',
         estoque: 0,
-        enderecosEstoque: [{ endereco: '01-01-01-1-001', tipo: 'picking', minimo: 10, capacidade: 30 }],
+        enderecosEstoque: [{ endereco: '01-01-01-1-001', minimo: 10, maximo: 30 }],
       },
       { id: 'p2', nomeVenda: 'Parafuso', sku: 'PAR', unidade: 'UN', estoque: 50, enderecosEstoque: [] },
     ],
@@ -63,9 +63,10 @@ function banco(extra: Record<string, unknown> = {}): Banco {
     enderecosWms: [
       { id: 'e1', codigoCompleto: '01-01-01-1-001', status: 'ativo' },
       { id: 'e2', codigoCompleto: '01-01-02-1-001', status: 'ativo' },
-      { id: 'e3', codigoCompleto: '01-09-01-1-001', status: 'ativo', tipoEndereco: 'recebimento' },
+      // Recebimento: a área pronta do local 01.
+      { id: 'e3', localId: 'local-01', area: 'recebimento', codigo: 'REC', codigoCompleto: '01-REC', status: 'ativo' },
     ],
-    estruturaWms: [],
+    estruturaWms: [{ id: 'local-01', nivel: 'departamento', codigo: '01', nome: '01', parentId: null, sequencia: 1, status: 'ativo' }],
     saldosEndereco: [],
     requisicoes: [],
     movimentosEstoque: [],
@@ -165,10 +166,10 @@ describe('recebimento de compras', () => {
       ['compra', 200, 'Cimentos & Cia'],
     ])
     // Cimento estava zerado: vai para a área de recebimento e ganha guarda (picking cabe 30, resto em endereço livre).
-    expect((b.saldosEndereco as Registro[]).map((s) => [s.produtoId, s.endereco, s.quantidade])).toEqual([['p1', '01-09-01-1-001', 40]])
+    expect((b.saldosEndereco as Registro[]).map((s) => [s.produtoId, s.endereco, s.quantidade])).toEqual([['p1', '01-REC', 40]])
     expect((b.requisicoes as Registro[]).map((q) => [q.tipoOperacao, q.origemCodigo, q.destinoCodigo, q.quantidade])).toEqual([
-      ['armazenagem', '01-09-01-1-001', '01-01-01-1-001', 30],
-      ['armazenagem', '01-09-01-1-001', '01-01-02-1-001', 10],
+      ['armazenagem', '01-REC', '01-01-01-1-001', 30],
+      ['armazenagem', '01-REC', '01-01-02-1-001', 10],
     ])
     // Parafuso tinha estoque antigo sem endereço: entra, mas fica sem guarda (e avisa).
     expect(r.semGuarda).toEqual(['Parafuso'])
@@ -562,29 +563,35 @@ describe('pedido de compra, contas a pagar e custo', () => {
 })
 
 describe('áreas especiais e caminho', () => {
-  it('saldo em recebimento ou avaria não é separado nem sugerido; avaria não conta como disponível', () => {
+  it('recebimento só é separado em último caso; avaria nunca, e não conta como disponível; nenhuma das duas recebe guarda', () => {
     const b = banco({
       saldosEndereco: [
         { id: 's1', produtoId: 'p1', endereco: '01-01-01-1-001', quantidade: 5 },
-        { id: 's2', produtoId: 'p1', endereco: '01-09-01-1-001', quantidade: 20 },
-        { id: 's3', produtoId: 'p1', endereco: '01-08-01-1-001', quantidade: 3 },
+        { id: 's2', produtoId: 'p1', endereco: '01-REC', quantidade: 20 },
+        { id: 's3', produtoId: 'p1', endereco: '01-AVA', quantidade: 3 },
       ],
     })
-    ;(b.enderecosWms as Registro[]).push({ id: 'e4', codigoCompleto: '01-08-01-1-001', status: 'ativo', tipoEndereco: 'avaria' })
+    ;(b.enderecosWms as Registro[]).push({ id: 'e4', localId: 'local-01', area: 'avaria', codigo: 'AVA', codigoCompleto: '01-AVA', status: 'ativo' })
     ;(b.produtos as Registro[])[0].estoque = 28
-    const partes = alocarSeparacao(b, (b.produtos as Registro[])[0], 8)
-    expect(partes).toEqual([
+    // Primeiro o picking; o que faltar sai do recebimento (ainda não guardado). A avaria fica de fora.
+    expect(alocarSeparacao(b, (b.produtos as Registro[])[0], 8)).toEqual([
       { endereco: '01-01-01-1-001', quantidade: 5, semSaldo: false },
-      { endereco: null, quantidade: 3, semSaldo: true },
+      { endereco: '01-REC', quantidade: 3, semSaldo: false },
+    ])
+    expect(alocarSeparacao(b, (b.produtos as Registro[])[0], 27)).toEqual([
+      { endereco: '01-01-01-1-001', quantidade: 5, semSaldo: false },
+      { endereco: '01-REC', quantidade: 20, semSaldo: false },
+      { endereco: null, quantidade: 2, semSaldo: true },
     ])
     expect(saldosDoProduto(b, 'p1')).toMatchObject({ qtdBloqueada: 3, qtdDisponivel: 25 })
     // A guarda livre do parafuso não cai na área de recebimento nem na de avaria.
     expect(sugerirEnderecoGuarda(b, (b.produtos as Registro[])[1], 5).endereco).toBe('01-01-02-1-001')
   })
 
-  it('guarda livre respeita o limite de peso do endereço', () => {
+  it('a guarda respeita o limite de peso do nível onde a posição fica', () => {
     const b = banco()
-    ;(b.enderecosWms as Registro[])[1].capacidadePesoKg = 100
+    ;(b.enderecosWms as Registro[])[1].nivelId = 'nivel-leve'
+    ;(b.estruturaWms as Registro[]).push({ id: 'nivel-leve', nivel: 'nivel', codigo: '1', parentId: null, sequencia: 1, status: 'ativo', capacidadePesoKg: 100 })
     ;(b.enderecosWms as Registro[]).push({ id: 'e5', codigoCompleto: '01-02-01-1-001', status: 'ativo' })
     const parafuso = { ...(b.produtos as Registro[])[1], pesoKg: 30 }
     expect(sugerirEnderecoGuarda(b, parafuso, 3).endereco).toBe('01-01-02-1-001')

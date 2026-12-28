@@ -57,8 +57,8 @@ function banco(requisicoes: Registro[], extra: Record<string, unknown> = {}): Ba
         estoque: 100,
         embalagensMaster: [{ codigoBarras: 'CX12', quantidade: 12 }],
         enderecosEstoque: [
-          { endereco: 'A-01-01', tipo: 'picking', minimo: 5, capacidade: 20 },
-          { endereco: 'P-01-01', tipo: 'pulmao' },
+          // Só o picking fica no cadastro; o pulmão (P-01-01) é onde o produto tem saldo.
+          { endereco: 'A-01-01', minimo: 5, maximo: 20 },
         ],
       },
       { id: 'pb', sku: 'CAB-1', codigoBarras: '789002', nomeVenda: 'Cabo', unidade: 'M', estoque: 100 },
@@ -247,15 +247,20 @@ describe('Separação — supervisor, lote e conferência', () => {
 
   it('conferência às cegas: outra pessoa confere; divergência segura o pedido até recontar', () => {
     const b = banco([req('r1', 1, { quantidade: 2, endereco: null })], {
-      metasSeparacao: { exigirConferencia: true, areasExpedicao: ['DOCA-1'] },
+      metasSeparacao: { exigirConferencia: true },
+      // A expedição e a vaga vêm de Endereços (área pronta do local).
+      enderecosWms: [
+        { id: 'exp', localId: 'local-a', area: 'expedicao', codigo: 'EXP', codigoCompleto: 'A-EXP', status: 'ativo' },
+        { id: 'vaga', localId: 'local-a', area: 'expedicao', vaga: '01', codigo: 'EXP-01', codigoCompleto: 'A-EXP-01', status: 'ativo' },
+      ],
     })
     vende(b, 2)
     const id = iniciar(b)
     acao(b, id, 'bipar', { valor: '789001', quantidade: 2 }, mais(10))
-    expect(() => acao(b, id, 'concluir', { volumes: 1 }, mais(20))).toThrow(/área de expedição/)
-    expect(() => acao(b, id, 'concluir', { volumes: 1, areaExpedicao: 'DOCA-9' }, mais(20))).toThrow(/ÁREA INCORRETA/)
-    acao(b, id, 'concluir', { volumes: 1, areaExpedicao: 'doca1' }, mais(20))
-    expect(missoesDe(b)[0].areaExpedicao).toBe('DOCA-1')
+    expect(() => acao(b, id, 'concluir', { volumes: 1 }, mais(20))).toThrow(/etiqueta da expedição/)
+    expect(() => acao(b, id, 'concluir', { volumes: 1, areaExpedicao: 'A-REC' }, mais(20))).toThrow(/ÁREA INCORRETA/)
+    acao(b, id, 'concluir', { volumes: 1, areaExpedicao: 'aexp01' }, mais(20))
+    expect(missoesDe(b)[0].areaExpedicao).toBe('A-EXP-01')
     expect((b.pedidosVenda as Registro[])[0].status).toBe('em_separacao')
 
     expect(() => acao(b, id, 'conferencia-iniciar', {}, mais(30))).toThrow(/própria/)
@@ -276,7 +281,7 @@ describe('Separação — supervisor, lote e conferência', () => {
 
   it('quem separou confere só quando é a única pessoa do depósito trabalhando no dia', () => {
     const b = banco([req('r1', 1, { quantidade: 1, endereco: null })], {
-      metasSeparacao: { exigirConferencia: true, areasExpedicao: [] },
+      metasSeparacao: { exigirConferencia: true },
       registrosPonto: [{ id: 'rp1', funcionarioId: 'f1', data: hojeLocal(), batidas: ['08:00'] }],
     })
     const id = iniciar(b)

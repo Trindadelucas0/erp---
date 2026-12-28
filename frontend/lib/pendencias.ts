@@ -58,6 +58,7 @@ export const ROTULO_TIPO_PENDENCIA: Record<string, string> = {
   conferencia_divergente: 'Conferência com divergência',
   entrega_sem_data: 'Entrega paga sem data',
   ajuste_inventario: 'Diferença de inventário',
+  saida_avaria: 'Saída da avaria',
   pedido_compra_atrasado: 'Pedido de compra atrasado',
   recebimento_liberar: 'Nota de compra para liberar',
   nota_servico: 'Nota de serviço para conferir',

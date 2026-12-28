@@ -39,10 +39,10 @@ export function ajustarEstoqueDoProduto(banco: Banco, produtoId: string, corpo: 
   }
   // Baixar o total para menos do que está nos endereços deixaria a separação buscar o que não existe.
   const linha = linhaDoProduto(banco, produto)
-  const comLugar = arredQtd(linha.enderecado + linha.emExpedicao)
+  const comLugar = arredQtd(linha.enderecado + linha.emExpedicao + linha.emTransito)
   if (delta < 0 && comLugar > 0 && novo < comLugar - 1e-9) {
     throw new ErroEndereco(
-      `Há ${nome(comLugar)} deste produto nos endereços${linha.emExpedicao ? ' e na expedição' : ''}, mais que ${nome(novo)}. Acerte antes a quantidade do endereço em Estoque e endereços › Onde está e depois faça este ajuste.`,
+      `Há ${nome(comLugar)} deste produto nos endereços${linha.emExpedicao ? ', na expedição' : ''}${linha.emTransito ? ', em trânsito' : ''}, mais que ${nome(novo)}. Acerte antes a quantidade do endereço em Estoque e endereços › Onde está e depois faça este ajuste.`,
       409
     )
   }

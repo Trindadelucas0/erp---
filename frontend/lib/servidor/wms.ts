@@ -1,19 +1,33 @@
 /**
- * Estrutura WMS na API local: Departamento → Rua → Prédio → Nível → Apartamento.
+ * Endereços do estoque na API local: Local → Rua → Prédio → Nível → Posição.
  * Coleções no db.json:
- *   estruturaWms: nós da árvore (departamento, rua, predio, nivel)
- *   enderecosWms: apartamentos (folhas), com o código completo DEP-RUA-PRÉDIO-NÍVEL-APTO
+ *   estruturaWms: nós da árvore (local, rua, prédio, nível). O local é gravado como
+ *                 `departamento` e a posição como `apartamento` (nomes que já estavam nos dados).
+ *   enderecosWms: posições (folhas), com o código completo LOCAL-RUA-PRÉDIO-NÍVEL-POSIÇÃO, e as
+ *                 áreas de cada local (recebimento, expedição com as vagas, e avaria), que têm
+ *                 `area` e `localId` no lugar de `nivelId`.
+ *
+ * Situação: `ativo` (em uso) ou `bloqueado`. Bloquear um nó bloqueia tudo abaixo dele
+ * (ver enderecosForaDeUso em caminho-wms.ts).
  */
 import {
+  AREAS_DO_LOCAL,
+  codigoDaArea,
   interpretarCodigosWms,
   interpretarListaWms,
   normalizarParteEnderecoWms,
+  normalizarVagaExpedicao,
   REGRAS_ENDERECO_WMS,
+  ROTULO_AREA,
+  SIGLA_AREA,
   validarParteEnderecoWms,
+  type AreaDoLocal,
   type ParteEnderecoWms,
 } from '@/lib/endereco-wms'
 import { alterarBanco, colecao, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
-import { TIPOS_ENDERECO, tipoEnderecoValido } from '@/lib/servidor/caminho-wms'
+import { areaDoRegistro, enderecosForaDeUso, locaisWms } from '@/lib/servidor/caminho-wms'
+import { atividadesDaPessoa } from '@/lib/servidor/funcoes-logistica'
+import { normalizarCodigo } from '@/lib/logistica'
 import { acompanharEnderecosRenomeados, limparSaldosZerados, usoDoEndereco } from '@/lib/servidor/enderecos-em-uso'
 import { numeroRecebido } from '@/lib/numero-brasileiro'
 
@@ -67,24 +81,66 @@ function codigoValido(parte: ParteEnderecoWms, valor: unknown): string {
 
 function statusValido(valor: unknown): string {
   const s = String(valor ?? 'ativo')
-  return ['ativo', 'bloqueado', 'inativo'].includes(s) ? s : 'ativo'
+  if (!['ativo', 'bloqueado'].includes(s)) throw new ErroWms('Situação inválida: use em uso ou bloqueada.')
+  return s
 }
 
-/**
- * Atributos do endereço: tipo (armazenagem ou área especial), zona e limite de peso.
- * Só mexe no que veio no corpo (trocar o status não apaga os atributos).
- */
-function aplicarAtributos(ap: Registro, corpo: Record<string, unknown>) {
-  if (corpo.tipoEndereco !== undefined) {
-    if (!(TIPOS_ENDERECO as readonly string[]).includes(String(corpo.tipoEndereco))) throw new ErroWms('Tipo de endereço inválido.')
-    ap.tipoEndereco = tipoEnderecoValido(corpo.tipoEndereco)
+/** Limite de peso (kg) de cada posição do nível; vazio ou zero = sem limite. */
+function pesoValido(valor: unknown): number | null {
+  const peso = String(valor ?? '').trim() === '' ? 0 : numeroRecebido(valor)
+  if (!Number.isFinite(peso) || peso < 0) throw new ErroWms('Limite de peso: informe um número em kg (ou deixe vazio).')
+  return peso || null
+}
+
+// ─── Áreas do local (recebimento, expedição e avaria) ────────────────────────
+
+function areasDoLocal(banco: Banco, localId: unknown): Registro[] {
+  return aps(banco).filter((a) => a.localId === localId && areaDoRegistro(a))
+}
+
+/** Cria as áreas que faltam no local (as três, sem vaga). Local que usa as de outro não ganha. */
+export function garantirAreasDoLocal(banco: Banco, local: Registro) {
+  if (local.usaAreasDe) return
+  const atuais = areasDoLocal(banco, local.id)
+  for (const area of AREAS_DO_LOCAL) {
+    if (atuais.some((a) => a.area === area && !a.vaga)) continue
+    aps(banco).push({
+      id: novoId(),
+      localId: local.id,
+      area,
+      codigo: SIGLA_AREA[area],
+      status: 'ativo',
+      codigoCompleto: codigoDaArea(String(local.codigo), area),
+    })
   }
-  if (corpo.zona !== undefined) ap.zona = String(corpo.zona ?? '').trim().slice(0, 40) || null
-  if (corpo.capacidadePesoKg !== undefined) {
-    const peso = String(corpo.capacidadePesoKg ?? '').trim() === '' ? 0 : numeroRecebido(corpo.capacidadePesoKg)
-    if (!Number.isFinite(peso) || peso < 0) throw new ErroWms('Limite de peso: informe um número em kg (ou deixe vazio).')
-    ap.capacidadePesoKg = peso || null
+}
+
+/** Tira as áreas do local (ele vai usar as de outro, ou está sendo excluído). Recusa se alguma está em uso. */
+function removerAreasDoLocal(banco: Banco, local: Registro, motivo: string) {
+  const areas = areasDoLocal(banco, local.id)
+  const usos = areas.map((a) => usoDoEndereco(banco, a)).filter(Boolean)
+  if (usos.length) throw new ErroWms(`${motivo}: ${usos.slice(0, 3).join('; ')}. Esvazie as áreas antes.`, 409)
+  limparSaldosZerados(banco, areas)
+  const ids = new Set(areas.map((a) => a.id))
+  banco.enderecosWms = aps(banco).filter((a) => !ids.has(a.id))
+}
+
+/** Define de quem são as áreas do local: próprias (vazio) ou as de um local vizinho. */
+function definirAreasDoLocal(banco: Banco, local: Registro, usaAreasDe: unknown) {
+  const alvoId = String(usaAreasDe ?? '').trim() || null
+  if ((local.usaAreasDe ?? null) === alvoId) return
+  if (alvoId) {
+    const alvo = nos(banco).find((n) => n.id === alvoId && n.nivel === 'departamento')
+    if (!alvo || alvo.id === local.id) throw new ErroWms('Escolha outro local para compartilhar as áreas.')
+    if (alvo.usaAreasDe) throw new ErroWms(`O local ${alvo.codigo} já usa as áreas de outro. Escolha um local que tenha as próprias áreas.`)
+    const dependente = nos(banco).find((n) => n.usaAreasDe === local.id)
+    if (dependente) throw new ErroWms(`O local ${dependente.codigo} usa as áreas deste. Mude isso nele antes.`, 409)
+    removerAreasDoLocal(banco, local, `Não dá para passar a usar as áreas do local ${alvo.codigo}`)
+    local.usaAreasDe = alvo.id
+    return
   }
+  local.usaAreasDe = null
+  garantirAreasDoLocal(banco, local)
 }
 
 /** Códigos de departamento → nível do nó informado. */
@@ -98,12 +154,23 @@ function cadeiaCodigos(banco: Banco, noId: string): Partial<Record<Nivel, string
   return resultado
 }
 
-/** Recalcula código completo e partes de todos os apartamentos (após mudar a árvore). */
-function recalcularApartamentos(banco: Banco) {
+/**
+ * Recalcula o código completo de todas as posições e áreas (após mudar a árvore). Quem guardava
+ * o código antigo (produtos, saldos, requisições) acompanha.
+ */
+export function recalcularApartamentos(banco: Banco) {
   const renomeados = new Map<string, string>()
   for (const ap of aps(banco)) {
-    const c = cadeiaCodigos(banco, String(ap.nivelId))
     const anterior = typeof ap.codigoCompleto === 'string' ? ap.codigoCompleto : ''
+    const area = areaDoRegistro(ap)
+    if (area) {
+      const local = nos(banco).find((n) => n.id === ap.localId)
+      const codigoCompleto = codigoDaArea(String(local?.codigo ?? ''), area, ap.vaga ? String(ap.vaga) : null)
+      if (anterior && anterior !== codigoCompleto) renomeados.set(anterior, codigoCompleto)
+      ap.codigoCompleto = codigoCompleto
+      continue
+    }
+    const c = cadeiaCodigos(banco, String(ap.nivelId))
     const codigoCompleto = [c.departamento, c.rua, c.predio, c.nivel, ap.codigo].join('-')
     if (anterior && anterior !== codigoCompleto) renomeados.set(anterior, codigoCompleto)
     Object.assign(ap, {
@@ -118,17 +185,16 @@ function recalcularApartamentos(banco: Banco) {
   acompanharEnderecosRenomeados(banco, renomeados)
 }
 
-/** Produtos guardam o código completo: acompanha quando o endereço é renomeado ou movido. */
+/** O picking do produto guarda o código completo: acompanha quando o endereço é renomeado ou movido. */
 function atualizarEnderecosDosProdutos(banco: Banco, renomeados: Map<string, string>) {
   if (!renomeados.size) return
+  const mapa = new Map([...renomeados].map(([de, para]) => [normalizarCodigo(de), para]))
   for (const produto of colecao(banco, 'produtos')) {
     const enderecos = produto.enderecosEstoque as Record<string, unknown>[] | undefined
     if (!Array.isArray(enderecos)) continue
     for (const e of enderecos) {
-      for (const campo of ['endereco', 'codigoCompleto']) {
-        const novo = typeof e[campo] === 'string' ? renomeados.get(e[campo] as string) : undefined
-        if (novo) e[campo] = novo
-      }
+      const novo = e.endereco ? mapa.get(normalizarCodigo(e.endereco)) : undefined
+      if (novo) e.endereco = novo
     }
   }
 }
@@ -157,22 +223,34 @@ function garantirNo(banco: Banco, nivel: Nivel, codigo: string, parentId: string
     parentId,
     sequencia: proximaSequencia(irmaos),
     status: 'ativo',
-    ativo: true,
   }
   nos(banco).push(no)
+  if (nivel === 'departamento') garantirAreasDoLocal(banco, no)
   return { no, criado: true }
+}
+
+/** Posição ou área com a marca de bloqueio herdado de cima (o cadastro dela pode estar "em uso"). */
+function paraTela(a: Registro, foraDeUso: Set<string>) {
+  return { ...a, bloqueadoPorCima: a.status !== 'bloqueado' && foraDeUso.has(normalizarCodigo(a.codigoCompleto)) }
 }
 
 function montarArvore(banco: Banco) {
   const todosAps = aps(banco)
-  const montar = (parentId: string | null): Record<string, unknown>[] =>
+  const foraDeUso = enderecosForaDeUso(banco)
+  const montar = (parentId: string | null, bloqueadoPorCima: boolean): Record<string, unknown>[] =>
     ordenar(nos(banco).filter((n) => (n.parentId ?? null) === parentId)).map((n) => {
-      const filhos = montar(n.id)
+      const filhos = montar(n.id, bloqueadoPorCima || n.status === 'bloqueado')
       const qtdAqui = n.nivel === 'nivel' ? todosAps.filter((a) => a.nivelId === n.id).length : 0
       const qtdFilhos = filhos.reduce((s, f) => s + (Number(f.qtdApartamentos) || 0), 0)
-      return { ...n, ativo: n.status !== 'inativo', filhos, qtdApartamentos: qtdAqui + qtdFilhos }
+      const areas =
+        n.nivel === 'departamento'
+          ? areasDoLocal(banco, n.id)
+              .sort((a, b) => String(a.codigoCompleto).localeCompare(String(b.codigoCompleto)))
+              .map((a) => paraTela(a, foraDeUso))
+          : undefined
+      return { ...n, bloqueadoPorCima, filhos, areas, qtdApartamentos: qtdAqui + qtdFilhos }
     })
-  return montar(null)
+  return montar(null, false)
 }
 
 // ─── Cadastro em lote (listas/faixas ou códigos colados) ─────────────────────
@@ -205,7 +283,7 @@ function planejar(banco: Banco, corpo: Record<string, unknown>): PlanoGeracao {
   let nomeDepartamento: string | undefined
   if (corpo.departamentoId) {
     const no = nos(banco).find((n) => n.id === corpo.departamentoId && n.nivel === 'departamento')
-    if (!no) throw new ErroWms('Departamento não encontrado.', 404)
+    if (!no) throw new ErroWms('Local não encontrado.', 404)
     departamento = String(no.codigo)
   } else {
     departamento = codigoValido('departamento', corpo.departamentoCodigo)
@@ -278,13 +356,39 @@ function gerar(banco: Banco, plano: PlanoGeracao) {
       nivelId: noNivel.id,
       codigo,
       status: 'ativo',
-      ativo: true,
       sequencia: proximaSequencia(irmaos),
     })
     criados++
   }
   recalcularApartamentos(banco)
   return { criados, pulados, idsParaExpandir: [...expandir], nivelIds: [...nivelIds] }
+}
+
+// ─── Vagas da expedição ──────────────────────────────────────────────────────
+
+/** Vaga da expedição do local (A-EXP-01): onde a separação pronta espera para sair. */
+function criarVagaDaExpedicao(banco: Banco, corpo: Record<string, unknown>): Registro {
+  const local = nos(banco).find((n) => n.id === corpo.localId && n.nivel === 'departamento')
+  if (!local) throw new ErroWms('Local não encontrado.', 404)
+  if (local.usaAreasDe) throw new ErroWms(`O local ${local.codigo} usa a expedição de outro local. Crie a vaga lá.`)
+  const vaga = normalizarVagaExpedicao(corpo.vaga)
+  if (!vaga) throw new ErroWms('Vaga: informe um número de 1 a 99.')
+  const area: AreaDoLocal = 'expedicao'
+  if (aps(banco).some((a) => a.localId === local.id && a.area === area && a.vaga === vaga)) {
+    throw new ErroWms(`A vaga ${vaga} já existe na expedição do local ${local.codigo}.`, 409)
+  }
+  const nova: Registro = {
+    id: novoId(),
+    localId: local.id,
+    area,
+    vaga,
+    nome: String(corpo.nome ?? '').trim().slice(0, 40) || null,
+    codigo: `${SIGLA_AREA[area]}-${vaga}`,
+    status: 'ativo',
+    codigoCompleto: codigoDaArea(String(local.codigo), area, vaga),
+  }
+  aps(banco).push(nova)
+  return nova
 }
 
 // ─── Mover (arrastar) ────────────────────────────────────────────────────────
@@ -298,6 +402,20 @@ function reposicionar(irmaos: Registro[], item: Registro, alvo: Registro, posica
   })
 }
 
+/** Quem trabalha no depósito (a função do cargo tem atividade da logística) e os locais de cada um. */
+function pessoasELocais(banco: Banco) {
+  const locais = locaisWms(banco).map((l) => ({ id: String(l.id), codigo: String(l.codigo), nome: String(l.nome ?? l.codigo) }))
+  const pessoas = colecao(banco, 'funcionarios')
+    .filter((f) => f.ativo !== false && atividadesDaPessoa(banco, String(f.id)).length > 0)
+    .map((f) => ({
+      id: String(f.id),
+      nome: String(f.nome ?? ''),
+      locais: (Array.isArray(f.locaisDeTrabalho) ? (f.locaisDeTrabalho as unknown[]).map(String) : []).filter((id) => locais.some((l) => l.id === id)),
+    }))
+    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+  return { locais, pessoas }
+}
+
 // ─── Entrada ─────────────────────────────────────────────────────────────────
 
 export async function tratarWms(
@@ -309,6 +427,29 @@ export async function tratarWms(
   const [recurso, id, acao] = segmentos
 
   if (recurso === 'estrutura-wms') {
+    // Separadores por local: em que locais cada pessoa do depósito trabalha (vazio = todos).
+    if (id === 'pessoas') {
+      if (metodo === 'GET') {
+        const banco = await lerBanco()
+        return { corpo: pessoasELocais(banco) }
+      }
+      if (metodo === 'PUT' && acao) {
+        const resultado = await alterarBanco((banco) => {
+          const pessoa = colecao(banco, 'funcionarios').find((f) => f.id === acao)
+          if (!pessoa) throw new ErroWms('Pessoa não encontrada.', 404)
+          if (!Array.isArray(corpo.locais)) throw new ErroWms('Informe os locais em que a pessoa trabalha.')
+          const validos = locaisWms(banco).map((l) => String(l.id))
+          const marcados = [...new Set((corpo.locais as unknown[]).map(String))]
+          const estranho = marcados.find((l) => !validos.includes(l))
+          if (estranho) throw new ErroWms('Um dos locais marcados não existe mais em Endereços. Atualize a tela e marque de novo.', 409)
+          // Todos marcados é o mesmo que nenhum: a pessoa trabalha em qualquer local, inclusive nos que forem criados depois.
+          pessoa.locaisDeTrabalho = marcados.length === validos.length ? [] : marcados
+          return pessoasELocais(banco)
+        })
+        return { corpo: resultado }
+      }
+      throw new ErroWms('Ação não suportada.', 405)
+    }
     if (metodo === 'GET' && !id) {
       const banco = await lerBanco()
       return { corpo: { arvore: montarArvore(banco) } }
@@ -326,7 +467,7 @@ export async function tratarWms(
         const pai = corpo.parentId ? nos(banco).find((n) => n.id === corpo.parentId) : null
         if (corpo.parentId && !pai) throw new ErroWms('Item pai não encontrado.', 404)
         const nivel = pai ? FILHO[pai.nivel as Nivel] : 'departamento'
-        if (!nivel || nivel === 'apartamento') throw new ErroWms('Abaixo do nível vão apartamentos.')
+        if (!nivel || nivel === 'apartamento') throw new ErroWms('Abaixo do nível vão posições.')
         const codigo = codigoValido(nivel, corpo.codigo)
         const parentId = pai?.id ?? null
         if (nos(banco).some((n) => (n.parentId ?? null) === parentId && n.codigo === codigo)) {
@@ -334,7 +475,8 @@ export async function tratarWms(
         }
         const { no: novo } = garantirNo(banco, nivel, codigo, parentId, String(corpo.nome ?? ''))
         novo.status = statusValido(corpo.status)
-        novo.ativo = novo.status !== 'inativo'
+        if (nivel === 'departamento' && corpo.usaAreasDe) definirAreasDoLocal(banco, novo, corpo.usaAreasDe)
+        if (nivel === 'nivel' && corpo.capacidadePesoKg !== undefined) novo.capacidadePesoKg = pesoValido(corpo.capacidadePesoKg)
         return novo
       })
       return { corpo: { item: no, ...no }, status: 201 }
@@ -374,10 +516,9 @@ export async function tratarWms(
         }
         no.codigo = codigo
         if (corpo.nome !== undefined) no.nome = String(corpo.nome).trim() || codigo
-        if (corpo.status !== undefined) {
-          no.status = statusValido(corpo.status)
-          no.ativo = no.status !== 'inativo'
-        }
+        if (corpo.status !== undefined) no.status = statusValido(corpo.status)
+        if (no.nivel === 'departamento' && corpo.usaAreasDe !== undefined) definirAreasDoLocal(banco, no, corpo.usaAreasDe)
+        if (no.nivel === 'nivel' && corpo.capacidadePesoKg !== undefined) no.capacidadePesoKg = pesoValido(corpo.capacidadePesoKg)
         recalcularApartamentos(banco)
         return no
       })
@@ -385,16 +526,20 @@ export async function tratarWms(
     }
     if (id && metodo === 'DELETE') {
       await alterarBanco((banco) => {
-        if (!nos(banco).some((n) => n.id === id)) throw new ErroWms('Item não encontrado.', 404)
+        const no = nos(banco).find((n) => n.id === id)
+        if (!no) throw new ErroWms('Item não encontrado.', 404)
+        const dependente = nos(banco).find((n) => n.usaAreasDe === no.id)
+        if (dependente) throw new ErroWms(`Não dá para excluir: o local ${dependente.codigo} usa as áreas deste. Mude isso nele antes.`, 409)
         const ids = idsDescendentes(banco, id)
-        const apsAbaixo = aps(banco).filter((a) => ids.includes(String(a.nivelId)))
+        // As áreas do local saem junto com ele.
+        const apsAbaixo = aps(banco).filter((a) => ids.includes(String(a.nivelId)) || a.localId === no.id)
         const usos = apsAbaixo.map((a) => usoDoEndereco(banco, a)).filter(Boolean)
         if (usos.length) {
           throw new ErroWms(`Não dá para excluir: ${usos.slice(0, 3).join('; ')}${usos.length > 3 ? ` e mais ${usos.length - 3} endereço(s)` : ''}. Realoque antes de excluir.`, 409)
         }
         limparSaldosZerados(banco, apsAbaixo)
         banco.estruturaWms = nos(banco).filter((n) => !ids.includes(n.id))
-        banco.enderecosWms = aps(banco).filter((a) => !ids.includes(String(a.nivelId)))
+        banco.enderecosWms = aps(banco).filter((a) => !apsAbaixo.includes(a))
       })
       return { corpo: { ok: true } }
     }
@@ -405,9 +550,11 @@ export async function tratarWms(
     if (metodo === 'GET' && !id) {
       const banco = await lerBanco()
       let lista = aps(banco)
+      // Picking e guarda escolhem só posição: as áreas ficam fora da busca.
+      if (params.get('somentePosicoes') === '1') lista = lista.filter((a) => !areaDoRegistro(a))
       const nivelId = params.get('nivelId')
       if (nivelId) lista = ordenar(lista.filter((a) => a.nivelId === nivelId))
-      const termo = (params.get('q') ?? '').trim()
+      const termo = (params.get('q') ?? '').trim().toUpperCase()
       if (termo) {
         const partes = termo.split(/[\s-]+/).filter(Boolean)
         lista = lista.filter((a) => {
@@ -421,7 +568,8 @@ export async function tratarWms(
       }
       const take = Number(params.get('take') ?? 0)
       if (take > 0) lista = lista.slice(0, take)
-      return { corpo: { enderecos: lista.map((a) => ({ ...a, ativo: a.status !== 'inativo' })), total: lista.length } }
+      const foraDeUso = enderecosForaDeUso(banco)
+      return { corpo: { enderecos: lista.map((a) => paraTela(a, foraDeUso)), total: lista.length } }
     }
     if (metodo === 'GET' && id) {
       const banco = await lerBanco()
@@ -431,11 +579,12 @@ export async function tratarWms(
     }
     if (metodo === 'POST' && !id) {
       const ap = await alterarBanco((banco) => {
+        if (corpo.localId) return criarVagaDaExpedicao(banco, corpo)
         const nivel = nos(banco).find((n) => n.id === corpo.nivelId && n.nivel === 'nivel')
-        if (!nivel) throw new ErroWms('Escolha um nível para o apartamento.', 404)
+        if (!nivel) throw new ErroWms('Escolha um nível para a posição.', 404)
         const codigo = codigoValido('apartamento', corpo.codigo)
         const irmaos = aps(banco).filter((a) => a.nivelId === nivel.id)
-        if (irmaos.some((a) => a.codigo === codigo)) throw new ErroWms(`O apartamento ${codigo} já existe neste nível.`, 409)
+        if (irmaos.some((a) => a.codigo === codigo)) throw new ErroWms(`A posição ${codigo} já existe neste nível.`, 409)
         const novo: Registro = {
           id: novoId(),
           nivelId: nivel.id,
@@ -443,8 +592,6 @@ export async function tratarWms(
           status: statusValido(corpo.status),
           sequencia: proximaSequencia(irmaos),
         }
-        novo.ativo = novo.status !== 'inativo'
-        aplicarAtributos(novo, corpo)
         aps(banco).push(novo)
         recalcularApartamentos(banco)
         return novo
@@ -455,9 +602,10 @@ export async function tratarWms(
       await alterarBanco((banco) => {
         const ap = aps(banco).find((a) => a.id === id)
         const alvo = aps(banco).find((a) => a.id === corpo.alvoId)
-        if (!ap || !alvo) throw new ErroWms('Apartamento não encontrado.', 404)
+        if (!ap || !alvo) throw new ErroWms('Posição não encontrada.', 404)
+        if (areaDoRegistro(ap) || areaDoRegistro(alvo)) throw new ErroWms('As áreas do local não mudam de lugar.')
         if (aps(banco).some((a) => a.id !== ap.id && a.nivelId === alvo.nivelId && a.codigo === ap.codigo)) {
-          throw new ErroWms(`O apartamento ${ap.codigo} já existe no destino.`, 409)
+          throw new ErroWms(`A posição ${ap.codigo} já existe no destino.`, 409)
         }
         ap.nivelId = alvo.nivelId
         reposicionar(aps(banco).filter((a) => a.nivelId === alvo.nivelId), ap, alvo, String(corpo.posicao))
@@ -469,16 +617,17 @@ export async function tratarWms(
       const ap = await alterarBanco((banco) => {
         const ap = aps(banco).find((a) => a.id === id)
         if (!ap) throw new ErroWms('Endereço não encontrado.', 404)
+        if (corpo.status !== undefined) ap.status = statusValido(corpo.status)
+        // Área: o código vem do local. Só a situação e o nome da vaga mudam.
+        if (areaDoRegistro(ap)) {
+          if (ap.vaga && corpo.nome !== undefined) ap.nome = String(corpo.nome ?? '').trim().slice(0, 40) || null
+          return ap
+        }
         const codigo = codigoValido('apartamento', corpo.codigo ?? ap.codigo)
         if (aps(banco).some((a) => a.id !== ap.id && a.nivelId === ap.nivelId && a.codigo === codigo)) {
-          throw new ErroWms(`O apartamento ${codigo} já existe neste nível.`, 409)
+          throw new ErroWms(`A posição ${codigo} já existe neste nível.`, 409)
         }
         ap.codigo = codigo
-        if (corpo.status !== undefined) {
-          ap.status = statusValido(corpo.status)
-          ap.ativo = ap.status !== 'inativo'
-        }
-        aplicarAtributos(ap, corpo)
         recalcularApartamentos(banco)
         return ap
       })
@@ -488,6 +637,8 @@ export async function tratarWms(
       await alterarBanco((banco) => {
         const ap = aps(banco).find((a) => a.id === id)
         if (!ap) throw new ErroWms('Endereço não encontrado.', 404)
+        const area = areaDoRegistro(ap)
+        if (area && !ap.vaga) throw new ErroWms(`A área de ${ROTULO_AREA[area].toLowerCase()} faz parte do local e não é excluída. Para não usá-la, bloqueie.`, 409)
         const uso = usoDoEndereco(banco, ap)
         if (uso) throw new ErroWms(`Não dá para excluir: ${uso}. Realoque antes de excluir.`, 409)
         limparSaldosZerados(banco, [ap])

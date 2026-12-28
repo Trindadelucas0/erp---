@@ -31,6 +31,7 @@ import { paginasPermitidas } from '@/lib/perfil-design-cliente'
 import { normalizarTelaInicial } from '@/lib/tela-inicial'
 import { avisoQuantidadeForaDoMultiplo, faltaEnderecoDeEntrega, entregaSemFrete, exigeObservacaoInterna, faltaObservacaoInterna, tipoEntregaDoItem } from '@/lib/orcamento-layout'
 import { ehPedidoDividido } from '@/lib/pedido-dividido'
+import { nomeDoGalpao } from '@/lib/servidor/caminho-wms'
 import { formaDoTitulo } from '@/lib/contas-a-receber'
 import { acharPedidoDaLogistica, dividirPedido, espelharNasPartes, nomeDoPedido, partesDoPedido, pedidoPaiDe, pedidosDaLogistica, renovarPrazoDeRetirada, tiposDoOrcamento } from '@/lib/servidor/partes-pedido'
 import { montarDocumentoOrcamento, telefonesParaEnvio } from '@/lib/servidor/orcamento-documento'
@@ -49,6 +50,7 @@ import {
   validarParametrosVendas,
 } from '@/lib/entrega-agendada'
 import { ErroWms, tratarWms } from '@/lib/servidor/wms'
+import { garantirMigracaoEnderecos } from '@/lib/servidor/migracao-enderecos'
 import { tratarPessoas } from '@/lib/servidor/pessoas'
 import { tratarPontoRep, tratarTerminalPonto } from '@/lib/servidor/ponto-rep'
 import { tratarCelularesPonto, tratarPontoCelular } from '@/lib/servidor/ponto-celular'
@@ -109,7 +111,7 @@ import { gravarPresenca, lerAparelho, listarColetores, marcarColetorVisto, prese
 import { versaoPublicadaDoColetor } from '@/lib/servidor/versao-coletor'
 import { CHAVES_DA_LOGISTICA } from '@/lib/menu-grupos'
 import { ErroFuncaoLogistica, tratarFuncoesLogistica } from '@/lib/servidor/funcoes-logistica'
-import { ErroEndereco, tratarEstoqueEnderecos } from '@/lib/servidor/estoque-enderecos'
+import { definirGalpaoDosItens, ErroEndereco, prepararPickingsDoProduto, tratarEstoqueEnderecos } from '@/lib/servidor/estoque-enderecos'
 import { ajustarEstoqueDoProduto } from '@/lib/servidor/ajuste-estoque'
 import { ErroRecebimentoCompra } from '@/lib/servidor/recebimento-compras'
 import { combinadoValido, conferirCombinado } from '@/lib/vendas/combinado-pagamento'
@@ -702,7 +704,11 @@ function gerarPedidoVenda(banco: Banco, orcamento: Registro) {
     createdAt: new Date().toISOString(),
   }
   pedidos.push(pedido)
-  if (variosTipos) dividirPedido(banco, pedido, { hoje: hojeIso(), diasRetirada: normalizarParametrosVendas(banco.parametrosVendas).diasRetirada })
+  // Com mais de um galpão, cada item sai do galpão onde está: itens de galpões diferentes viram partes.
+  const variosGalpoes = definirGalpaoDosItens(banco, pedido, (item) => produtoDoItem(banco, item)).length > 1
+  if (variosTipos || variosGalpoes) {
+    dividirPedido(banco, pedido, { hoje: hojeIso(), diasRetirada: normalizarParametrosVendas(banco.parametrosVendas).diasRetirada, nomeDoGalpao: (id) => nomeDoGalpao(banco, id) })
+  }
   return { id: pedido.id, numero: pedido.numero }
 }
 
@@ -2323,7 +2329,7 @@ async function rotaEspecial(
       if (!pedido) {
         const dividido = colecao(banco, 'pedidosVenda').find((p) => p.id === segmentos[1])
         return dividido
-          ? { erro: `O pedido nº ${dividido.numero} tem mais de um tipo de entrega: registre a saída de cada parte (No ato, A retirar, Entregar…) separadamente.`, status: 409 }
+          ? { erro: `O pedido nº ${dividido.numero} sai em partes: registre a saída de cada parte separadamente.`, status: 409 }
           : { erro: 'Pedido de venda não encontrado.', status: 404 }
       }
       const r = registrarSaida(banco, pedido, usuario, corpo)
@@ -2339,7 +2345,7 @@ async function rotaEspecial(
       const doPedido = colecao(banco, 'pedidosVenda').find((p) => p.id === segmentos[1])
       // No pedido com mais de um tipo de entrega, o prazo de retirada é da parte "A retirar".
       const pedido = doPedido && ehPedidoDividido(doPedido)
-        ? partesDoPedido(banco, doPedido).find((p) => p.prazoEntrega === 'a_retirar') ?? doPedido
+        ? partesDoPedido(banco, doPedido).find((p) => p.prazoEntrega === 'a_retirar' && retiradaVencida(p, hojeIso())) ?? partesDoPedido(banco, doPedido).find((p) => p.prazoEntrega === 'a_retirar') ?? doPedido
         : doPedido ?? acharPedidoDaLogistica(banco, segmentos[1])
       if (!pedido) return { erro: 'Pedido de venda não encontrado.', status: 404 }
       if (pedido.devolvidoPorPrazo) {
@@ -2694,7 +2700,7 @@ async function crud(
       const conferirCliente = vigiarCliente(banco, corpo)
       const itens = colecao(banco, recurso.colecao)
       // Produto: código único; sem código na tela, o sistema dá o próximo.
-      if (recurso.colecao === 'produtos') recusadoNaCriacao = prepararCodigoNovo(banco, corpo)
+      if (recurso.colecao === 'produtos') recusadoNaCriacao = prepararCodigoNovo(banco, corpo) || prepararPickingsDoProduto(banco, undefined, corpo)
       if (recusadoNaCriacao) return null
       const agora = new Date().toISOString()
       if (ehColecaoDePessoa(recurso.colecao)) prepararContatoEEndereco(banco, recurso.colecao, undefined, corpo)
@@ -2828,6 +2834,8 @@ async function crud(
     if (!item) return null
     travadoNaEdicao = travaDeFluxo(item, banco) || (acao ? '' : conferirDocumentoRepetido(banco, item))
     if (!travadoNaEdicao && recurso.colecao === 'produtos' && !acao && 'sku' in corpo) travadoNaEdicao = prepararTrocaDeCodigo(banco, item, corpo)
+    // Picking do produto: vale tanto pela edição inteira quanto pelo botão Salvar neste produto.
+    if (!travadoNaEdicao && recurso.colecao === 'produtos' && (!acao || acao === 'enderecos-estoque')) travadoNaEdicao = prepararPickingsDoProduto(banco, item, corpo)
     if (travadoNaEdicao) return null
     const liquidoAntes = ehTitulo ? liquidoDoTitulo(item) : 0
     const documentoAntes = ehColecaoDePessoa(recurso.colecao) ? documentoDaPessoa(item) : ''
@@ -2906,12 +2914,14 @@ async function crud(
  * Migrações de dados: conferidas uma vez por processo (não a cada requisição).
  *  - papéis viram cargos com acesso e usuários viram funcionários;
  *  - as contas bancárias saem de cada cadastro para o cadastro único da pessoa;
- *  - os NCMs que os produtos já usam entram no cadastro de NCM.
+ *  - os NCMs que os produtos já usam entram no cadastro de NCM;
+ *  - os endereços do estoque passam para o modelo de locais, áreas e picking único.
  */
 let migracoesFeitas = false
 async function garantirMigracoes() {
   if (migracoesFeitas) return
   await garantirMigracaoAcessos()
+  await garantirMigracaoEnderecos()
   const banco = await lerBanco()
   if (!banco.contasBancariasPessoas || !banco.pessoas || !Array.isArray(banco.ncms) || Array.isArray(banco.auditoria) || haClienteSemCodigo(banco)) {
     await alterarBanco(async (b) => {

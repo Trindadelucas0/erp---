@@ -25,6 +25,7 @@ export type ProdutoDaBusca = {
   marca: string
   unidade: string
   estoque: number
+  estoquePorGalpao?: { nome: string; quantidade: number }[]
   preco: number | null
   promocao: string
   codigoExato: boolean
@@ -393,6 +394,11 @@ export const BuscaProdutoOrcamento = forwardRef<BuscaProdutoOrcamentoRef, Props>
                       <span className="truncate text-xs max-sm:max-w-28">{produto.marca ? <Trechos partes={destacarTrechos(produto.marca, busca)} /> : '—'}</span>
                       <span className="text-xs">
                         <Estoque produto={produto} />
+                        {(produto.estoquePorGalpao?.length ?? 0) > 1 && (
+                          <span className="block text-[11px] text-muted-foreground">
+                            {produto.estoquePorGalpao!.map((g) => `${g.nome}: ${formatarEstoque(g.quantidade)}`).join(' · ')}
+                          </span>
+                        )}
                       </span>
                       <span className="text-right text-xs tabular-nums max-sm:ml-auto max-sm:text-sm max-sm:font-semibold">
                         {produto.preco != null ? reais(produto.preco) : <span className="text-muted-foreground">Sem preço</span>}

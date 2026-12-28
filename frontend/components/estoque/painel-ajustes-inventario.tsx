@@ -12,7 +12,7 @@ import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { formatarQtd } from '@/lib/missoes-separacao'
 import type { AjusteInventario } from '@/lib/servidor/estoque-enderecos'
 
-type Pendente = AjusteInventario & { estoque: number; semEndereco: number }
+type Pendente = AjusteInventario & { estoque: number; aEnderecar: number }
 type Dados = { pendentes: Pendente[]; decididos: AjusteInventario[]; podeDecidir: boolean }
 
 const dataHora = (iso?: string | null) => (iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—')
@@ -67,8 +67,9 @@ export function PainelAjustesInventario({ aoMudar }: { aoMudar: () => void }) {
         Diferenças de inventário ({dados?.pendentes.length ?? 0} aguardando decisão)
       </h2>
       <p className="text-sm text-muted-foreground">
-        A contagem já corrigiu o saldo do endereço. O estoque total do produto só muda quando o supervisor aprova. Se a mercadoria só estava sem
-        endereço (ou em outro endereço), escolha “Não ajustar o estoque” e diga o motivo.
+        A contagem já corrigiu o saldo do endereço. O estoque total do produto só muda quando o supervisor aprova. Se a mercadoria só estava em
+        outro endereço (ou ainda a endereçar), escolha “Não ajustar o estoque” e diga o motivo. As linhas “A ENDEREÇAR” são mercadoria do estoque que
+        ninguém achou para guardar.
       </p>
       {erro ? (
         <p className="rounded-md border-2 border-destructive bg-destructive/10 p-2 text-sm text-destructive" role="alert">
@@ -89,12 +90,19 @@ export function PainelAjustesInventario({ aoMudar }: { aoMudar: () => void }) {
             <li key={a.id} className="space-y-2 rounded-md border-2 border-border p-3">
               <p className="font-medium">
                 {a.produtoNome}
-                <span className="font-normal text-muted-foreground"> · SKU {a.sku ?? '—'} · endereço </span>
-                <span className="font-mono">{a.endereco}</span>
+                <span className="font-normal text-muted-foreground"> · SKU {a.sku ?? '—'} · </span>
+                {a.endereco === 'A ENDEREÇAR' ? (
+                  <span className="font-normal">mercadoria a endereçar que não foi achada</span>
+                ) : (
+                  <>
+                    <span className="font-normal text-muted-foreground">endereço </span>
+                    <span className="font-mono">{a.endereco}</span>
+                  </>
+                )}
               </p>
               <p className="text-sm">
-                <span className="font-semibold">{descrever(a)}</span> · contagem nº {a.requisicoes.join(', nº ')} por {a.contadoPor} em {dataHora(a.criadoEm)} · estoque
-                total hoje {formatarQtd(a.estoque)} {a.unidade} · sem endereço {formatarQtd(a.semEndereco)}
+                <span className="font-semibold">{descrever(a)}</span> · {a.requisicoes.length ? `contagem nº ${a.requisicoes.join(', nº ')} por` : 'pedido por'} {a.contadoPor} em {dataHora(a.criadoEm)} · estoque
+                total hoje {formatarQtd(a.estoque)} {a.unidade} · a endereçar {formatarQtd(a.aEnderecar)}
               </p>
               {dados.podeDecidir ? (
                 <div className="flex flex-wrap items-end gap-2">

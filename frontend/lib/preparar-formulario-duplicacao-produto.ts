@@ -82,6 +82,8 @@ export function prepararFormularioDuplicacaoProduto(
       ...embalagem,
       codigoBarras: '',
     })),
+    // Cada picking guarda um produto só: a cópia nasce sem ele (ganha o seu na primeira guarda).
+    enderecosEstoque: [],
     similares: form.similares.filter((similar) => similar.id !== produtoOrigemId),
     agruparSimilaresRuptura: form.agruparSimilaresRuptura,
   }

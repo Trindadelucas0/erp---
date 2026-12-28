@@ -33,12 +33,12 @@ import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib
 import { planoEhDespesa, planoEhSubgrupo, type PlanoCatalogo } from '@/lib/plano-financeiro'
 import { destinoDaNota, ROTULO_DESTINO, type DestinoDaNota } from '@/lib/servidor/destino-nota'
 import { pagamentoPeloCfop } from '@/lib/servidor/pagamento-cfop'
-import { areaDoTipo } from '@/lib/servidor/caminho-wms'
+import { areaDoGalpao, areaDoTipo, galpaoDoEndereco } from '@/lib/servidor/caminho-wms'
 import { itensQueSaem, movimentar, produtoDoItem } from '@/lib/servidor/estoque'
 import { ehEncomenda, etapaDoPedido } from '@/lib/logistica'
 import { parametrosLogisticaDe } from '@/lib/servidor/parametros-logistica'
 import { pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
-import { controlaEndereco, moverSaldo, novaRequisicao, saldoNoEndereco } from '@/lib/servidor/estoque-enderecos'
+import { controlaEndereco, moverSaldo, novaRequisicao, saldoNoEndereco, separadoNaExpedicao } from '@/lib/servidor/estoque-enderecos'
 import { novaConta, plano, proximoCodigo } from '@/lib/servidor/financeiro-vendas'
 import { modoHomologacao } from '@/lib/servidor/homologacao'
 import { gerarNotaDevolucaoCompra } from '@/lib/servidor/notas-fiscais'
@@ -1140,7 +1140,8 @@ export function guardarSobraDaExpedicao(banco: Banco): void {
     const saindo = colecao(banco, 'requisicoes')
       .filter((r) => r.produtoId === produtoId && r.origemCodigo === expedicao && !['concluida', 'cancelada'].includes(String(r.status)))
       .reduce((s, r) => s + Math.max(0, (Number(r.quantidade) || 0) - (Number(r.baixaEndereco) || 0)), 0)
-    const sobra = arred(saldo - saindo - vendidoEmEncomenda(banco, produtoId))
+    // O que já foi separado e espera a saída também está na expedição, e não é sobra.
+    const sobra = arred(saldo - saindo - separadoNaExpedicao(banco, produtoId, expedicao) - vendidoEmEncomenda(banco, produtoId))
     if (sobra > 0) gerarGuarda(banco, produto, sobra, 'encomenda que não vai mais sair', expedicao)
   }
 }
@@ -1150,7 +1151,8 @@ export function guardarSobraDaExpedicao(banco: Banco): void {
  * passar pela prateleira; o resto segue a guarda dirigida.
  */
 function guardasDaEntrada(banco: Banco, produto: Registro, quantidade: number, origem: string, area: string | null): Registro[] {
-  const expedicao = parametrosLogisticaDe(banco).destinoEncomenda === 'expedicao' ? areaDoTipo(banco, 'expedicao') : null
+  // A encomenda vai para a expedição do galpão onde chegou.
+  const expedicao = parametrosLogisticaDe(banco).destinoEncomenda === 'expedicao' ? areaDoGalpao(banco, galpaoDoEndereco(banco, area), 'expedicao') ?? areaDoTipo(banco, 'expedicao') : null
   if (!expedicao) return gerarGuarda(banco, produto, quantidade, origem, area)
   const vendida = vendidoEmEncomenda(banco, produto.id)
   // O que já está na expedição, ou a caminho dela, já atende parte das encomendas.
@@ -1183,7 +1185,8 @@ function guardasDaEntrada(banco: Banco, produto: Registro, quantidade: number, o
 function darEntrada(banco: Banco, r: Registro, usuario: Registro) {
   if (r.canceladaNaSefazEm) throw new ErroRecebimentoCompra(AVISO_CANCELADA_NA_SEFAZ, 409)
   exigirVencimentos(banco, r)
-  const area = areaDoTipo(banco, 'recebimento')
+  // O recebimento do galpão escolhido na contagem; sem escolha (um galpão só), o primeiro em uso.
+  const area = areaDoGalpao(banco, r.galpaoId, 'recebimento') ?? areaDoTipo(banco, 'recebimento')
   const guardas: Registro[] = []
   const semGuarda: string[] = []
   /** Decidido na primeira linha do produto: na segunda, o estoque de antes já inclui o que esta nota pôs. */

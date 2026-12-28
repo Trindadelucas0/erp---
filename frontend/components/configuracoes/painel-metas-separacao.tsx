@@ -1,6 +1,6 @@
 'use client'
 
-/** Configurações › Logística › Separação e conferência: metas de tempo, pedidos juntos, conferência e expedição. */
+/** Configurações › Logística › Separação e conferência: metas de tempo, pedidos juntos e conferência. */
 import { FormEvent, useCallback, useEffect, useState } from 'react'
 import { BotaoPrimario } from '@/components/ui/botao-primario'
 import { CardPadrao } from '@/components/ui/card-padrao'
@@ -10,7 +10,7 @@ import { CAMPOS_NUMERICOS_METAS, CUSTO_HORA_MAX, MODOS_CONFERENCIA, formatarDura
 import { lerNumeroBr, numeroIlegivel, numeroRecebido, textoDoNumero } from '@/lib/numero-brasileiro'
 import { clienteHttp } from '@/services/api'
 
-type Form = { numeros: Record<string, string>; conferencia: ModoConferencia; acimaDe: string; areas: string; custoHora: string }
+type Form = { numeros: Record<string, string>; conferencia: ModoConferencia; acimaDe: string; custoHora: string }
 
 /** O prazo para aceitar é um só para todo o trabalho: fica em Quem o sistema chama. */
 const CAMPOS = CAMPOS_NUMERICOS_METAS.filter((c) => c.campo !== 'prazoAceiteSeg')
@@ -19,7 +19,6 @@ const paraForm = (m: MetasSeparacao): Form => ({
   numeros: Object.fromEntries(CAMPOS.map(({ campo }) => [campo, textoDoNumero(m[campo] as number)])),
   conferencia: m.conferencia,
   acimaDe: m.conferenciaAcimaDe ? textoDoNumero(m.conferenciaAcimaDe) : '',
-  areas: (m.areasExpedicao ?? []).join(', '),
   custoHora: m.custoHoraSeparacao ? textoDoNumero(m.custoHoraSeparacao) : '',
 })
 
@@ -61,7 +60,6 @@ export function PainelMetasSeparacao({ podeAlterar }: { podeAlterar: boolean }) 
       const corpo: Record<string, unknown> = Object.fromEntries(CAMPOS.map(({ campo }) => [campo, numeroRecebido(form.numeros[campo] || '0')]))
       corpo.conferencia = form.conferencia
       if (form.conferencia === 'acima_valor') corpo.conferenciaAcimaDe = lerNumeroBr(form.acimaDe)
-      corpo.areasExpedicao = form.areas
       corpo.custoHoraSeparacao = lerNumeroBr(form.custoHora) ?? 0
       const { data } = await clienteHttp.put<{ metas: MetasSeparacao }>('/missoes-separacao/metas', corpo)
       setForm(paraForm(data.metas))
@@ -101,13 +99,6 @@ export function PainelMetasSeparacao({ podeAlterar }: { podeAlterar: boolean }) 
                 <input id="meta-conferenciaAcimaDe" name="meta-conferenciaAcimaDe" inputMode="decimal" className={classesCampo} placeholder="Ex.: 1.000,00" value={form.acimaDe} onChange={(e) => mudar({ acimaDe: e.target.value })} />
               </div>
             ) : null}
-            <div className="space-y-1">
-              <label htmlFor="meta-areasExpedicao" className="block text-sm font-medium">
-                Áreas de expedição
-              </label>
-              <input id="meta-areasExpedicao" name="meta-areasExpedicao" className={classesCampo} placeholder="Ex.: BALCAO, DOCA-1" value={form.areas} onChange={(e) => mudar({ areas: e.target.value })} />
-              <p className="text-xs text-muted-foreground">Separe por vírgula. Vazio: não pede a área ao terminar.</p>
-            </div>
             {CAMPOS.map(({ campo, rotulo, unidade, min, max }) => (
               <div key={campo} className="space-y-1">
                 <label htmlFor={`meta-${campo}`} className="block text-sm font-medium">

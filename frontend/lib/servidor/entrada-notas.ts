@@ -65,6 +65,7 @@ import { pagamentoPeloCfop } from '@/lib/servidor/pagamento-cfop'
 import { cadastrarFornecedoresDasNotas, confirmarDestinos, criarProdutoDoItem, filaDaNota, guardasAbertas, painelDeNotas, pendenciasDaNota } from '@/lib/servidor/preparo-nota'
 import { compararCodigoPlano, planoEhDespesa, planoEhSubgrupo, type PlanoCatalogo } from '@/lib/plano-financeiro'
 import { numeroRecebido } from '@/lib/numero-brasileiro'
+import { galpoes, nomeDoGalpao } from '@/lib/servidor/caminho-wms'
 
 export type RespostaEntrada = {
   corpo?: unknown
@@ -515,6 +516,9 @@ function sessaoParaTela(banco: Banco, s: Registro) {
     baixadaEm: null,
     versao: Number(s.versao) || 0,
     operadorNome: String(s.operadorNome ?? ''),
+    // Com mais de um galpão, quem conta diz em qual a mercadoria chegou.
+    galpoes: galpoes(banco).length > 1 ? galpoes(banco).map((g) => ({ id: g.id, nome: nomeDoGalpao(banco, g.id) })) : [],
+    galpaoId: (s.galpaoId as string) ?? null,
     entradas: daSessao.map(entradaDaNota),
     // Sem a quantidade da nota: quem conta não vê o esperado.
     itens: itensDaSessao(s).map((i) => {
@@ -628,6 +632,13 @@ function esperadoPorProduto(banco: Banco, s: Registro) {
 function finalizarSessao(banco: Banco, s: Registro, corpo: Record<string, unknown>, usuario: Registro) {
   exigirSessaoEditavel(s, corpo)
   aplicarQuantidades(s, corpo)
+  // Com mais de um galpão, a mercadoria entra no recebimento do galpão que quem contou escolher.
+  const lista = galpoes(banco)
+  if (lista.length > 1) {
+    const escolhido = lista.find((g) => g.id === (corpo.galpaoId ?? s.galpaoId))
+    if (!escolhido) throw falha('Escolha o galpão onde a mercadoria chegou.', 400)
+    s.galpaoId = escolhido.id
+  }
   tocarSessao(s)
   const previsto = esperadoPorProduto(banco, s)
   const diferentes = itensDaSessao(s).filter((i) => Math.abs(i.qtdContada - (previsto.get(i.produtoId) ?? 0)) > 1e-9)
@@ -649,6 +660,7 @@ function finalizarSessao(banco: Banco, s: Registro, corpo: Record<string, unknow
     })
     gravarContagem(r, { itens: contados }, usuario)
     r.ultimaContagemId = s.id
+    r.galpaoId = s.galpaoId ?? null
     // Bateu com a nota: entra no estoque na hora. Diferente: fica para Compras decidir.
     concluirConferencia(banco, r, usuario)
   }

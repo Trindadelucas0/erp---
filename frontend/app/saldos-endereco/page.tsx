@@ -1,9 +1,10 @@
 'use client'
 
 /**
- * Logística › Estoque e endereços › Onde está: quanto de cada produto está em cada endereço (picking e
- * pulmão), o que já está prometido a separações, o que está na expedição e o que ainda não
- * tem endereço. O ajuste lança a contagem de um endereço (inventário ou guarda inicial).
+ * Logística › Estoque e endereços › Onde está: quanto de cada produto está em cada lugar (picking,
+ * pulmão, recebimento, expedição, avaria e em trânsito entre galpões), o que já está prometido a
+ * separações e o que falta endereçar. O ajuste lança a contagem de um endereço; com mais de um
+ * galpão, "Transferir" manda a mercadoria de um para o outro.
  */
 import { FormEvent, useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
@@ -30,7 +31,9 @@ type Movimento = {
 }
 
 const ROTULO_TIPO: Record<string, string> = { picking: 'Picking', pulmao: 'Pulmão' }
-const ROTULO_AREA: Record<string, string> = { recebimento: 'recebimento', expedicao: 'expedição', avaria: 'avaria (não vende)', quarentena: 'quarentena (não vende)' }
+const ROTULO_AREA: Record<string, string> = { recebimento: 'Área de recebimento', expedicao: 'Área de expedição', avaria: 'Área de avaria (não vende)', transito: 'Em trânsito entre galpões' }
+type Galpao = { id: string; nome: string }
+type Transferencia = { produtoId: string; origem: string; galpaoId: string; quantidade: string }
 
 function dataHora(iso: string) {
   return new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
@@ -52,14 +55,17 @@ function ConteudoSaldos() {
   const [guardando, setGuardando] = useState('')
   const [avisoGuarda, setAvisoGuarda] = useState<{ produtoId: string; tipo: 'ok' | 'erro'; texto: string } | null>(null)
   const [versaoPainel, setVersaoPainel] = useState(0)
+  const [galpoes, setGalpoes] = useState<Galpao[]>([])
+  const [transferencia, setTransferencia] = useState<Transferencia | null>(null)
 
   const carregar = useCallback(async () => {
     try {
       const [s, m] = await Promise.all([
-        clienteHttp.get<{ linhas: LinhaSaldoProduto[] }>('/estoque-enderecos', { params: { q: termo || undefined } }),
+        clienteHttp.get<{ linhas: LinhaSaldoProduto[]; galpoes?: Galpao[] }>('/estoque-enderecos', { params: { q: termo || undefined } }),
         clienteHttp.get<{ movimentos: Movimento[] }>('/estoque-enderecos/movimentos'),
       ])
       setLinhas(s.data.linhas)
+      setGalpoes(s.data.galpoes ?? [])
       setMovimentos(m.data.movimentos)
       setErro('')
     } catch (e) {
@@ -131,6 +137,46 @@ function ConteudoSaldos() {
     }
   }
 
+  async function encerrarAEnderecar(l: LinhaSaldoProduto) {
+    setGuardando(l.produtoId)
+    setAvisoGuarda(null)
+    try {
+      await clienteHttp.post('/estoque-enderecos/encerrar-a-enderecar', { produtoId: l.produtoId })
+      setAvisoGuarda({
+        produtoId: l.produtoId,
+        tipo: 'ok',
+        texto: `Pedido enviado ao supervisor: baixar ${formatarQtd(l.aEnderecar)} ${l.unidade} que não foram achados. O estoque só muda quando ele aprovar, em Inventário.`,
+      })
+    } catch (falha) {
+      setAvisoGuarda({ produtoId: l.produtoId, tipo: 'erro', texto: extrairMensagemApi(falha, 'Não foi possível encerrar o que falta endereçar.') })
+    } finally {
+      setGuardando('')
+    }
+  }
+
+  async function transferir(e: FormEvent, l: LinhaSaldoProduto) {
+    e.preventDefault()
+    if (!transferencia) return
+    setGuardando(l.produtoId)
+    setAvisoGuarda(null)
+    try {
+      const { data } = await clienteHttp.post<{ requisicao: { numero: number; destinoCodigo: string | null; quantidade: number | null } }>('/estoque-enderecos/transferir', transferencia)
+      setAvisoGuarda({
+        produtoId: l.produtoId,
+        tipo: 'ok',
+        texto: `Transferência criada (tarefa nº ${data.requisicao.numero}): ${formatarQtd(Number(data.requisicao.quantidade ?? 0))} ${l.unidade} de ${transferencia.origem} para ${data.requisicao.destinoCodigo}. Está em Painel › Todas as tarefas.`,
+      })
+      setTransferencia(null)
+      await carregar()
+      setVersaoPainel((v) => v + 1)
+    } catch (falha) {
+      setAvisoGuarda({ produtoId: l.produtoId, tipo: 'erro', texto: extrairMensagemApi(falha, 'Não foi possível criar a transferência.') })
+    } finally {
+      setGuardando('')
+    }
+  }
+
+  const nomeGalpao = (id: string | null) => galpoes.find((g) => g.id === id)?.nome ?? ''
   const criaTarefa = !!perfil && (perfil.ehAdmin || perfil.paginasPermitidas.some((p) => p.chave === 'requisicoes'))
   const nomeProduto = (id: string) => linhas?.find((l) => l.produtoId === id)?.produtoNome ?? id
 
@@ -139,8 +185,9 @@ function ConteudoSaldos() {
       <div>
         <h1 className="text-lg font-bold">Onde está cada produto</h1>
         <p className="text-sm text-muted-foreground">
-          A separação tira primeiro do picking e depois do pulmão. Quando o picking fica abaixo do mínimo, o sistema cria uma
-          reposição. O estoque total (físico) só baixa na expedição.
+          A separação tira primeiro do picking, depois do pulmão (qualquer outra posição onde o produto está) e, em último caso,
+          do recebimento. Quando o picking fica abaixo do mínimo, o sistema cria uma reposição. O estoque do produto é a soma do que está
+          em cada lugar mais o que falta endereçar; ele só baixa quando a mercadoria sai da expedição.
         </p>
       </div>
 
@@ -247,22 +294,96 @@ function ConteudoSaldos() {
                   <span className="text-sm font-normal text-muted-foreground"> · SKU {l.sku ?? '—'}</span>
                 </p>
                 <p className="text-sm">
-                  Físico {formatarQtd(l.estoque)} {l.unidade} · em endereços {formatarQtd(l.enderecado)} · na expedição{' '}
-                  {formatarQtd(l.emExpedicao)} ·{' '}
-                  <span className={cn(l.controlaEndereco && Math.abs(l.semEndereco) > 1e-9 && 'font-semibold text-amber-700')}>
-                    sem endereço {formatarQtd(l.semEndereco)}
+                  Estoque {formatarQtd(l.estoque)} {l.unidade} · em endereços {formatarQtd(l.enderecado)} · na expedição{' '}
+                  {formatarQtd(l.emExpedicao)}
+                  {l.emTransito > 1e-9 ? ` · em trânsito ${formatarQtd(l.emTransito)}` : ''} ·{' '}
+                  <span className={cn(l.controlaEndereco && Math.abs(l.aEnderecar) > 1e-9 && 'font-semibold text-amber-700')}>
+                    a endereçar {formatarQtd(l.aEnderecar)}
                   </span>
                 </p>
               </div>
-              {l.semEndereco > 1e-9 ? (
+              {l.porGalpao.length ? (
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Para vender em cada galpão: {l.porGalpao.map((g) => `${g.nome} ${formatarQtd(g.quantidade)}`).join(' · ')}
+                </p>
+              ) : null}
+              {l.aEnderecar > 1e-9 ? (
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <Button type="button" size="sm" variant="outline" disabled={guardando === l.produtoId} onClick={() => void gerarGuarda(l)}>
                     Gerar guarda de {l.produtoNome}
                   </Button>
+                  {l.controlaEndereco ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={guardando === l.produtoId}
+                      aria-label={`Não achei o que falta endereçar de ${l.produtoNome}`}
+                      onClick={() => void encerrarAEnderecar(l)}
+                    >
+                      Não achei: pedir baixa ao supervisor
+                    </Button>
+                  ) : null}
                   <span className="text-xs text-muted-foreground">
-                    O sistema escolhe o endereço: picking com espaço, depois pulmão, depois endereço livre.
+                    A guarda leva para o picking até o máximo, depois o pulmão (onde o produto já está), depois uma posição livre. Se a mercadoria
+                    não existe, peça a baixa: o supervisor decide em Inventário.
                   </span>
                 </div>
+              ) : null}
+              {l.controlaEndereco && l.aEnderecar < -1e-9 ? (
+                <p className="mt-1 text-sm font-semibold text-amber-700">
+                  Os lugares somam {formatarQtd(-l.aEnderecar)} {l.unidade} a mais que o estoque do produto. Peça a contagem dos endereços para acertar.
+                </p>
+              ) : null}
+              {transferencia?.produtoId === l.produtoId ? (
+                <form className="mt-2 flex flex-wrap items-end gap-2 rounded-md border-2 border-border p-3" onSubmit={(e) => void transferir(e, l)}>
+                  <p className="w-full text-sm font-medium">
+                    Transferir de <span className="font-mono">{transferencia.origem}</span> para outro galpão
+                  </p>
+                  <div className="space-y-1">
+                    <label htmlFor="transferir-galpao" className="text-sm font-medium">
+                      Galpão de destino
+                    </label>
+                    <select
+                      id="transferir-galpao"
+                      name="transferir-galpao"
+                      className={classesCampo}
+                      value={transferencia.galpaoId}
+                      onChange={(e) => setTransferencia({ ...transferencia, galpaoId: e.target.value })}
+                    >
+                      <option value="">Escolha…</option>
+                      {galpoes
+                        .filter((g) => g.id !== l.enderecos.find((x) => x.endereco === transferencia.origem)?.galpaoId)
+                        .map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.nome}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="transferir-quantidade" className="text-sm font-medium">
+                      Quantidade ({l.unidade})
+                    </label>
+                    <input
+                      id="transferir-quantidade"
+                      name="transferir-quantidade"
+                      inputMode="decimal"
+                      className={classesCampo}
+                      value={transferencia.quantidade}
+                      onChange={(e) => setTransferencia({ ...transferencia, quantidade: e.target.value })}
+                    />
+                  </div>
+                  <Button type="submit" disabled={guardando === l.produtoId || !transferencia.galpaoId || !transferencia.quantidade.trim()}>
+                    Criar transferência
+                  </Button>
+                  <Button type="button" variant="outline" onClick={() => setTransferencia(null)}>
+                    Cancelar
+                  </Button>
+                  <p className="w-full text-xs text-muted-foreground">
+                    A mercadoria fica “em trânsito” quando sai do endereço e entra no recebimento do outro galpão quando chega. Lá o sistema cria a guarda.
+                  </p>
+                </form>
               ) : null}
               {avisoGuarda?.produtoId === l.produtoId ? (
                 <p
@@ -286,9 +407,10 @@ function ConteudoSaldos() {
                       <tr className="border-b border-border text-left text-muted-foreground">
                         <th className="px-2 py-1">Endereço</th>
                         <th className="px-2 py-1">Tipo</th>
+                        {galpoes.length > 1 ? <th className="px-2 py-1">Galpão</th> : null}
                         <th className="px-2 py-1 text-right">Saldo</th>
                         <th className="px-2 py-1 text-right">Prometido a separações</th>
-                        <th className="px-2 py-1 text-right">Mínimo / capacidade</th>
+                        <th className="px-2 py-1 text-right">Mínimo / máximo</th>
                         <th className="px-2 py-1">Situação</th>
                         <th className="px-2 py-1">Ação</th>
                       </tr>
@@ -300,16 +422,17 @@ function ConteudoSaldos() {
                           <tr key={e.endereco} className="border-b border-border last:border-0">
                             <td className="px-2 py-1 font-mono">{e.endereco}</td>
                             <td className="px-2 py-1">
-                              {e.area ? `Área de ${ROTULO_AREA[e.area] ?? e.area}` : e.tipo ? ROTULO_TIPO[e.tipo] : 'Fora do cadastro'}
+                              {e.area ? ROTULO_AREA[e.area] ?? e.area : e.tipo ? ROTULO_TIPO[e.tipo] : '—'}
                             </td>
+                            {galpoes.length > 1 ? <td className="px-2 py-1">{nomeGalpao(e.galpaoId) || '—'}</td> : null}
                             <td className="px-2 py-1 text-right tabular-nums">{formatarQtd(e.quantidade)}</td>
                             <td className="px-2 py-1 text-right tabular-nums">{formatarQtd(e.reservado)}</td>
                             <td className="px-2 py-1 text-right tabular-nums">
-                              {e.minimo ? formatarQtd(e.minimo) : '—'} / {e.capacidade ? formatarQtd(e.capacidade) : '—'}
+                              {e.minimo ? formatarQtd(e.minimo) : '—'} / {e.maximo ? formatarQtd(e.maximo) : '—'}
                             </td>
                             <td className="px-2 py-1">
                               {e.foraDeUso ? (
-                                <span className="font-semibold text-destructive">Endereço bloqueado ou inativo (não vende)</span>
+                                <span className="font-semibold text-destructive">Endereço bloqueado (não vende)</span>
                               ) : e.bloqueadoAteContagem ? (
                                 <span className="font-semibold text-destructive">Bloqueado até contagem</span>
                               ) : abaixo ? (
@@ -319,6 +442,9 @@ function ConteudoSaldos() {
                               )}
                             </td>
                             <td className="px-2 py-1">
+                              {e.area === 'transito' ? (
+                                <span className="text-xs text-muted-foreground">Conclua a transferência na chegada</span>
+                              ) : (
                               <div className="flex flex-wrap gap-2">
                                 <Button type="button" size="sm" variant="outline" aria-label={`Ajustar ${e.endereco}`} onClick={() => preparar(l, e.endereco, e.quantidade)}>
                                   Ajustar
@@ -326,14 +452,29 @@ function ConteudoSaldos() {
                                 <Button type="button" size="sm" variant="outline" disabled={guardando === l.produtoId} aria-label={`Contar ${e.endereco}`} onClick={() => void contar(l, e.endereco)}>
                                   Contar
                                 </Button>
-                                {criaTarefa && e.quantidade > 0 ? (
+                                {criaTarefa && e.quantidade > 0 && e.area !== 'expedicao' && e.area !== 'avaria' ? (
                                   <Button asChild size="sm" variant="outline">
                                     <Link href={`/requisicoes/nova?tipo=movimentacao&produtoId=${encodeURIComponent(l.produtoId)}&origem=${encodeURIComponent(e.endereco)}`} aria-label={`Mover de ${e.endereco}`}>
                                       Mover
                                     </Link>
                                   </Button>
                                 ) : null}
+                                {criaTarefa && galpoes.length > 1 && e.quantidade > 0 && !e.foraDeUso && (e.area === null || e.area === 'recebimento') ? (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    aria-label={`Transferir de ${e.endereco} para outro galpão`}
+                                    onClick={() => {
+                                      setAvisoGuarda(null)
+                                      setTransferencia({ produtoId: l.produtoId, origem: e.endereco, galpaoId: '', quantidade: '' })
+                                    }}
+                                  >
+                                    Transferir
+                                  </Button>
+                                ) : null}
                               </div>
+                              )}
                             </td>
                           </tr>
                         )

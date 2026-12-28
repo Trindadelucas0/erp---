@@ -155,9 +155,8 @@ describe('Missão de separação — prioridade, leitura e metas novas', () => {
     expect(leituraFoiDigitada([8], false)).toBe(true)
   })
 
-  it('validarMetas normaliza áreas de expedição e o liga/desliga da conferência', () => {
-    const r = validarMetas({ ...METAS_PADRAO, areasExpedicao: 'doca-1, Balcao ,,' as unknown as string[], conferencia: 'todos' })
-    expect('metas' in r && r.metas.areasExpedicao).toEqual(['DOCA-1', 'BALCAO'])
+  it('validarMetas normaliza o liga/desliga da conferência', () => {
+    const r = validarMetas({ ...METAS_PADRAO, conferencia: 'todos' })
     expect('metas' in r && r.metas.exigirConferencia).toBe(true)
     // Só `true` liga: texto qualquer não liga a conferência por engano.
     const t = validarMetas({ ...METAS_PADRAO, exigirConferencia: 'sim' as unknown as boolean })

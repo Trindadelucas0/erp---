@@ -9,7 +9,8 @@ import { moverSaldo } from './estoque-enderecos'
 import { pendenteDeGuarda } from './wms-operacoes'
 
 const joao: Registro = { id: 'u1', nome: 'João Estoquista' }
-const AVARIA = { id: 'e9', codigoCompleto: 'Z-01', status: 'ativo', tipoEndereco: 'avaria' }
+/** A avaria é a área pronta do local A (em Endereços). */
+const AVARIA = { id: 'e9', localId: 'local-a', area: 'avaria', codigo: 'AVA', codigoCompleto: 'A-AVA', status: 'ativo' }
 
 function banco(extra: Record<string, unknown> = {}): Banco {
   return {
@@ -19,6 +20,7 @@ function banco(extra: Record<string, unknown> = {}): Banco {
     requisicoes: [],
     devolucoesVenda: [],
     pedidosVenda: [],
+    estruturaWms: [{ id: 'local-a', nivel: 'departamento', codigo: 'A', nome: 'A', parentId: null, sequencia: 1, status: 'ativo' }],
     enderecosWms: [{ id: 'e1', codigoCompleto: 'A-01', status: 'ativo' }],
     produtos: [{ id: 'pa', sku: 'TIN-1', codigoBarras: '7890001', nomeVenda: 'Tinta', estoque: 10, enderecosEstoque: [{ endereco: 'A-01' }] }],
     saldosEndereco: [],
@@ -85,14 +87,14 @@ describe('devolvido com problema (item 64)', () => {
     conferir(b, 'g1', 'destino', 'A-01')
     const r = chamar(b, ['g1', 'qualidade'], { condicao: 'avariada', observacao: 'lata amassada', foto }).requisicao
     expect([r.destinoCodigo, r.destinoSugerido]).toEqual([null, 'avaria_sem_area'])
-    expect(() => chamar(b, ['g1', 'concluir'])).toThrow(/não há endereço do tipo Avaria/)
+    expect(() => chamar(b, ['g1', 'concluir'])).toThrow(/não há área de avaria em uso/)
     expect(saldosDoProduto(b, 'pa').qtdDisponivel).toBe(8)
 
     ;(b.enderecosWms as Registro[]).push(AVARIA as unknown as Registro)
     const volta = chamar(b, ['g1', 'concluir'])
-    expect(volta.aviso).toMatch(/Z-01/)
-    expect(volta.requisicao).toMatchObject({ status: 'em_execucao', destinoCodigo: 'Z-01', conferenciaOk: false })
-    conferir(b, 'g1', 'destino', 'Z-01')
+    expect(volta.aviso).toMatch(/A-AVA/)
+    expect(volta.requisicao).toMatchObject({ status: 'em_execucao', destinoCodigo: 'A-AVA', conferenciaOk: false })
+    conferir(b, 'g1', 'destino', 'A-AVA')
     expect(chamar(b, ['g1', 'concluir']).requisicao.status).toBe('concluida')
     expect(saldosDoProduto(b, 'pa').qtdDisponivel).toBe(8)
   })
@@ -111,9 +113,9 @@ describe('devolvido com problema (item 64)', () => {
     conferir(b, 'g1', 'produto', '7890001')
     conferir(b, 'g1', 'quantidade', '2')
     chamar(b, ['g1', 'qualidade'], { condicao: 'avariada', observacao: 'lata amassada', foto })
-    conferir(b, 'g1', 'destino', 'Z-01')
+    conferir(b, 'g1', 'destino', 'A-AVA')
     chamar(b, ['g1', 'concluir'])
-    expect(saldoNoEndereco(b, 'pa', 'Z-01')).toBe(2)
+    expect(saldoNoEndereco(b, 'pa', 'A-AVA')).toBe(2)
     expect(saldosDoProduto(b, 'pa').qtdDisponivel).toBe(8)
     expect((b.devolucoesVenda as Registro[])[0].status).toBe('concluida')
   })
@@ -138,34 +140,34 @@ describe('devolvido com problema (item 64)', () => {
   })
 
   it('peça só na avaria não liga o controle por endereço do produto', () => {
-    const b = banco({ enderecosWms: [AVARIA], saldosEndereco: [{ id: 's9', produtoId: 'pa', endereco: 'Z-01', quantidade: 1 }] })
+    const b = banco({ enderecosWms: [AVARIA], saldosEndereco: [{ id: 's9', produtoId: 'pa', endereco: 'A-AVA', quantidade: 1 }] })
     expect(controlaEndereco(b, 'pa')).toBe(false)
     expect(alocarSeparacao(b, produto(b), 3)).toEqual([{ endereco: 'A-01', quantidade: 3, semSaldo: false }])
   })
 })
 
-describe('endereço bloqueado ou inativo (item 107)', () => {
+describe('endereço bloqueado (item 107)', () => {
   it('não separa dele nem repõe a partir dele, e a ordem diz onde está o saldo', () => {
     const b = banco({
       enderecosWms: [{ id: 'e1', codigoCompleto: 'A-01', status: 'ativo' }, { id: 'e2', codigoCompleto: 'B-01', status: 'bloqueado' }],
       saldosEndereco: [{ id: 's1', produtoId: 'pa', endereco: 'A-01', quantidade: 2 }, { id: 's2', produtoId: 'pa', endereco: 'B-01', quantidade: 8 }],
     })
-    produto(b).enderecosEstoque = [{ endereco: 'A-01', tipo: 'picking', minimo: 5 }]
+    produto(b).enderecosEstoque = [{ endereco: 'A-01', minimo: 5 }]
     expect(talvezRepor(b, 'pa', 'A-01')).toBeNull()
     const ordens = criarOrdensDoItem(b, { id: 'p1', numero: 7, prazoEntrega: 'no_ato' } as unknown as Registro, {}, produto(b), 5, null)
     expect(ordens.map((r) => [r.origemCodigo, r.quantidade])).toEqual([['A-01', 2], [null, 3]])
     expect(String(ordens[1].observacao)).toContain('8 em B-01')
   })
 
-  it('o que está em endereço bloqueado ou inativo sai do disponível em todas as contas, uma vez só', () => {
+  it('o que está em endereço bloqueado sai do disponível em todas as contas, uma vez só', () => {
     const b = banco({
       enderecosWms: [
         { id: 'e1', codigoCompleto: 'A-01', status: 'ativo' },
         { id: 'e2', codigoCompleto: 'B-01', status: 'bloqueado' },
-        { id: 'e3', codigoCompleto: 'C-01', status: 'inativo' },
-        { id: 'e4', codigoCompleto: 'Z-01', status: 'bloqueado', tipoEndereco: 'avaria' },
+        { id: 'e3', codigoCompleto: 'C-01', status: 'bloqueado' },
+        { ...AVARIA, id: 'e4', status: 'bloqueado' },
       ],
-      saldosEndereco: [['A-01', 2], ['b-01', 3], ['C-01', 1], ['Z-01', 1]].map(([endereco, quantidade], i) => ({ id: `s${i}`, produtoId: 'pa', endereco, quantidade })),
+      saldosEndereco: [['A-01', 2], ['b-01', 3], ['C-01', 1], ['A-AVA', 1]].map(([endereco, quantidade], i) => ({ id: `s${i}`, produtoId: 'pa', endereco, quantidade })),
     })
     expect(saldosDoProduto(b, 'pa')).toMatchObject({ qtdFisica: 10, qtdBloqueada: 5, qtdDisponivel: 5 })
     expect(disponiveisDosProdutos(b, ['pa']).get('pa')).toBe(5)
