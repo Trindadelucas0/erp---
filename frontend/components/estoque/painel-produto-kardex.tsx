@@ -90,11 +90,11 @@ export function PainelProdutoKardex({ produto, fornecedores }: Props) {
 
       <div>
         <p className="mb-2 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
-          Endereços de estoque
+          Picking do produto
         </p>
         {enderecos.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            Nenhum endereço cadastrado.{' '}
+            Sem picking cadastrado.{' '}
             <Link href={hrefCadastroLogistica} className="text-primary hover:underline">
               Abrir cadastro
             </Link>

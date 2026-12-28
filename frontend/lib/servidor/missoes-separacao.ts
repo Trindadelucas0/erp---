@@ -34,11 +34,11 @@ import {
   type PedidoDaMissao,
   type StatusMissao,
 } from '@/lib/missoes-separacao'
-import { estaNoTurno, hojeLocal, lerCodigoProduto, modalidadeDoPedido, normalizarCodigo } from '@/lib/logistica'
+import { confereEndereco, estaNoTurno, hojeLocal, lerCodigoProduto, modalidadeDoPedido, normalizarCodigo } from '@/lib/logistica'
 import { LEITURAS_LEMBRADAS, LEITURAS_NA_TELA, codigosAceitosDoProduto } from '@/lib/missao-offline'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { acharPedidoDaLogistica, pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
-import { comparadorDoCaminho } from '@/lib/servidor/caminho-wms'
+import { comparadorDoCaminho, lugaresDaExpedicao } from '@/lib/servidor/caminho-wms'
 import {
   ErroLogistica,
   type LeituraSeparacao,
@@ -607,15 +607,18 @@ function lerVolumes(m: MissaoRegistro, valor: unknown): Record<string, number> {
   return r
 }
 
-function lerArea(metas: MetasSeparacao, valor: unknown): string | null {
+/**
+ * Onde a separação pronta ficou: a etiqueta da expedição (a área do local ou uma vaga dela, de
+ * Endereços). Sem nenhum local cadastrado, o campo é texto livre e opcional.
+ */
+function lerArea(banco: Banco, valor: unknown): string | null {
   const area = normalizarCodigo(valor).slice(0, 30)
-  if (metas.areasExpedicao.length) {
-    if (!area) throw new ErroLogistica(`Bipe a etiqueta da área de expedição onde deixou a separação (${metas.areasExpedicao.join(', ')}).`)
-    const certa = metas.areasExpedicao.find((a) => normalizarCodigo(a) === area || normalizarCodigo(a).replace(/[^A-Z0-9]/g, '') === area.replace(/[^A-Z0-9]/g, ''))
-    if (!certa) throw new ErroLogistica(`ÁREA INCORRETA: "${area}" não é uma área de expedição. Use: ${metas.areasExpedicao.join(', ')}.`, 409)
-    return certa
-  }
-  return area || null
+  const lugares = lugaresDaExpedicao(banco)
+  if (!lugares.length) return area || null
+  if (!area) throw new ErroLogistica(`Bipe a etiqueta da expedição onde deixou a separação (${lugares.join(', ')}).`)
+  const certa = lugares.find((a) => confereEndereco(area, a))
+  if (!certa) throw new ErroLogistica(`ÁREA INCORRETA: "${area}" não é da expedição. Use: ${lugares.join(', ')}.`, 409)
+  return certa
 }
 
 /** Começou a conferir e largou: outra pessoa pode assumir, do zero. */
@@ -795,7 +798,7 @@ function acaoDaMissao(banco: Banco, m: MissaoRegistro, acao: string, corpo: Reco
         throw new ErroLogistica(`Faltam ${faltando.length} item(ns) para separar: ${faltando.map((r) => r.produtoNome).join(', ')}.`, 409)
       }
       const volumes = lerVolumes(m, corpo.volumes)
-      const area = lerArea(metas, corpo.areaExpedicao)
+      const area = lerArea(banco, corpo.areaExpedicao)
       m.ultimaSoma = null
       for (const r of itens) {
         if (r.status === 'concluida' || r.status === 'falta') continue
@@ -1197,6 +1200,7 @@ export function tratarMissoesSeparacao(
         conferenciasPendentes: lista.filter((x) => x.status === 'concluida' && x.conferencia && ['pendente', 'divergente'].includes(x.conferencia.status) && x.responsavelId !== usuarioId).length,
         meuDia: calcularIndicadores(lista, { de: hoje, ate: hoje }, usuarioId),
         metas: metasParaTela(banco, podeSupervisionar),
+        areasExpedicao: lugaresDaExpedicao(banco),
       },
     }
   }

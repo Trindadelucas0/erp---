@@ -9,7 +9,10 @@ import {
   type ParteEnderecoWms,
 } from './endereco-wms'
 
-/** Níveis da árvore. O apartamento é a folha (fica em /enderecos-wms). */
+/**
+ * Níveis da árvore. A posição é a folha (fica em /enderecos-wms). Nos dados o local se chama
+ * `departamento` e a posição `apartamento`; na tela aparecem como Local e Posição.
+ */
 export const NIVEIS_ESTRUTURA_WMS = ['departamento', 'rua', 'predio', 'nivel'] as const
 export type NivelEstruturaWms = (typeof NIVEIS_ESTRUTURA_WMS)[number]
 
@@ -20,14 +23,39 @@ export type ItemEstruturaWms = {
   nome: string
   parentId?: string | null
   sequencia?: number
+  /** `ativo` (em uso) ou `bloqueado`. */
   status?: string
-  ativo: boolean
+  /** Algo acima (local, rua, prédio) está bloqueado: este item fica bloqueado junto. */
+  bloqueadoPorCima?: boolean
   qtdApartamentos?: number
   filhos?: ItemEstruturaWms[]
+  /** Só no local: id do local vizinho cujas áreas ele usa (vazio = tem as próprias). */
+  usaAreasDe?: string | null
+  /** Só no local com áreas próprias: recebimento, expedição (e vagas) e avaria. */
+  areas?: AreaWms[]
+  /** Só no nível: quanto peso (kg) cada posição dele aguenta; vazio = sem limite. */
+  capacidadePesoKg?: number | null
+}
+
+/** Área pronta do local, ou vaga da expedição. */
+export type AreaWms = {
+  id: string
+  localId: string
+  area: 'recebimento' | 'expedicao' | 'avaria'
+  vaga?: string | null
+  nome?: string | null
+  codigoCompleto: string
+  status: string
+  bloqueadoPorCima?: boolean
+}
+
+/** Situação que vale na prática: bloqueado por si ou por algo acima. */
+export function situacaoWms(item: { status?: string; bloqueadoPorCima?: boolean }): 'ativo' | 'bloqueado' {
+  return item.status === 'bloqueado' || item.bloqueadoPorCima ? 'bloqueado' : 'ativo'
 }
 
 export const ROTULOS_NIVEL_ESTRUTURA_WMS: Record<NivelEstruturaWms, string> = {
-  departamento: 'Departamento',
+  departamento: 'Local',
   rua: 'Rua',
   predio: 'Prédio',
   nivel: 'Nível',
@@ -44,7 +72,7 @@ export const ROTULO_NOVO_FILHO: Record<string, string> = {
   departamento: 'Nova rua',
   rua: 'Novo prédio',
   predio: 'Novo nível',
-  nivel: 'Novo apartamento',
+  nivel: 'Nova posição',
 }
 
 /** Aba do cadastro: montar por campos (lista/faixa) ou colar códigos prontos. */
@@ -81,7 +109,7 @@ export const FORM_GERAR_WMS_VAZIO: FormGerarWms = {
   departamentoNome: '',
   ruas: '',
   predios: '',
-  niveis: '0',
+  niveis: '1',
   apartamentos: '',
   codigos: '',
 }
@@ -120,7 +148,7 @@ export function resumirCadastroWms(form: FormGerarWms): ResumoCadastroWms {
   if (form.novoDepartamento) {
     erro = validarParteEnderecoWms('departamento', form.departamentoCodigo)
   } else if (!form.departamentoId) {
-    erro = 'Escolha o departamento.'
+    erro = 'Escolha o local.'
   }
   if (!erro) erro = Object.values(listas).find((l) => l.erro)?.erro ?? ''
   const total = Object.values(listas).reduce((produto, l) => produto * l.valores.length, 1)
@@ -147,12 +175,12 @@ export function cadastroWmsProntoParaPreview(form: FormGerarWms) {
   return !resumo.erro && resumo.total > 0
 }
 
-/** Máscara de digitação do código de cada nível (inclui apartamento). */
+/** Máscara de digitação do código de cada nível (inclui a posição). */
 export function mascaraCodigoNivelWms(nivel: string, valor: string): string {
   return mascaraParteEnderecoWms(nivel as ParteEnderecoWms, valor)
 }
 
-/** Código final do nível: zeros à esquerda no departamento (2) e apartamento (3). */
+/** Código final do nível: zeros à esquerda em rua, prédio e posição (2 dígitos). */
 export function completarCodigoNivelWms(nivel: string, valor: string): string {
   return normalizarParteEnderecoWms(nivel as ParteEnderecoWms, valor)
 }
@@ -169,7 +197,8 @@ export function achatarArvoreWms(
   const linhas: (ItemEstruturaWms & { profundidade: number; temFilhos: boolean })[] = []
   for (const no of nos) {
     const filhos = no.filhos ?? []
-    const temFilhos = filhos.length > 0 || no.nivel === 'nivel'
+    // O nível abre as posições; o local abre também as áreas dele.
+    const temFilhos = filhos.length > 0 || no.nivel === 'nivel' || no.nivel === 'departamento'
     linhas.push({ ...no, profundidade, temFilhos })
     if (temFilhos && expandidos.has(no.id)) {
       linhas.push(...achatarArvoreWms(filhos, expandidos, profundidade + 1))
@@ -179,7 +208,7 @@ export function achatarArvoreWms(
 }
 
 export function rotuloNivelEstruturaWms(nivel: string) {
-  if (nivel === 'apartamento') return 'Apartamento'
+  if (nivel === 'apartamento') return 'Posição'
   return ROTULOS_NIVEL_ESTRUTURA_WMS[nivel as NivelEstruturaWms] ?? nivel
 }
 

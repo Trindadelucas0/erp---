@@ -51,13 +51,13 @@ type Props = {
 }
 
 const CAMPOS: { campo: CampoListaWms; plural: string; singular: string; exemplo: string }[] = [
-  { campo: 'ruas', plural: 'ruas', singular: 'rua', exemplo: '7 ou 1-5' },
-  { campo: 'predios', plural: 'prédios', singular: 'prédio', exemplo: '41 ou 1-20' },
-  { campo: 'niveis', plural: 'níveis', singular: 'nível', exemplo: '0 ou 0-4' },
-  { campo: 'apartamentos', plural: 'apartamentos', singular: 'apartamento', exemplo: '101 ou 101-105' },
+  { campo: 'ruas', plural: 'ruas', singular: 'rua', exemplo: '07 ou 01-05' },
+  { campo: 'predios', plural: 'prédios', singular: 'prédio', exemplo: '12 ou 01-20' },
+  { campo: 'niveis', plural: 'níveis', singular: 'nível', exemplo: '1 ou 1-4' },
+  { campo: 'apartamentos', plural: 'posições', singular: 'posição', exemplo: '01 ou 01-05' },
 ]
 
-const EXEMPLO_COLAR = `14-7-41-0-203\n14-7-42-0-101\n14 7 44 0 301`
+const EXEMPLO_COLAR = `A-07-12-2-03\nA-07-13-1-01\nA 07 14 3 02`
 
 function plural(qtd: number, singular: string, pluralTexto: string) {
   return `${qtd} ${qtd === 1 ? singular : pluralTexto}`
@@ -108,7 +108,7 @@ export function ModalGerarEstruturaWms({
       descricao={
         origemNivel && caminho
           ? `Caminho: ${caminho}. Informe só o que falta abaixo dele.`
-          : `Monte vários endereços de uma vez ou cole uma lista. Formato: ${EXEMPLO_ENDERECO_WMS} (departamento-rua-prédio-nível-apartamento).`
+          : `Monte vários endereços de uma vez ou cole uma lista. Formato: ${EXEMPLO_ENDERECO_WMS} (local-rua-prédio-nível-posição).`
       }
       largura="xl"
       rodape={
@@ -146,9 +146,9 @@ export function ModalGerarEstruturaWms({
               spellCheck={false}
             />
             <p className="text-xs text-muted-foreground">
-              Aceita <span className="font-mono">14-7-41-0-203</span>, com espaços (
-              <span className="font-mono">14 7 41 0 203</span>) ou colunas copiadas de planilha.
-              Departamentos, ruas, prédios e níveis que não existirem são criados.
+              Aceita <span className="font-mono">A-07-12-2-03</span>, com espaços (
+              <span className="font-mono">A 07 12 2 03</span>) ou colunas copiadas de planilha.
+              Locais, ruas, prédios e níveis que não existirem são criados.
             </p>
             {resumo.colados.codigos.length > 0 && (
               <p className="text-sm font-medium text-foreground">
@@ -170,7 +170,7 @@ export function ModalGerarEstruturaWms({
             <section className="space-y-2">
               {travado.departamento ? (
                 <p className="text-sm">
-                  <span className="text-muted-foreground">Departamento: </span>
+                  <span className="text-muted-foreground">Local: </span>
                   <span className="font-mono font-medium">
                     {departamentos.find((d) => d.id === form.departamentoId)?.codigo ?? '—'}
                   </span>
@@ -189,14 +189,14 @@ export function ModalGerarEstruturaWms({
                         })
                       }
                     />
-                    Criar novo departamento
+                    Criar novo local
                   </label>
                   {form.novoDepartamento ? (
                     <div className="grid gap-3 sm:grid-cols-[10rem_1fr]">
                       <InputPadrao
-                        rotulo="Departamento"
+                        rotulo="Local"
+                        name="gerar-local-codigo"
                         obrigatorio
-                        inputMode="numeric"
                         value={form.departamentoCodigo}
                         onChange={(e) =>
                           aoMudar({
@@ -212,25 +212,25 @@ export function ModalGerarEstruturaWms({
                         }
                         disabled={salvando}
                         className="font-mono"
-                        placeholder="ex.: 14"
+                        placeholder="ex.: A"
                       />
                       <InputPadrao
                         rotulo="Nome (opcional)"
                         value={form.departamentoNome}
                         onChange={(e) => aoMudar({ ...form, departamentoNome: e.target.value })}
                         disabled={salvando}
-                        placeholder="ex.: Hidráulica"
+                        placeholder="ex.: Galpão principal"
                       />
                     </div>
                   ) : (
                     <SelectPadrao
-                      rotulo="Departamento"
+                      rotulo="Local"
                       valor={form.departamentoId}
                       aoMudar={(v) => aoMudar({ ...form, departamentoId: v })}
                       opcoes={opcoesDepartamento}
                       obrigatorio
                       disabled={salvando}
-                      placeholder={opcoesDepartamento.length ? 'Selecione' : 'Nenhum — marque Criar novo departamento'}
+                      placeholder={opcoesDepartamento.length ? 'Selecione' : 'Nenhum: marque Criar novo local'}
                     />
                   )}
                 </>
@@ -252,6 +252,7 @@ export function ModalGerarEstruturaWms({
                     <div key={campo} className="space-y-1">
                       <InputPadrao
                         rotulo={REGRAS_ENDERECO_WMS[PARTE_DO_CAMPO_WMS[campo]].rotulo}
+                        name={`gerar-${campo}`}
                         obrigatorio
                         value={form[campo]}
                         onChange={(e) => aoMudar({ ...form, [campo]: e.target.value })}

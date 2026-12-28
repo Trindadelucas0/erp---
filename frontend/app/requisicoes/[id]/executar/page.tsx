@@ -161,9 +161,10 @@ function ConteudoExecutar() {
                 </p>
               ) : item.destinoSugerido === 'avaria_sem_area' ? (
                 <p role="alert" className="rounded-md border border-destructive/60 bg-destructive/10 px-3 py-2 text-sm font-medium">
-                  Mercadoria com problema, mas não há endereço do tipo Avaria cadastrado. Cadastre em{' '}
+                  Mercadoria com problema, mas não há área de avaria em uso. Ela nasce junto com o local: cadastre o local (ou
+                  desbloqueie a avaria) em{' '}
                   <Link className="underline" href="/enderecos-wms">
-                    Endereços do depósito
+                    Endereços
                   </Link>{' '}
                   e não guarde junto com a mercadoria de venda.
                 </p>

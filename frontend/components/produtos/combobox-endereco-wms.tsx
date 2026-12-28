@@ -35,8 +35,10 @@ type Props = {
   nome?: string
   valor: string
   aoMudar: (codigoCompletoOuId: string) => void
-  /** Padrão: grava o código completo. `id` grava o UUID do apartamento (Requisições). */
+  /** Padrão: grava o código completo. `id` grava o id do endereço (Requisições). */
   tipoValor?: 'codigoCompleto' | 'id'
+  /** Só posições: deixa de fora as áreas do local (para escolher o picking do produto). */
+  somentePosicoes?: boolean
   disabled?: boolean
   mensagemDeErro?: string
 }
@@ -66,6 +68,7 @@ export function ComboboxEnderecoWms({
   valor,
   aoMudar,
   tipoValor = 'codigoCompleto',
+  somentePosicoes = false,
   disabled,
   mensagemDeErro,
 }: Props) {
@@ -130,6 +133,7 @@ export function ComboboxEnderecoWms({
       const params = new URLSearchParams()
       params.set('q', termo.trim())
       params.set('take', String(LIMITE))
+      if (somentePosicoes) params.set('somentePosicoes', '1')
       const { data } = await clienteHttp.get(`/enderecos-wms?${params}`)
       setOpcoes((data.enderecos ?? []).slice(0, LIMITE) as EnderecoOpcao[])
       setSemPermissao(false)
@@ -141,7 +145,7 @@ export function ComboboxEnderecoWms({
       setCarregando(false)
       requestAnimationFrame(() => atualizarPosicao())
     }
-  }, [atualizarPosicao])
+  }, [atualizarPosicao, somentePosicoes])
 
   function abrirSeFechado() {
     if (disabled || aberto) return
@@ -250,7 +254,7 @@ export function ComboboxEnderecoWms({
         {carregando && <li className="px-3 py-2 text-muted-foreground">Buscando...</li>}
         {!carregando && semPermissao && (
           <li className="px-3 py-2 text-muted-foreground">
-            Sem permissão para ver Endereços. Cadastre o apartamento em Estoque e endereços › Endereços
+            Sem permissão para ver Endereços. Cadastre a posição em Estoque e endereços › Endereços
             ou peça acesso a essa tela.
           </li>
         )}
@@ -259,14 +263,14 @@ export function ComboboxEnderecoWms({
         )}
         {!carregando && !semPermissao && !erroRede && !busca.trim() && (
           <li className="px-3 py-2 text-muted-foreground">
-            Digite o código do apartamento (ex.: 14-7-41-0-203) ou trechos (14 7 41). Departamento, rua,
+            Digite o código da posição (ex.: A-07-12-2-03) ou trechos (A 07 12). Local, rua,
             prédio e nível sozinhos não aparecem aqui.
           </li>
         )}
         {!carregando && !semPermissao && !erroRede && busca.trim() && opcoes.length === 0 && (
           <li className="px-3 py-2 text-muted-foreground">
-            Nenhum apartamento encontrado. Na tela Endereços abra até o nível e cadastre o
-            apartamento (folha da árvore). Departamento, rua e prédio sozinhos não são endereço de produto.
+            Nenhuma posição encontrada. Na tela Endereços abra até o nível e cadastre a
+            posição. Local, rua e prédio sozinhos não são endereço de produto.
           </li>
         )}
         {!carregando &&
@@ -290,7 +294,7 @@ export function ComboboxEnderecoWms({
           className="text-xs text-primary underline-offset-2 hover:underline"
           onMouseDown={(e) => e.preventDefault()}
         >
-          Cadastrar apartamento em Endereços
+          Cadastrar posição em Endereços
         </Link>
       </div>
     </div>
@@ -315,7 +319,7 @@ export function ComboboxEnderecoWms({
             }}
             onFocus={abrirSeFechado}
             disabled={disabled}
-            placeholder="Buscar apartamento (ex.: 14-7-41-0-203)"
+            placeholder="Buscar endereço (ex.: A-07-12-2-03)"
             autoComplete="off"
             className={cn(
               classesCampo,

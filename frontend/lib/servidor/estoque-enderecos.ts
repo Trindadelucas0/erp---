@@ -5,11 +5,13 @@
  * quanto dele está em cada endereço (coleção saldosEndereco) e o histórico (movimentosEndereco).
  * O que não está em nenhum endereço aparece como "sem endereço" (ex.: recebido e ainda não
  * guardado). Produto sem nenhum saldo por endereço funciona como antes: o endereço da
- * separação é o primeiro do cadastro, sem controle de quantidade.
+ * separação é o picking do cadastro, sem controle de quantidade.
  *
- *  - Separação: aloca o pedido nos endereços com saldo livre (picking antes de pulmão, na
- *    ordem do caminho) e baixa do endereço a cada leitura; o que foi separado fica "em
- *    expedição" até a saída do pedido.
+ *  - Picking: o endereço fixo do produto, no cadastro dele, com mínimo e máximo.
+ *  - Pulmão: a reserva. Não tem cadastro: é qualquer outra posição onde o produto tem saldo.
+ *  - Separação: aloca o pedido nos endereços com saldo livre (picking, depois pulmão na ordem
+ *    do caminho e, em último caso, o recebimento) e baixa do endereço a cada leitura; o que
+ *    foi separado fica "em expedição" até a saída do pedido.
  *  - Reposição: quando o picking fica abaixo do mínimo, cria a ordem de reposição do pulmão.
  *  - Guardar, mover e repor (requisições concluídas) somam no destino e tiram da origem.
  *  - Inventário: a diferença entre o contado e o saldo na hora da contagem corrige o endereço.
@@ -41,24 +43,70 @@ type Resposta = { corpo: unknown; status?: number }
 
 const REQ_ATIVAS = ['pendente', 'disponivel', 'atribuida', 'em_execucao', 'pausada']
 
-export type TipoEnderecoProduto = 'picking' | 'pulmao'
-export type ConfigEndereco = { endereco: string; tipo: TipoEnderecoProduto; minimo: number; capacidade: number }
+/** Picking do produto: abaixo do `minimo` o sistema repõe; a guarda e a reposição enchem até o `maximo` (0 = sem limite). */
+export type PickingDoProduto = { endereco: string; minimo: number; maximo: number }
 
 const agora = () => new Date().toISOString()
 const mesmoEndereco = (a: unknown, b: unknown) => !!a && !!b && normalizarCodigo(a) === normalizarCodigo(b)
 
-/** Endereços do cadastro do produto, com tipo (picking/pulmão), mínimo e capacidade do picking. */
-export function configEnderecos(produto: Registro | undefined): ConfigEndereco[] {
+/** Pickings do cadastro do produto (normalmente um; um segundo só quando ele fica em dois galpões). */
+export function pickingsDoProduto(produto: Registro | undefined): PickingDoProduto[] {
   const lista = (produto?.enderecosEstoque as Record<string, unknown>[] | undefined) ?? []
   return lista
-    .map((e, i) => ({
+    .map((e) => ({
       endereco: String(e.endereco ?? '').trim(),
-      // O primeiro endereço do cadastro é o picking, se o tipo não foi escolhido.
-      tipo: (e.tipo === 'pulmao' || e.tipo === 'picking' ? e.tipo : i === 0 ? 'picking' : 'pulmao') as TipoEnderecoProduto,
       minimo: Math.max(0, Number(e.minimo) || 0),
-      capacidade: Math.max(0, Number(e.capacidade) || 0),
+      maximo: Math.max(0, Number(e.maximo) || 0),
     }))
     .filter((e) => e.endereco)
+}
+
+/**
+ * Confere e arruma os pickings que vão para o cadastro do produto. Endereço novo precisa ser
+ * uma posição cadastrada (área não serve) e não pode ser o picking de outro produto.
+ */
+export function pickingsParaGravar(banco: Banco, produto: Registro | undefined, recebido: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(recebido)) throw new ErroEndereco('Lista de endereços do produto inválida.')
+  const jaTinha = pickingsDoProduto(produto)
+  const areas = areasEspeciais(banco)
+  const numero = (v: unknown, rotulo: string, endereco: string) => {
+    if (v == null || v === '') return null
+    const n = numeroRecebido(v)
+    if (!Number.isFinite(n) || n < 0) throw new ErroEndereco(`${rotulo} do picking ${endereco}: informe um número (zero ou mais).`)
+    return n || null
+  }
+  const lista: Record<string, unknown>[] = []
+  for (const item of recebido as Record<string, unknown>[]) {
+    const endereco = String(item?.endereco ?? '').trim().toUpperCase()
+    if (!endereco) continue
+    if (lista.some((x) => mesmoEndereco(x.endereco, endereco))) throw new ErroEndereco(`O endereço ${endereco} está repetido no produto.`)
+    // O que o produto já tinha passa como está; a conferência é do endereço que entrou agora.
+    if (!jaTinha.some((c) => mesmoEndereco(c.endereco, endereco))) {
+      if (areas.has(normalizarCodigo(endereco))) throw new ErroEndereco(`${endereco} é uma área do local, não serve de picking. Escolha uma posição.`)
+      if (!colecao(banco, 'enderecosWms').some((a) => mesmoEndereco(a.codigoCompleto, endereco))) {
+        throw new ErroEndereco(`O endereço ${endereco} não existe em Endereços. Cadastre a posição antes.`)
+      }
+      const outro = colecao(banco, 'produtos').find((p) => p.id !== produto?.id && pickingsDoProduto(p).some((c) => mesmoEndereco(c.endereco, endereco)))
+      if (outro) throw new ErroEndereco(`O endereço ${endereco} já é o picking de ${outro.nomeVenda ?? 'outro produto'}. Cada picking guarda um produto só.`, 409)
+    }
+    const minimo = numero(item.minimo, 'Mínimo', endereco)
+    const maximo = numero(item.maximo, 'Máximo', endereco)
+    if (minimo != null && maximo != null && maximo < minimo) throw new ErroEndereco(`Picking ${endereco}: o máximo não pode ser menor que o mínimo.`)
+    lista.push({ endereco, ordem: lista.length + 1, minimo, maximo })
+  }
+  return lista
+}
+
+/** Arruma `corpo.enderecosEstoque` antes de gravar o produto. Devolve o motivo da recusa, ou ''. */
+export function prepararPickingsDoProduto(banco: Banco, produto: Registro | undefined, corpo: Record<string, unknown>): string {
+  if (!('enderecosEstoque' in corpo)) return ''
+  try {
+    corpo.enderecosEstoque = pickingsParaGravar(banco, produto, corpo.enderecosEstoque ?? [])
+    return ''
+  } catch (falha) {
+    if (falha instanceof ErroEndereco) return falha.message
+    throw falha
+  }
 }
 
 function saldos(banco: Banco) {
@@ -70,8 +118,8 @@ export function saldosDoProdutoPorEndereco(banco: Banco, produtoId: string): Reg
 }
 
 /**
- * O produto tem controle por endereço (algum saldo lançado)? Uma peça parada na avaria ou na
- * quarentena não conta: o resto do estoque continua saindo do endereço do cadastro.
+ * O produto tem controle por endereço (algum saldo lançado)? Uma peça parada na avaria não
+ * conta: o resto do estoque continua saindo do picking do cadastro.
  */
 export function controlaEndereco(banco: Banco, produtoId: string | null | undefined): boolean {
   const lancados = produtoId ? saldosDoProdutoPorEndereco(banco, produtoId) : []
@@ -182,33 +230,38 @@ export function definirSaldo(banco: Banco, produtoId: string, endereco: string, 
 
 /**
  * De onde separar `quantidade` do produto: endereços com saldo livre, picking antes de pulmão,
- * na ordem do caminho. O que não couber vai sem endereço (endereco null) ou, para produto sem
- * controle por endereço, no primeiro endereço do cadastro.
+ * na ordem do caminho, e só então o que ainda está no recebimento. O que não couber vai sem
+ * endereço (endereco null) ou, para produto sem controle por endereço, no picking do cadastro.
  * `encomenda`: a mercadoria pode ter ido do recebimento direto para a expedição, e sai de lá primeiro.
  */
 export function alocarSeparacao(banco: Banco, produto: Registro | undefined, quantidade: number, encomenda = false): { endereco: string | null; quantidade: number; semSaldo: boolean }[] {
-  const config = configEnderecos(produto)
+  const pickings = pickingsDoProduto(produto)
   if (!produto || !controlaEndereco(banco, String(produto.id))) {
-    return [{ endereco: config[0]?.endereco ?? null, quantidade, semSaldo: false }]
+    return [{ endereco: pickings[0]?.endereco ?? null, quantidade, semSaldo: false }]
   }
   const produtoId = String(produto.id)
-  const tipoDe = (endereco: string) => config.find((c) => mesmoEndereco(c.endereco, endereco))?.tipo ?? 'pulmao'
   const noCaminho = comparadorDoCaminho(banco)
   const areas = areasEspeciais(banco)
   const foraDeUso = enderecosForaDeUso(banco)
-  const naExpedicao = (endereco: string) => encomenda && areas.get(normalizarCodigo(endereco)) === 'expedicao'
+  // Ordem de preferência: expedição (só encomenda que foi direto para lá), picking, pulmão e recebimento.
+  // Avaria e expedição comum não são lugar de separar.
+  const preferencia = (endereco: string): number | null => {
+    const area = areas.get(normalizarCodigo(endereco))
+    if (area === 'expedicao') return encomenda ? 0 : null
+    if (area === 'avaria') return null
+    if (area === 'recebimento') return 3
+    return pickings.some((c) => mesmoEndereco(c.endereco, endereco)) ? 1 : 2
+  }
   const candidatos = saldosDoProdutoPorEndereco(banco, produtoId)
-    // Endereço com falta na separação fica bloqueado até ser contado.
-    // Área especial (recebimento, avaria, quarentena, expedição) não é lugar de separar.
-    // Endereço bloqueado ou inativo em Endereços WMS também não.
-    .filter((s) => !s.bloqueadoAteContagem && (!areas.has(normalizarCodigo(s.endereco)) || naExpedicao(String(s.endereco))) && !foraDeUso.has(normalizarCodigo(s.endereco)))
+    // Endereço com falta na separação fica bloqueado até ser contado; posição bloqueada em Endereços também não sai.
+    .filter((s) => !s.bloqueadoAteContagem && !foraDeUso.has(normalizarCodigo(s.endereco)))
     .map((s) => ({
       endereco: String(s.endereco),
       livre: arredQtd((Number(s.quantidade) || 0) - reservadoNoEndereco(banco, produtoId, String(s.endereco))),
-      tipo: tipoDe(String(s.endereco)),
+      preferencia: preferencia(String(s.endereco)),
     }))
-    .filter((c) => c.livre > 0)
-    .sort((a, b) => Number(naExpedicao(b.endereco)) - Number(naExpedicao(a.endereco)) || (a.tipo === b.tipo ? 0 : a.tipo === 'picking' ? -1 : 1) || noCaminho(a.endereco, b.endereco))
+    .filter((c): c is typeof c & { preferencia: number } => c.livre > 0 && c.preferencia != null)
+    .sort((a, b) => a.preferencia - b.preferencia || noCaminho(a.endereco, b.endereco))
   const partes: { endereco: string | null; quantidade: number; semSaldo: boolean }[] = []
   let falta = quantidade
   for (const c of candidatos) {
@@ -221,7 +274,7 @@ export function alocarSeparacao(banco: Banco, produto: Registro | undefined, qua
   return partes
 }
 
-/** Saldo parado em endereço bloqueado ou inativo, em texto para a ordem que ficou sem endereço; ou ''. */
+/** Saldo parado em endereço bloqueado, em texto para a ordem que ficou sem endereço; ou ''. */
 export function saldoForaDeUso(banco: Banco, produtoId: string): string {
   const foraDeUso = enderecosForaDeUso(banco)
   return saldosDoProdutoPorEndereco(banco, produtoId)
@@ -271,8 +324,7 @@ export function novaRequisicao(banco: Banco, dados: Record<string, unknown>, mot
 /** Picking abaixo do mínimo: cria a reposição a partir do pulmão (uma por vez por endereço). */
 export function talvezRepor(banco: Banco, produtoId: string, enderecoPicking: string): Registro | null {
   const produto = colecao(banco, 'produtos').find((p) => p.id === produtoId)
-  const config = configEnderecos(produto)
-  const picking = config.find((c) => mesmoEndereco(c.endereco, enderecoPicking) && c.tipo === 'picking')
+  const picking = pickingsDoProduto(produto).find((c) => mesmoEndereco(c.endereco, enderecoPicking))
   if (!picking || !picking.minimo) return null
   const foraDeUso = enderecosForaDeUso(banco)
   if (foraDeUso.has(normalizarCodigo(picking.endereco))) return null
@@ -285,7 +337,7 @@ export function talvezRepor(banco: Banco, produtoId: string, enderecoPicking: st
     (r) => r.tipoOperacao === 'reposicao' && r.produtoId === produtoId && mesmoEndereco(r.destinoCodigo, picking.endereco) && REQ_ATIVAS.includes(String(r.status))
   )
   if (aberta) return null
-  const alvo = picking.capacidade || picking.minimo * 2
+  const alvo = picking.maximo || picking.minimo * 2
   // Só o que está livre no pulmão (sem o prometido a separações) e fora de bloqueio de contagem.
   const areas = areasEspeciais(banco)
   const noCaminho = comparadorDoCaminho(banco)
@@ -296,8 +348,8 @@ export function talvezRepor(banco: Banco, produtoId: string, enderecoPicking: st
     .sort((a, b) => noCaminho(a.endereco, b.endereco))
   const origem = pulmoes[0]
   if (!origem) return null
-  // Com capacidade cadastrada, não manda mais do que cabe agora no picking.
-  const cabe = picking.capacidade ? Math.max(0, picking.capacidade - saldo) : Infinity
+  // Com máximo cadastrado, não manda mais do que cabe agora no picking.
+  const cabe = picking.maximo ? Math.max(0, picking.maximo - saldo) : Infinity
   const quantidade = arredQtd(Math.min(origem.livre, Math.max(0, alvo - projetado), cabe))
   if (quantidade <= 0) return null
   // Picking que não cobre os pedidos da fila: a reposição passa na frente.
@@ -328,8 +380,8 @@ export function reporPorDemanda(banco: Banco): Registro[] {
   const criadas: Registro[] = []
   for (const produto of colecao(banco, 'produtos')) {
     if (!controlaEndereco(banco, String(produto.id))) continue
-    for (const c of configEnderecos(produto)) {
-      if (c.tipo !== 'picking' || !c.minimo) continue
+    for (const c of pickingsDoProduto(produto)) {
+      if (!c.minimo) continue
       const r = talvezRepor(banco, String(produto.id), c.endereco)
       if (r) criadas.push(r)
     }
@@ -550,14 +602,31 @@ export function aoConcluirRequisicaoEndereco(banco: Banco, r: Registro, usuario:
   }
   if (r.destinoCodigo) {
     moverSaldo(banco, produtoId, String(r.destinoCodigo), qtd, `Entrada de ${r.origemCodigo ?? 'sem endereço'} (${ref})`, usuario, String(r.id))
+    if (r.tipoOperacao === 'armazenagem' && adotarPickingNaPrimeiraGuarda(banco, produtoId, String(r.destinoCodigo))) {
+      r.observacao = [r.observacao, `${r.destinoCodigo} passou a ser o picking do produto (primeira guarda).`].filter(Boolean).join(' ')
+    }
   }
+}
+
+/**
+ * Produto ainda sem picking: a posição onde ele foi guardado pela primeira vez vira o picking.
+ * Área do local e posição que já é picking de outro produto não servem.
+ */
+function adotarPickingNaPrimeiraGuarda(banco: Banco, produtoId: string, destino: string): boolean {
+  const produto = colecao(banco, 'produtos').find((p) => p.id === produtoId)
+  if (!produto || pickingsDoProduto(produto).length) return false
+  const cadastro = colecao(banco, 'enderecosWms').find((a) => mesmoEndereco(a.codigoCompleto, destino))
+  if (!cadastro || areasEspeciais(banco).has(normalizarCodigo(destino))) return false
+  if (colecao(banco, 'produtos').some((p) => p.id !== produtoId && pickingsDoProduto(p).some((c) => mesmoEndereco(c.endereco, destino)))) return false
+  produto.enderecosEstoque = [{ endereco: String(cadastro.codigoCompleto), ordem: 1, minimo: null, maximo: null }]
+  return true
 }
 
 // ─── Rotas ───────────────────────────────────────────────────────────────────
 
 export function linhaDoProduto(banco: Banco, p: Registro) {
   const produtoId = String(p.id)
-  const config = configEnderecos(p)
+  const config = pickingsDoProduto(p)
   const lancados = saldosDoProdutoPorEndereco(banco, produtoId)
   const codigos = [...new Set([...config.map((c) => c.endereco.toUpperCase()), ...lancados.map((s) => String(s.endereco).toUpperCase())])].sort(compararEnderecos)
   const areas = areasEspeciais(banco)
@@ -567,15 +636,15 @@ export function linhaDoProduto(banco: Banco, p: Registro) {
     const s = lancados.find((x) => mesmoEndereco(x.endereco, codigo))
     return {
       endereco: codigo,
-      /** Área especial (recebimento, expedição, avaria, quarentena) ou null se é armazenagem. */
+      /** Área do local (recebimento, expedição ou avaria) ou null se é posição comum. */
       area: areas.get(normalizarCodigo(codigo)) ?? null,
-      /** Endereço bloqueado ou inativo no cadastro: o que está nele não é vendido nem separado. */
+      /** Posição bloqueada (ela ou algo acima dela): o que está nela não é vendido nem separado. */
       foraDeUso: foraDeUso.has(normalizarCodigo(codigo)),
       bloqueadoAteContagem: !!s?.bloqueadoAteContagem,
-      tipo: c?.tipo ?? null,
+      /** Picking é o endereço do cadastro; pulmão é qualquer outra posição onde o produto está. */
+      tipo: c ? ('picking' as const) : areas.has(normalizarCodigo(codigo)) ? null : ('pulmao' as const),
       minimo: c?.minimo ?? 0,
-      capacidade: c?.capacidade ?? 0,
-      noCadastro: !!c,
+      maximo: c?.maximo ?? 0,
       quantidade: saldoNoEndereco(banco, produtoId, codigo),
       reservado: reservadoNoEndereco(banco, produtoId, codigo),
     }
@@ -600,7 +669,7 @@ export function linhaDoProduto(banco: Banco, p: Registro) {
 export type LinhaSaldoProduto = ReturnType<typeof linhaDoProduto>
 
 function enderecoValido(banco: Banco, produto: Registro, endereco: string): boolean {
-  if (configEnderecos(produto).some((c) => mesmoEndereco(c.endereco, endereco))) return true
+  if (pickingsDoProduto(produto).some((c) => mesmoEndereco(c.endereco, endereco))) return true
   return colecao(banco, 'enderecosWms').some((a) => mesmoEndereco(a.codigoCompleto, endereco))
 }
 

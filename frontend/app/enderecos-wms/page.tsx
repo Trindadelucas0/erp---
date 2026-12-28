@@ -27,16 +27,16 @@ import {
   FORM_GERAR_WMS_VAZIO,
   ROTULO_NOVO_FILHO,
   rotuloNivelEstruturaWms,
+  type AreaWms,
   type FormGerarWms,
   type ItemEstruturaWms,
   type NivelEstruturaWms,
 } from '@/lib/estrutura-wms'
 import { EXEMPLO_ENDERECO_WMS, FORMATO_ENDERECO_WMS } from '@/lib/endereco-wms'
 import { ArvoreEnderecosWms, type ApartamentoWms } from '@/components/enderecos-wms/arvore-enderecos-wms'
-import { ModalNivelWms, type AtributosEnderecoWms } from '@/components/enderecos-wms/modal-nivel-wms'
+import { EXTRAS_NIVEL_WMS_VAZIOS, ModalNivelWms, type AlvoModalWms, type ExtrasNivelWms } from '@/components/enderecos-wms/modal-nivel-wms'
 import { PainelOperacoesWms } from '@/components/estoque/painel-operacoes-wms'
-
-const ATRIBUTOS_VAZIOS: AtributosEnderecoWms = { tipoEndereco: 'armazenagem', zona: '', capacidadePesoKg: '' }
+import { ROTULO_AREA } from '@/lib/endereco-wms'
 import {
   ModalGerarEstruturaWms,
   type PreviaCadastroWms,
@@ -94,20 +94,20 @@ function ConteudoEnderecosWms() {
   const [aps, setAps] = useState<Record<string, ApartamentoWms[]>>({})
   const [carregando, setCarregando] = useState(true)
   const [busca, setBusca] = useState('')
-  const [filtroStatus, setFiltroStatus] = useState<'todos' | 'ativo' | 'bloqueado' | 'inativo'>('todos')
+  const [filtroStatus, setFiltroStatus] = useState<'todos' | 'ativo' | 'bloqueado'>('todos')
   const [expandidos, setExpandidos] = useState<Set<string>>(new Set())
   const [erro, setErro] = useState('')
   const [mensagem, setMensagem] = useState('')
 
   const [modalNivel, setModalNivel] = useState(false)
   const [editando, setEditando] = useState(false)
-  const [nivelForm, setNivelForm] = useState<NivelEstruturaWms | 'apartamento'>('departamento')
+  const [nivelForm, setNivelForm] = useState<AlvoModalWms>('departamento')
   const [parentId, setParentId] = useState<string | null>(null)
   const [idEdicao, setIdEdicao] = useState('')
   const [codigo, setCodigo] = useState('')
   const [nome, setNome] = useState('')
   const [status, setStatus] = useState('ativo')
-  const [atributos, setAtributos] = useState<AtributosEnderecoWms>(ATRIBUTOS_VAZIOS)
+  const [extras, setExtras] = useState<ExtrasNivelWms>(EXTRAS_NIVEL_WMS_VAZIOS)
   const [hierarquia, setHierarquia] = useState('')
   const [salvando, setSalvando] = useState(false)
   const [erroModal, setErroModal] = useState('')
@@ -119,7 +119,7 @@ function ConteudoEnderecosWms() {
   const [preview, setPreview] = useState<PreviaCadastroWms | null>(null)
   const [calculandoPreview, setCalculandoPreview] = useState(false)
   const [exclusao, setExclusao] = useState<{
-    tipo: 'no' | 'ap'
+    tipo: 'no' | 'ap' | 'vaga'
     id: string
     titulo: string
     mensagem: string
@@ -130,7 +130,7 @@ function ConteudoEnderecosWms() {
   const carregar = useCallback(async () => {
     setCarregando(true)
     try {
-      const { data } = await clienteHttp.get('/estrutura-wms?incluirInativos=true')
+      const { data } = await clienteHttp.get('/estrutura-wms')
       setArvore(data.arvore ?? [])
       setErro('')
     } catch (err: unknown) {
@@ -156,9 +156,7 @@ function ConteudoEnderecosWms() {
 
   async function carregarAps(nivelId: string) {
     try {
-      const { data } = await clienteHttp.get(
-        `/enderecos-wms?nivelId=${encodeURIComponent(nivelId)}&incluirInativos=true`
-      )
+      const { data } = await clienteHttp.get(`/enderecos-wms?nivelId=${encodeURIComponent(nivelId)}`)
       setAps((prev) => ({ ...prev, [nivelId]: data.enderecos ?? [] }))
     } catch {
       setAps((prev) => ({ ...prev, [nivelId]: [] }))
@@ -178,108 +176,102 @@ function ConteudoEnderecosWms() {
     })
   }
 
-  function abrirNovoDepartamento() {
-    setEditando(false)
-    setNivelForm('departamento')
-    setParentId(null)
-    setIdEdicao('')
-    setCodigo('')
-    setNome('')
-    setStatus('ativo')
-    setHierarquia('')
+  /** Abre o formulário já limpo; cada chamada diz só o que muda. */
+  function abrirModal(dados: {
+    nivel: AlvoModalWms
+    editando: boolean
+    parentId: string | null
+    id?: string
+    codigo?: string
+    nome?: string
+    status?: string
+    extras?: Partial<ExtrasNivelWms>
+    hierarquia?: string
+  }) {
+    setEditando(dados.editando)
+    setNivelForm(dados.nivel)
+    setParentId(dados.parentId)
+    setIdEdicao(dados.id ?? '')
+    setCodigo(dados.codigo ?? '')
+    setNome(dados.nome ?? '')
+    setStatus(dados.status === 'bloqueado' ? 'bloqueado' : 'ativo')
+    setExtras({ ...EXTRAS_NIVEL_WMS_VAZIOS, ...dados.extras })
+    setHierarquia(dados.hierarquia ?? '')
     setErroModal('')
     setModalNivel(true)
+  }
+
+  function abrirNovoLocal() {
+    abrirModal({ nivel: 'departamento', editando: false, parentId: null })
   }
 
   function aoNovoFilho(no: ItemEstruturaWms) {
     const filho = FILHO_NIVEL[no.nivel as NivelEstruturaWms]
     if (!filho) return
-    setEditando(false)
-    setNivelForm(filho)
-    setAtributos(ATRIBUTOS_VAZIOS)
-    setParentId(no.id)
-    setIdEdicao('')
-    setCodigo('')
-    setNome('')
-    setStatus('ativo')
-    setHierarquia(breadcrumb(arvore, no.id))
-    setErroModal('')
-    setModalNivel(true)
+    abrirModal({ nivel: filho, editando: false, parentId: no.id, hierarquia: breadcrumb(arvore, no.id) })
   }
 
   function aoEditarNo(no: ItemEstruturaWms) {
-    setEditando(true)
-    setNivelForm(no.nivel as NivelEstruturaWms)
-    setParentId(no.parentId ?? null)
-    setIdEdicao(no.id)
-    setCodigo(no.codigo)
-    setNome(no.nome)
-    setStatus(no.status ?? (no.ativo ? 'ativo' : 'inativo'))
-    setHierarquia(breadcrumb(arvore, no.id))
-    setErroModal('')
-    setModalNivel(true)
+    abrirModal({
+      nivel: no.nivel as NivelEstruturaWms,
+      editando: true,
+      parentId: no.parentId ?? null,
+      id: no.id,
+      codigo: no.codigo,
+      nome: no.nome,
+      status: no.status,
+      extras: {
+        usaAreasDe: no.usaAreasDe ?? '',
+        capacidadePesoKg: no.capacidadePesoKg ? String(no.capacidadePesoKg).replace('.', ',') : '',
+      },
+      hierarquia: breadcrumb(arvore, no.id),
+    })
   }
 
   function aoEditarAp(ap: ApartamentoWms) {
-    setEditando(true)
-    setNivelForm('apartamento')
-    setParentId(ap.nivelId)
-    setIdEdicao(ap.id)
-    setCodigo(ap.codigo)
-    setNome('')
-    setStatus(ap.status)
-    setAtributos({
-      tipoEndereco: ap.tipoEndereco ?? 'armazenagem',
-      zona: ap.zona ?? '',
-      capacidadePesoKg: ap.capacidadePesoKg ? String(ap.capacidadePesoKg).replace('.', ',') : '',
-    })
-    setHierarquia(ap.codigoCompleto)
-    setErroModal('')
-    setModalNivel(true)
+    abrirModal({ nivel: 'apartamento', editando: true, parentId: ap.nivelId, id: ap.id, codigo: ap.codigo, status: ap.status, hierarquia: ap.codigoCompleto })
+  }
+
+  function aoEditarArea(area: AreaWms) {
+    abrirModal({ nivel: area.vaga ? 'vaga' : 'area', editando: true, parentId: area.localId, id: area.id, nome: area.nome ?? '', status: area.status, hierarquia: area.codigoCompleto })
+  }
+
+  function aoNovaVaga(area: AreaWms) {
+    abrirModal({ nivel: 'vaga', editando: false, parentId: area.localId, hierarquia: area.codigoCompleto })
   }
 
   async function aoSalvarNivel(evento: FormEvent) {
     evento.preventDefault()
-    const codigoOk = completarCodigoNivelWms(nivelForm, codigo)
-    if (!codigoOk) {
-      setErroModal('Preencha o código.')
+    const ehArea = nivelForm === 'area' || nivelForm === 'vaga'
+    const codigoOk = ehArea ? codigo.trim() : completarCodigoNivelWms(nivelForm, codigo)
+    if (!codigoOk && !(ehArea && editando)) {
+      setErroModal(nivelForm === 'vaga' ? 'Informe o número da vaga.' : 'Preencha o código.')
       return
     }
     setSalvando(true)
     setErroModal('')
     try {
-      if (nivelForm === 'apartamento') {
-        if (editando) {
-          await clienteHttp.put(`/enderecos-wms/${idEdicao}`, {
-            codigo: codigoOk,
-            status,
-            ...atributos,
-          })
-        } else {
-          await clienteHttp.post('/enderecos-wms', {
-            nivelId: parentId,
-            codigo: codigoOk,
-            status,
-            ...atributos,
-          })
-        }
+      if (ehArea) {
+        // Área e vaga: o código vem do local. Muda só a situação e, na vaga, o nome.
+        if (editando) await clienteHttp.put(`/enderecos-wms/${idEdicao}`, { status, nome: nivelForm === 'vaga' ? nome.trim() : undefined })
+        else await clienteHttp.post('/enderecos-wms', { localId: parentId, vaga: codigoOk, nome: nome.trim(), status })
+        await carregar()
+      } else if (nivelForm === 'apartamento') {
+        if (editando) await clienteHttp.put(`/enderecos-wms/${idEdicao}`, { codigo: codigoOk, status })
+        else await clienteHttp.post('/enderecos-wms', { nivelId: parentId, codigo: codigoOk, status })
         if (parentId) await carregarAps(parentId)
-      } else if (editando) {
-        await clienteHttp.put(`/estrutura-wms/${idEdicao}`, {
-          codigo: codigoOk,
-          nome: nome.trim() || codigoOk,
-          status,
-        })
         await carregar()
       } else {
-        await clienteHttp.post('/estrutura-wms', {
-          parentId: parentId || undefined,
-          nivel: parentId ? undefined : 'departamento',
+        const corpo = {
           codigo: codigoOk,
           nome: nome.trim() || codigoOk,
           status,
-        })
-        await carregar()
+          usaAreasDe: nivelForm === 'departamento' ? extras.usaAreasDe : undefined,
+          capacidadePesoKg: nivelForm === 'nivel' ? extras.capacidadePesoKg : undefined,
+        }
+        if (editando) await clienteHttp.put(`/estrutura-wms/${idEdicao}`, corpo)
+        else await clienteHttp.post('/estrutura-wms', { ...corpo, parentId: parentId || undefined })
+        await recarregarTudo()
       }
       setModalNivel(false)
       setMensagem('Registro salvo.')
@@ -290,14 +282,17 @@ function ConteudoEnderecosWms() {
     }
   }
 
+  /** A árvore e as posições já abertas: bloquear algo acima muda a situação das posições abaixo. */
+  async function recarregarTudo() {
+    await carregar()
+    await Promise.all(Object.keys(aps).map((nivelId) => carregarAps(nivelId)))
+  }
+
   async function aoStatusNo(no: ItemEstruturaWms, novo: string) {
     try {
-      await clienteHttp.put(`/estrutura-wms/${no.id}`, {
-        codigo: no.codigo,
-        nome: no.nome,
-        status: novo,
-      })
-      await carregar()
+      await clienteHttp.put(`/estrutura-wms/${no.id}`, { status: novo })
+      await recarregarTudo()
+      setMensagem(novo === 'bloqueado' ? `${rotuloNivelEstruturaWms(no.nivel)} ${no.codigo}: bloqueio feito, com tudo o que fica abaixo.` : `${rotuloNivelEstruturaWms(no.nivel)} ${no.codigo}: bloqueio retirado.`)
     } catch (err: unknown) {
       setErro(extrairMensagemApi(err, 'Não foi possível alterar a situação.'))
     }
@@ -305,11 +300,19 @@ function ConteudoEnderecosWms() {
 
   async function aoStatusAp(ap: ApartamentoWms, novo: string) {
     try {
-      await clienteHttp.put(`/enderecos-wms/${ap.id}`, {
-        codigo: ap.codigo,
-        status: novo,
-      })
+      await clienteHttp.put(`/enderecos-wms/${ap.id}`, { status: novo })
       await carregarAps(ap.nivelId)
+      setMensagem(novo === 'bloqueado' ? `Posição ${ap.codigoCompleto} bloqueada.` : `Posição ${ap.codigoCompleto} desbloqueada.`)
+    } catch (err: unknown) {
+      setErro(extrairMensagemApi(err, 'Não foi possível alterar a situação.'))
+    }
+  }
+
+  async function aoStatusArea(area: AreaWms, novo: string) {
+    try {
+      await clienteHttp.put(`/enderecos-wms/${area.id}`, { status: novo })
+      await carregar()
+      setMensagem(novo === 'bloqueado' ? `${area.codigoCompleto} bloqueado.` : `${area.codigoCompleto} desbloqueado.`)
     } catch (err: unknown) {
       setErro(extrairMensagemApi(err, 'Não foi possível alterar a situação.'))
     }
@@ -427,7 +430,7 @@ function ConteudoEnderecosWms() {
       titulo: `Excluir ${nivel} ${no.codigo}?`,
       mensagem:
         qtd > 0
-          ? `Vai apagar este ${nivel.toLowerCase()} e ${qtd} apartamento${qtd === 1 ? '' : 's'} abaixo, se nenhum produto estiver vinculado. Não dá para desfazer.`
+          ? `Vai apagar este ${nivel.toLowerCase()} e ${qtd} ${qtd === 1 ? 'posição' : 'posições'} abaixo, se nenhum produto estiver vinculado. Não dá para desfazer.`
           : `Vai apagar este ${nivel.toLowerCase()} e tudo abaixo sem produto. Não dá para desfazer.`,
     })
   }
@@ -437,8 +440,17 @@ function ConteudoEnderecosWms() {
       tipo: 'ap',
       id: ap.id,
       nivelId: ap.nivelId,
-      titulo: `Excluir apartamento ${ap.codigo}?`,
+      titulo: `Excluir a posição ${ap.codigo}?`,
       mensagem: `Remove ${ap.codigoCompleto}. Se houver produto neste endereço, a exclusão será recusada para você realocar antes.`,
+    })
+  }
+
+  function aoExcluirVaga(area: AreaWms) {
+    setExclusao({
+      tipo: 'vaga',
+      id: area.id,
+      titulo: `Excluir a vaga ${area.codigoCompleto}?`,
+      mensagem: `Remove a vaga da ${ROTULO_AREA[area.area].toLowerCase()}. Se houver mercadoria nela, a exclusão será recusada.`,
     })
   }
 
@@ -447,7 +459,7 @@ function ConteudoEnderecosWms() {
     setExcluindo(true)
     setErro('')
     try {
-      if (exclusao.tipo === 'ap') {
+      if (exclusao.tipo === 'ap' || exclusao.tipo === 'vaga') {
         await clienteHttp.delete(`/enderecos-wms/${exclusao.id}`)
         if (exclusao.nivelId) await carregarAps(exclusao.nivelId)
         await carregar()
@@ -471,10 +483,14 @@ function ConteudoEnderecosWms() {
       <TituloPagina>Endereços</TituloPagina>
       <p className="text-sm text-muted-foreground">
         Formato: <span className="font-mono">{FORMATO_ENDERECO_WMS}</span> (ex.:{' '}
-        <span className="font-mono">{EXEMPLO_ENDERECO_WMS}</span>) — departamento com 2 dígitos, rua e
-        prédio com até 2, nível com 1 e apartamento com 3. Use <strong>Cadastrar endereços</strong>{' '}
+        <span className="font-mono">{EXEMPLO_ENDERECO_WMS}</span>). O local é o galpão (1 ou 2 letras ou números), rua e
+        prédio têm 2 dígitos, o nível tem 1 (1 = chão) e a posição tem 2. Use <strong>Cadastrar endereços</strong>{' '}
         (vários de uma vez, por faixa ou colando códigos) ou <strong>Cadastrar vários aqui</strong> no menu da linha. Excluir
         pede realocação se houver produto no endereço.
+      </p>
+      <p className="text-sm text-muted-foreground">
+        Cada local já vem com três áreas prontas: recebimento, expedição e avaria. Bloquear um local, rua, prédio ou nível
+        bloqueia tudo o que fica abaixo, e o que está guardado ali sai do disponível para venda.
       </p>
       {mensagem && (
         <p className="rounded-md bg-primary/10 px-3 py-2 text-sm text-primary">{mensagem}</p>
@@ -493,8 +509,8 @@ function ConteudoEnderecosWms() {
                   <Plus className="mr-1 inline size-4" />
                   Cadastrar endereços
                 </BotaoPrimario>
-                <Button type="button" variant="outline" onClick={abrirNovoDepartamento}>
-                  Novo departamento
+                <Button type="button" variant="outline" onClick={abrirNovoLocal}>
+                  Novo local
                 </Button>
               </>
             )}
@@ -507,7 +523,7 @@ function ConteudoEnderecosWms() {
             nomeCampo="busca-lista-enderecos-wms"
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
-            placeholder="Código ou trecho (ex.: 14-7-41)"
+            placeholder="Código ou trecho (ex.: A-07-12)"
           />
           <SelectPadrao
             rotulo="Situação"
@@ -515,9 +531,8 @@ function ConteudoEnderecosWms() {
             aoMudar={(v) => setFiltroStatus(v as typeof filtroStatus)}
             opcoes={[
               { value: 'todos', label: 'Todos' },
-              { value: 'ativo', label: 'Ativo' },
+              { value: 'ativo', label: 'Em uso' },
               { value: 'bloqueado', label: 'Bloqueado' },
-              { value: 'inativo', label: 'Inativo' },
             ]}
           />
         </div>
@@ -544,6 +559,10 @@ function ConteudoEnderecosWms() {
             aoStatusAp={aoStatusAp}
             aoExcluirNo={podeEditar ? aoExcluirNo : undefined}
             aoExcluirAp={podeEditar ? aoExcluirAp : undefined}
+            aoEditarArea={aoEditarArea}
+            aoStatusArea={aoStatusArea}
+            aoNovaVaga={aoNovaVaga}
+            aoExcluirVaga={podeEditar ? aoExcluirVaga : undefined}
             aoGerarEmMassa={podeCriar ? aoGerarEmMassa : undefined}
             aoMoverNo={aoMoverNo}
             aoMoverAp={aoMoverAp}
@@ -558,13 +577,14 @@ function ConteudoEnderecosWms() {
         titulo={
           editando
             ? 'Editar'
-            : nivelForm === 'apartamento'
-              ? 'Novo apartamento'
+            : nivelForm === 'vaga'
+              ? 'Nova vaga da expedição'
               : nivelForm === 'departamento'
-                ? 'Novo departamento'
+                ? 'Novo local'
                 : ROTULO_NOVO_FILHO[acharNo(arvore, parentId ?? '')?.nivel ?? 'departamento'] ?? 'Novo'
         }
         nivel={nivelForm}
+        editando={editando}
         hierarquia={hierarquia}
         codigo={codigo}
         nome={nome}
@@ -574,8 +594,11 @@ function ConteudoEnderecosWms() {
         aoMudarCodigo={setCodigo}
         aoMudarNome={setNome}
         aoMudarStatus={setStatus}
-        atributos={atributos}
-        aoMudarAtributos={setAtributos}
+        extras={extras}
+        aoMudarExtras={setExtras}
+        locaisComAreas={departamentos
+          .filter((l) => !l.usaAreasDe && l.id !== idEdicao)
+          .map((l) => ({ id: l.id, rotulo: l.nome && l.nome !== l.codigo ? `${l.codigo} (${l.nome})` : l.codigo }))}
         aoFechar={() => setModalNivel(false)}
         aoSalvar={aoSalvarNivel}
       />

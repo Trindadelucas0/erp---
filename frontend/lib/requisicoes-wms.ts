@@ -146,6 +146,8 @@ export type RequisicaoWms = {
   faltaDestino?: string
   /** Regra que escolheu o destino da guarda (picking, pulmao, livre, avaria, avaria_sem_area...). */
   destinoSugerido?: string | null
+  /** Guarda levada a outro lugar pelo bipe: o destino que o sistema tinha sugerido. */
+  destinoSugeridoCodigo?: string | null
 }
 
 /** Na separação, o que bipar agora: primeiro o endereço, depois o produto. */

@@ -49,6 +49,7 @@ import {
   validarParametrosVendas,
 } from '@/lib/entrega-agendada'
 import { ErroWms, tratarWms } from '@/lib/servidor/wms'
+import { garantirMigracaoEnderecos } from '@/lib/servidor/migracao-enderecos'
 import { tratarPessoas } from '@/lib/servidor/pessoas'
 import { tratarPontoRep, tratarTerminalPonto } from '@/lib/servidor/ponto-rep'
 import { tratarCelularesPonto, tratarPontoCelular } from '@/lib/servidor/ponto-celular'
@@ -109,7 +110,7 @@ import { gravarPresenca, lerAparelho, listarColetores, marcarColetorVisto, prese
 import { versaoPublicadaDoColetor } from '@/lib/servidor/versao-coletor'
 import { CHAVES_DA_LOGISTICA } from '@/lib/menu-grupos'
 import { ErroFuncaoLogistica, tratarFuncoesLogistica } from '@/lib/servidor/funcoes-logistica'
-import { ErroEndereco, tratarEstoqueEnderecos } from '@/lib/servidor/estoque-enderecos'
+import { ErroEndereco, prepararPickingsDoProduto, tratarEstoqueEnderecos } from '@/lib/servidor/estoque-enderecos'
 import { ajustarEstoqueDoProduto } from '@/lib/servidor/ajuste-estoque'
 import { ErroRecebimentoCompra } from '@/lib/servidor/recebimento-compras'
 import { combinadoValido, conferirCombinado } from '@/lib/vendas/combinado-pagamento'
@@ -2694,7 +2695,7 @@ async function crud(
       const conferirCliente = vigiarCliente(banco, corpo)
       const itens = colecao(banco, recurso.colecao)
       // Produto: código único; sem código na tela, o sistema dá o próximo.
-      if (recurso.colecao === 'produtos') recusadoNaCriacao = prepararCodigoNovo(banco, corpo)
+      if (recurso.colecao === 'produtos') recusadoNaCriacao = prepararCodigoNovo(banco, corpo) || prepararPickingsDoProduto(banco, undefined, corpo)
       if (recusadoNaCriacao) return null
       const agora = new Date().toISOString()
       if (ehColecaoDePessoa(recurso.colecao)) prepararContatoEEndereco(banco, recurso.colecao, undefined, corpo)
@@ -2828,6 +2829,8 @@ async function crud(
     if (!item) return null
     travadoNaEdicao = travaDeFluxo(item, banco) || (acao ? '' : conferirDocumentoRepetido(banco, item))
     if (!travadoNaEdicao && recurso.colecao === 'produtos' && !acao && 'sku' in corpo) travadoNaEdicao = prepararTrocaDeCodigo(banco, item, corpo)
+    // Picking do produto: vale tanto pela edição inteira quanto pelo botão Salvar neste produto.
+    if (!travadoNaEdicao && recurso.colecao === 'produtos' && (!acao || acao === 'enderecos-estoque')) travadoNaEdicao = prepararPickingsDoProduto(banco, item, corpo)
     if (travadoNaEdicao) return null
     const liquidoAntes = ehTitulo ? liquidoDoTitulo(item) : 0
     const documentoAntes = ehColecaoDePessoa(recurso.colecao) ? documentoDaPessoa(item) : ''
@@ -2906,12 +2909,14 @@ async function crud(
  * Migrações de dados: conferidas uma vez por processo (não a cada requisição).
  *  - papéis viram cargos com acesso e usuários viram funcionários;
  *  - as contas bancárias saem de cada cadastro para o cadastro único da pessoa;
- *  - os NCMs que os produtos já usam entram no cadastro de NCM.
+ *  - os NCMs que os produtos já usam entram no cadastro de NCM;
+ *  - os endereços do estoque passam para o modelo de locais, áreas e picking único.
  */
 let migracoesFeitas = false
 async function garantirMigracoes() {
   if (migracoesFeitas) return
   await garantirMigracaoAcessos()
+  await garantirMigracaoEnderecos()
   const banco = await lerBanco()
   if (!banco.contasBancariasPessoas || !banco.pessoas || !Array.isArray(banco.ncms) || Array.isArray(banco.auditoria) || haClienteSemCodigo(banco)) {
     await alterarBanco(async (b) => {

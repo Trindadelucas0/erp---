@@ -82,7 +82,7 @@ export function faltaDeEstoque(
   for (const [id, qtd] of pedido) {
     const p = colecao(banco, 'produtos').find((x) => x.id === id)!
     const fisico = Number(p.estoque) || 0
-    // Disponível para vender: sem o reservado e sem o que está em avaria, quarentena ou endereço bloqueado.
+    // Disponível para vender: sem o reservado e sem o que está na avaria ou em endereço bloqueado.
     const saldo = opcoes.disponivel ? arredQtd(fisico - reservado(banco, id, opcoes.ignorarPedidoId, opcoes.ignorarOrcamentoId) - bloqueadoEmAreas(banco, id)) : fisico
     if (qtd > saldo + 1e-9) {
       faltas.push(
@@ -241,7 +241,7 @@ export function saldosDoProduto(banco: Banco, produtoId: string) {
 }
 
 /**
- * Disponível (físico − reservado − avaria, quarentena e endereço bloqueado) de vários produtos numa passada só.
+ * Disponível (físico − reservado − avaria e endereço bloqueado) de vários produtos numa passada só.
  * Mesma conta de saldosDoProduto, para listas (busca de produto do orçamento).
  */
 export function disponiveisDosProdutos(banco: Banco, produtoIds: Iterable<string>): Map<string, number> {

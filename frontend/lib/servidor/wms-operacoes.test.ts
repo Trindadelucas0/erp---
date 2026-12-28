@@ -16,8 +16,8 @@ function banco(extra: Partial<Record<string, unknown>> = {}): Banco {
         unidade: 'SC',
         estoque: 100,
         enderecosEstoque: [
-          { endereco: 'A-01-01-01-01', tipo: 'picking', minimo: 10, capacidade: 40 },
-          { endereco: 'A-01-05-03-01', tipo: 'pulmao' },
+          // Só o picking fica no cadastro. O pulmão é a outra posição onde o produto tem saldo.
+          { endereco: 'A-01-01-01-01', minimo: 10, maximo: 40 },
         ],
       },
       { id: 'p2', nomeVenda: 'Parafuso', sku: 'PAR', unidade: 'UN', estoque: 50, enderecosEstoque: [] },
@@ -72,7 +72,7 @@ describe('guarda dirigida', () => {
     const b = banco({ enderecosWms: [] })
     const s = sugerirEnderecoGuarda(b, produto(b, 'p2'), 5)
     expect(s.endereco).toBeNull()
-    expect(s.motivo).toMatch(/Não há endereço livre/)
+    expect(s.motivo).toMatch(/Não há posição livre/)
   })
 
   it('gera a guarda do que está sem endereço: enche o picking e o resto vai ao pulmão', () => {

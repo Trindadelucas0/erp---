@@ -30,7 +30,7 @@ type Movimento = {
 }
 
 const ROTULO_TIPO: Record<string, string> = { picking: 'Picking', pulmao: 'Pulmão' }
-const ROTULO_AREA: Record<string, string> = { recebimento: 'recebimento', expedicao: 'expedição', avaria: 'avaria (não vende)', quarentena: 'quarentena (não vende)' }
+const ROTULO_AREA: Record<string, string> = { recebimento: 'recebimento', expedicao: 'expedição', avaria: 'avaria (não vende)' }
 
 function dataHora(iso: string) {
   return new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
@@ -139,8 +139,8 @@ function ConteudoSaldos() {
       <div>
         <h1 className="text-lg font-bold">Onde está cada produto</h1>
         <p className="text-sm text-muted-foreground">
-          A separação tira primeiro do picking e depois do pulmão. Quando o picking fica abaixo do mínimo, o sistema cria uma
-          reposição. O estoque total (físico) só baixa na expedição.
+          A separação tira primeiro do picking, depois do pulmão (qualquer outra posição onde o produto está) e, em último caso,
+          do recebimento. Quando o picking fica abaixo do mínimo, o sistema cria uma reposição. O estoque total (físico) só baixa na expedição.
         </p>
       </div>
 
@@ -260,7 +260,7 @@ function ConteudoSaldos() {
                     Gerar guarda de {l.produtoNome}
                   </Button>
                   <span className="text-xs text-muted-foreground">
-                    O sistema escolhe o endereço: picking com espaço, depois pulmão, depois endereço livre.
+                    O sistema escolhe o endereço: picking até o máximo, depois o pulmão (onde o produto já está), depois uma posição livre.
                   </span>
                 </div>
               ) : null}
@@ -288,7 +288,7 @@ function ConteudoSaldos() {
                         <th className="px-2 py-1">Tipo</th>
                         <th className="px-2 py-1 text-right">Saldo</th>
                         <th className="px-2 py-1 text-right">Prometido a separações</th>
-                        <th className="px-2 py-1 text-right">Mínimo / capacidade</th>
+                        <th className="px-2 py-1 text-right">Mínimo / máximo</th>
                         <th className="px-2 py-1">Situação</th>
                         <th className="px-2 py-1">Ação</th>
                       </tr>
@@ -300,16 +300,16 @@ function ConteudoSaldos() {
                           <tr key={e.endereco} className="border-b border-border last:border-0">
                             <td className="px-2 py-1 font-mono">{e.endereco}</td>
                             <td className="px-2 py-1">
-                              {e.area ? `Área de ${ROTULO_AREA[e.area] ?? e.area}` : e.tipo ? ROTULO_TIPO[e.tipo] : 'Fora do cadastro'}
+                              {e.area ? `Área de ${ROTULO_AREA[e.area] ?? e.area}` : e.tipo ? ROTULO_TIPO[e.tipo] : '—'}
                             </td>
                             <td className="px-2 py-1 text-right tabular-nums">{formatarQtd(e.quantidade)}</td>
                             <td className="px-2 py-1 text-right tabular-nums">{formatarQtd(e.reservado)}</td>
                             <td className="px-2 py-1 text-right tabular-nums">
-                              {e.minimo ? formatarQtd(e.minimo) : '—'} / {e.capacidade ? formatarQtd(e.capacidade) : '—'}
+                              {e.minimo ? formatarQtd(e.minimo) : '—'} / {e.maximo ? formatarQtd(e.maximo) : '—'}
                             </td>
                             <td className="px-2 py-1">
                               {e.foraDeUso ? (
-                                <span className="font-semibold text-destructive">Endereço bloqueado ou inativo (não vende)</span>
+                                <span className="font-semibold text-destructive">Endereço bloqueado (não vende)</span>
                               ) : e.bloqueadoAteContagem ? (
                                 <span className="font-semibold text-destructive">Bloqueado até contagem</span>
                               ) : abaixo ? (

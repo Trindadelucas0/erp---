@@ -8,17 +8,13 @@ import { ComboboxEnderecoWms } from '@/components/produtos/combobox-endereco-wms
 import { haEnderecoEstoqueDuplicado } from '@/lib/enderecos-estoque-produto'
 import { lerNumeroBr } from '@/lib/numero-brasileiro'
 
-/** Picking: de onde a separação tira primeiro. Pulmão: reserva que repõe o picking. */
-export type TipoEnderecoEstoque = '' | 'picking' | 'pulmao'
-
+/** Picking do produto: o endereço fixo de onde a separação tira primeiro. O pulmão não tem cadastro. */
 export type EnderecoEstoqueForm = {
   endereco: string
-  /** Vazio: o primeiro endereço é o picking, os demais pulmão. */
-  tipo?: TipoEnderecoEstoque
-  /** Picking: abaixo disto o sistema cria a reposição. */
+  /** Abaixo disto o sistema cria a reposição. */
   minimo?: string
-  /** Picking: quanto cabe (a reposição completa até aqui). */
-  capacidade?: string
+  /** Quanto cabe: a guarda e a reposição enchem até aqui. */
+  maximo?: string
 }
 
 type Props = {
@@ -31,7 +27,7 @@ type Props = {
   aoSalvarNesteProduto?: () => void
 }
 
-const itemVazio = (): EnderecoEstoqueForm => ({ endereco: '', tipo: '', minimo: '', capacidade: '' })
+const itemVazio = (): EnderecoEstoqueForm => ({ endereco: '', minimo: '', maximo: '' })
 
 function linhaDuplicada(itens: EnderecoEstoqueForm[], index: number) {
   const chave = itens[index].endereco.trim().toUpperCase()
@@ -48,9 +44,8 @@ export function enderecoEstoqueParaGravar(e: EnderecoEstoqueForm, ordem: number)
   return {
     endereco: e.endereco.trim(),
     ordem,
-    tipo: e.tipo || null,
     minimo: numero(e.minimo),
-    capacidade: numero(e.capacidade),
+    maximo: numero(e.maximo),
   }
 }
 
@@ -72,30 +67,35 @@ export function ListaEnderecosEstoque({
   return (
     <div className="space-y-3 pb-56">
       <div className="flex items-center justify-between">
-        <p className="text-sm font-medium">Endereços de estoque</p>
+        <p className="text-sm font-medium">Picking (endereço fixo do produto)</p>
         {!disabled && (
-          <Button type="button" variant="outline" size="sm" onClick={() => aoMudar([...itens, itemVazio()])}>
+          <Button type="button" variant="outline" size="sm" name="adicionar-picking" onClick={() => aoMudar([...itens, itemVazio()])}>
             <Plus className="mr-1 size-4" />
-            Adicionar
+            {itens.length ? 'Adicionar outro picking' : 'Adicionar picking'}
           </Button>
         )}
       </div>
       <p className="text-xs text-muted-foreground">
-        Só o apartamento (código completo). A lista e o campo mostram departamento, rua, prédio, nível e apartamento. A separação
-        tira primeiro do picking; quando o picking fica abaixo do mínimo, o sistema cria uma reposição a partir do pulmão.
+        O picking é a posição de onde a separação tira primeiro. Normalmente é um só; use um segundo apenas quando o produto fica em
+        dois galpões. O pulmão (a reserva) não se cadastra: é onde a sobra do picking foi guardada, e o sistema registra sozinho.
+        Abaixo do mínimo o sistema cria a reposição; a guarda e a reposição enchem o picking até o máximo.
       </p>
 
       {itens.length === 0 && (
-        <p className="text-xs text-muted-foreground">Nenhum endereço cadastrado.</p>
+        <p className="text-xs text-muted-foreground">
+          Sem picking cadastrado. Se preferir, deixe assim: a posição onde o produto for guardado pela primeira vez vira o picking dele.
+        </p>
       )}
 
       {itens.map((item, index) => {
         const n = index + 1
-        const tipoEfetivo = item.tipo || (index === 0 ? 'picking' : 'pulmao')
         return (
           <div key={index} className="space-y-2 rounded-lg border border-border p-3">
             <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
               <ComboboxEnderecoWms
+                rotulo={`Picking ${n} *`}
+                nome={`picking-endereco-${n}`}
+                somentePosicoes
                 valor={item.endereco}
                 aoMudar={(codigo) => atualizar(index, { endereco: codigo })}
                 disabled={disabled}
@@ -109,65 +109,45 @@ export function ListaEnderecosEstoque({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    aria-label={`Remover endereço ${n}`}
+                    aria-label={`Remover picking ${n}`}
                     onClick={() => aoMudar(itens.filter((_, i) => i !== index))}
                   >
                     <Trash2 className="size-4" />
-                    <span className="sr-only">Remover</span>
+                    <span>Remover</span>
                   </Button>
                 </div>
               )}
             </div>
-            <div className="grid gap-2 sm:grid-cols-3">
+            <div className="grid gap-2 sm:grid-cols-2">
               <div className="space-y-1">
-                <label htmlFor={`endereco-tipo-${n}`} className="text-xs font-medium">
-                  Tipo do endereço {n}
-                </label>
-                <select
-                  id={`endereco-tipo-${n}`}
-                  name={`endereco-tipo-${n}`}
-                  className={classesCampo}
-                  value={item.tipo ?? ''}
-                  disabled={disabled}
-                  onChange={(e) => atualizar(index, { tipo: e.target.value as TipoEnderecoEstoque })}
-                >
-                  <option value="">Automático ({index === 0 ? 'picking' : 'pulmão'})</option>
-                  <option value="picking">Picking (separação)</option>
-                  <option value="pulmao">Pulmão (reserva)</option>
-                </select>
-              </div>
-              <div className="space-y-1">
-                <label htmlFor={`endereco-minimo-${n}`} className="text-xs font-medium">
+                <label htmlFor={`picking-minimo-${n}`} className="text-xs font-medium">
                   Mínimo para repor
                 </label>
                 <input
-                  id={`endereco-minimo-${n}`}
-                  name={`endereco-minimo-${n}`}
+                  id={`picking-minimo-${n}`}
+                  name={`picking-minimo-${n}`}
                   inputMode="decimal"
                   className={classesCampo}
                   value={item.minimo ?? ''}
-                  disabled={disabled || tipoEfetivo !== 'picking'}
+                  disabled={disabled}
                   onChange={(e) => atualizar(index, { minimo: e.target.value })}
                 />
               </div>
               <div className="space-y-1">
-                <label htmlFor={`endereco-capacidade-${n}`} className="text-xs font-medium">
-                  Capacidade
+                <label htmlFor={`picking-maximo-${n}`} className="text-xs font-medium">
+                  Máximo que cabe
                 </label>
                 <input
-                  id={`endereco-capacidade-${n}`}
-                  name={`endereco-capacidade-${n}`}
+                  id={`picking-maximo-${n}`}
+                  name={`picking-maximo-${n}`}
                   inputMode="decimal"
                   className={classesCampo}
-                  value={item.capacidade ?? ''}
-                  disabled={disabled || tipoEfetivo !== 'picking'}
-                  onChange={(e) => atualizar(index, { capacidade: e.target.value })}
+                  value={item.maximo ?? ''}
+                  disabled={disabled}
+                  onChange={(e) => atualizar(index, { maximo: e.target.value })}
                 />
               </div>
             </div>
-            {tipoEfetivo !== 'picking' ? (
-              <p className="text-xs text-muted-foreground">Mínimo e capacidade valem só para o picking.</p>
-            ) : null}
           </div>
         )
       })}
@@ -187,7 +167,7 @@ export function ListaEnderecosEstoque({
         </div>
       ) : !disabled ? (
         <p className="text-xs text-muted-foreground">
-          Os endereços entram ao clicar em Cadastrar produto no rodapé.
+          O picking entra ao clicar em Cadastrar produto no rodapé.
         </p>
       ) : null}
     </div>

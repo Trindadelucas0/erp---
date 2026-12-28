@@ -109,9 +109,16 @@ export function TelaExecucaoRequisicao({
           {item.qtdDisponivel != null ? ` · Disponível: ${item.qtdDisponivel} UN` : ''}
         </p>
         {item.tipoOperacao === 'armazenagem' ? (
-          <p className="mt-2 break-all text-base font-semibold">
-            Destino: {item.destinoCodigo || '—'}
-          </p>
+          <>
+            <p className="mt-2 break-all text-base font-semibold">Destino: {item.destinoCodigo || '—'}</p>
+            {item.destinoSugeridoCodigo && item.destinoSugeridoCodigo !== item.destinoCodigo ? (
+              <p role="status" className="mt-1 text-sm font-medium text-amber-700">
+                Destino trocado pelo bipe. O sugerido era {item.destinoSugeridoCodigo}.
+              </p>
+            ) : item.destinoCodigo && item.destinoSugerido !== 'avaria' && item.destinoSugerido !== 'expedicao' && !item.conferidoDestinoEm ? (
+              <p className="mt-1 text-xs text-muted-foreground">Vai guardar em outra posição? Bipe a etiqueta dela e o destino muda.</p>
+            ) : null}
+          </>
         ) : (
           <p className="mt-1 break-all text-muted-foreground">
             {(item.origemCodigo || '—') + ' → ' + (item.destinoCodigo || '—')}

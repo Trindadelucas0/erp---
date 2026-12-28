@@ -35,7 +35,7 @@ import { ATIVIDADES_DO_DEPOSITO, rotuloAtividade, type AtividadeLogistica } from
 import { atividadesDaPessoa, atividadesDoCargo } from '@/lib/servidor/funcoes-logistica'
 import { faltaDeEstoque, itensQueSaem, produtoDoItem, saldosDoProduto } from '@/lib/servidor/estoque'
 import { itensPorSeparar, textoPorSeparar } from '@/lib/servidor/cobertura-separacao'
-import { defeitoComGuardaCancelada } from '@/lib/servidor/caminho-wms'
+import { areaDoEndereco, defeitoComGuardaCancelada } from '@/lib/servidor/caminho-wms'
 import { aoCancelarGuardaDaDevolucao, aoGuardarDevolucao, aoReabrirGuardaDaDevolucao, pendenciaDaGuardaComProblema, reencaminharGuardaDaDevolucao } from '@/lib/servidor/devolucoes'
 import { validarQualidade } from '@/lib/devolucoes'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
@@ -58,7 +58,7 @@ import { criarRestoDaGuarda, lerQuantidadeExecutada, MOVEM_SALDO, problemaDaQuan
 import { arredQtd } from '@/lib/missoes-separacao'
 import { textosContemTodosTermos } from '@/lib/normalizar-busca'
 import { formatarNumeroRequisicao, rotuloNfDaRequisicao } from '@/lib/requisicoes-wms'
-import { sugerirEnderecoGuarda } from '@/lib/servidor/wms-operacoes'
+import { outroDestinoDaGuarda, sugerirEnderecoGuarda } from '@/lib/servidor/wms-operacoes'
 import { hojeDataCivil, retiradaVencida } from '@/lib/entrega-agendada'
 import { encomendasQueChegaram } from '@/lib/servidor/chamadas-logistica'
 import { chamarNoPainel, gerarTokenDoPainel, tokenDoPainel } from '@/lib/servidor/painel-cliente'
@@ -961,7 +961,17 @@ export function tratarRequisicoes(
       if (!valor) throw new ErroLogistica('Informe o valor conferido.')
       if (etapa === 'origem' || etapa === 'destino') {
         const esperado = String((etapa === 'origem' ? r.origemCodigo : r.destinoCodigo) ?? '')
-        if (!confereEndereco(valor, esperado)) throw new ErroLogistica(`ENDEREÇO INCORRETO: esperado ${esperado || '(sem endereço)'}.`, 409)
+        if (!confereEndereco(valor, esperado)) {
+          // Guarda: a pessoa pode levar a outra posição. O bipe do lugar novo troca o destino da ordem.
+          const trocaNaGuarda = etapa === 'destino' && r.tipoOperacao === 'armazenagem' && !!r.produtoId && !!esperado && !areaDoEndereco(banco, esperado)
+          if (!trocaNaGuarda) throw new ErroLogistica(`ENDEREÇO INCORRETO: esperado ${esperado || '(sem endereço)'}.`, 409)
+          const novo = outroDestinoDaGuarda(banco, r, valor)
+          if ('problema' in novo) throw new ErroLogistica(novo.problema, 409)
+          r.destinoSugeridoCodigo = r.destinoSugeridoCodigo ?? esperado
+          r.destinoCodigo = novo.codigo
+          r.destinoEnderecoId = idDoEndereco(banco, novo.codigo)
+          r.observacao = [r.observacao, `Destino trocado pelo bipe: de ${esperado} para ${novo.codigo}.`].filter(Boolean).join(' ')
+        }
         r[etapa === 'origem' ? 'conferidoOrigemEm' : 'conferidoDestinoEm'] = agora()
         r[etapa === 'origem' ? 'conferidoOrigemValor' : 'conferidoDestinoValor'] = valor
       } else if (etapa === 'produto') {

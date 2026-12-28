@@ -252,8 +252,8 @@ function numeroIlegivelNoForm(form: FormProduto): string {
       [`Comprimento da embalagem ${i + 1}`, e.comprimentoCm],
     ]),
     ...form.enderecosEstoque.flatMap((e, i): [string, string | undefined][] => [
-      [`Mínimo do endereço ${i + 1}`, e.minimo],
-      [`Capacidade do endereço ${i + 1}`, e.capacidade],
+      [`Mínimo do picking ${i + 1}`, e.minimo],
+      [`Máximo do picking ${i + 1}`, e.maximo],
     ]),
     ...form.fornecedores.flatMap((f, i): [string, string | undefined][] => [
       [`Múltiplo de entrada do fornecedor ${i + 1}`, f.multiploEntrada],
@@ -767,14 +767,12 @@ function ConteudoDaPagina() {
       })),
       enderecosEstoque: ((p.enderecosEstoque as Array<{
         endereco: string
-        tipo?: string | null
         minimo?: number | null
-        capacidade?: number | null
+        maximo?: number | null
       }>) ?? []).map((e) => ({
         endereco: e.endereco,
-        tipo: e.tipo === 'picking' || e.tipo === 'pulmao' ? e.tipo : '',
         minimo: textoDoNumero(e.minimo),
-        capacidade: textoDoNumero(e.capacidade),
+        maximo: textoDoNumero(e.maximo),
       })),
       nomeCompra: (p.nomeCompra as string | null) ?? '',
       precoCusto: textoDoNumero(p.precoCusto),
@@ -1092,7 +1090,7 @@ function ConteudoDaPagina() {
       payloadOriginal.current = { ...payloadOriginal.current, enderecosEstoque }
       setMensagemEnderecosProduto('Gravado neste produto.')
     } catch (err: unknown) {
-      setErro(extrairMensagemApi(err, 'Não foi possível salvar os endereços neste produto.'))
+      setErro(extrairMensagemApi(err, 'Não foi possível salvar o picking neste produto.'))
     } finally {
       setSalvandoEnderecosProduto(false)
     }

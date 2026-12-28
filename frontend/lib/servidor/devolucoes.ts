@@ -31,7 +31,7 @@ import { movimentar, produtoDoItem } from '@/lib/servidor/estoque'
 import { lancarDevolucaoNoFinanceiro } from '@/lib/servidor/financeiro-vendas'
 import { gerarNotaDeDevolucao } from '@/lib/servidor/notas-fiscais'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
-import { areaDoTipo, areaForaDaVenda, tipoDoEndereco } from '@/lib/servidor/caminho-wms'
+import { areaDoEndereco, areaDoTipo, areaForaDaVenda } from '@/lib/servidor/caminho-wms'
 import { sugerirEnderecoGuarda } from '@/lib/servidor/wms-operacoes'
 import { ajustarSeparacaoAposDevolucao } from '@/lib/servidor/logistica'
 import { ehPedidoDividido } from '@/lib/pedido-dividido'
@@ -195,7 +195,7 @@ function codigoEnderecoWms(banco: Banco, codigo: string | null): string | null {
 
 /**
  * Para onde vai a mercadoria devolvida:
- *  - perfeita: guarda dirigida (picking com espaço, pulmão do produto ou endereço livre);
+ *  - perfeita: guarda dirigida (picking com espaço, pulmão do produto ou posição livre);
  *  - qualquer outra condição: área de avaria, que não conta como disponível para venda.
  */
 export function destinoDaMercadoriaDevolvida(
@@ -211,7 +211,7 @@ export function destinoDaMercadoriaDevolvida(
       : {
           endereco: null,
           regra: 'avaria_sem_area',
-          motivo: `Mercadoria com problema (${rotuloCondicao(condicao)}), mas não há endereço do tipo Avaria cadastrado em Estoque e endereços: deixe a mercadoria separada, cadastre o endereço e conclua a guarda depois.`,
+          motivo: `Mercadoria com problema (${rotuloCondicao(condicao)}), mas não há área de avaria em uso em Endereços (ela nasce junto com o local): deixe a mercadoria separada, cadastre o local ou desbloqueie a avaria e conclua a guarda depois.`,
         }
   }
   if (!produto) return { endereco: null, regra: 'nenhum', motivo: 'Produto sem cadastro: escolha o destino na ordem.' }
@@ -226,13 +226,13 @@ export function destinoDaMercadoriaDevolvida(
 export function reencaminharGuardaDaDevolucao(banco: Banco, requisicao: Registro): string {
   const condicao = (requisicao.qualidade as ConferenciaQualidade | undefined)?.condicao
   if (!condicao) return ''
-  const estaNaAvaria = tipoDoEndereco(banco, requisicao.destinoCodigo) === 'avaria'
+  const estaNaAvaria = areaDoEndereco(banco, requisicao.destinoCodigo) === 'avaria'
   if ((condicao !== 'perfeita') === estaNaAvaria) return ''
   const produto = colecao(banco, 'produtos').find((p) => p.id === requisicao.produtoId)
   const novo = destinoDaMercadoriaDevolvida(banco, produto, Number(requisicao.quantidade) || 1, condicao)
   if (!novo.endereco) {
     // Com problema e sem área de avaria: não pode ficar com o destino de venda.
-    if (condicao !== 'perfeita' && !areaForaDaVenda(tipoDoEndereco(banco, requisicao.destinoCodigo))) {
+    if (condicao !== 'perfeita' && !areaForaDaVenda(areaDoEndereco(banco, requisicao.destinoCodigo))) {
       requisicao.destinoCodigo = null
       requisicao.destinoEnderecoId = null
       requisicao.destinoSugerido = novo.regra
@@ -254,13 +254,13 @@ export function reencaminharGuardaDaDevolucao(banco: Banco, requisicao: Registro
 }
 
 /**
- * Na hora de concluir a guarda: mercadoria com problema só termina na área de avaria (ou
- * quarentena); em outro lugar voltaria a ser vendida. Devolve null quando pode concluir.
+ * Na hora de concluir a guarda: mercadoria com problema só termina na área de avaria; em
+ * outro lugar voltaria a ser vendida. Devolve null quando pode concluir.
  * `trocou`: a área foi cadastrada depois e a ordem ganhou destino, falta bipar o endereço.
  */
 export function pendenciaDaGuardaComProblema(banco: Banco, r: Registro): { trocou: boolean; aviso: string } | null {
   const condicao = (r.qualidade as ConferenciaQualidade | undefined)?.condicao
-  const naArea = () => areaForaDaVenda(tipoDoEndereco(banco, r.destinoCodigo))
+  const naArea = () => areaForaDaVenda(areaDoEndereco(banco, r.destinoCodigo))
   if (!condicao || condicao === 'perfeita' || naArea()) return null
   const aviso = reencaminharGuardaDaDevolucao(banco, r)
   return naArea()

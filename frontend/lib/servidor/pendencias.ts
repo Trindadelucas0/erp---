@@ -11,7 +11,7 @@ import { etapaDoPedido, modalidadeDoPedido, normalizarCodigo } from '@/lib/logis
 import { colecao, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { destinoDaNota } from '@/lib/servidor/destino-nota'
 import { idDoPedidoDeVenda, pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
-import { ajustesInventarioPendentes, configEnderecos, faltaDestino } from '@/lib/servidor/estoque-enderecos'
+import { ajustesInventarioPendentes, faltaDestino, pickingsDoProduto } from '@/lib/servidor/estoque-enderecos'
 import { recebimentoParado } from '@/lib/servidor/painel-logistica'
 import { planoCiclico } from '@/lib/servidor/wms-operacoes'
 import { ctesParaResolver } from '@/lib/servidor/focus-ctes-recebidos'
@@ -398,8 +398,8 @@ function logistica(banco: Banco, agora: Date, itens: PendenciaDoServidor[]) {
   let abaixo = 0
   let semReposicao = 0
   for (const produto of colecao(banco, 'produtos')) {
-    for (const c of configEnderecos(produto)) {
-      if (c.tipo !== 'picking' || !c.minimo) continue
+    for (const c of pickingsDoProduto(produto)) {
+      if (!c.minimo) continue
       const chave = `${produto.id}|${normalizarCodigo(c.endereco)}`
       // Produto que ainda não controla endereço não tem saldo lançado: não é pendência de picking.
       if (!saldo.has(chave) || (saldo.get(chave) ?? 0) >= c.minimo) continue

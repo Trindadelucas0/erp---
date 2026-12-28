@@ -1,9 +1,9 @@
 /**
  * Operações do WMS em cima do saldo por endereço (ver lib/servidor/estoque-enderecos.ts):
  *
- *  - Guarda dirigida: o sistema sugere onde guardar (picking se couber, depois o pulmão do
- *    produto, depois um endereço livre perto do picking) e cria a ordem de guarda do que
- *    está sem endereço.
+ *  - Guarda dirigida: o sistema sugere onde guardar (picking até o máximo, depois a posição
+ *    que já tem o produto, depois uma posição livre perto do picking) e cria a ordem de guarda
+ *    do que está sem endereço. O pulmão não tem cadastro: é onde a sobra do picking foi guardada.
  *  - Inventário cíclico: curva ABC pelas saídas e contagem programada por classe
  *    (A conta mais vezes que C). Gera as contagens às cegas dos endereços vencidos.
  *  - Indicadores: acurácia do inventário, ocupação, mercadoria sem endereço, tempo de guarda,
@@ -24,16 +24,17 @@ import { normalizarCodigo } from '@/lib/logistica'
 import { numeroRecebido } from '@/lib/numero-brasileiro'
 import { colecao, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { pedidosDaLogistica } from '@/lib/servidor/partes-pedido'
-import { cadastroDoEndereco, comparadorDoCaminho, defeitoComGuardaCancelada, enderecosNoCaminho, parametrosCaminho, tipoEnderecoValido } from '@/lib/servidor/caminho-wms'
+import { areaDoRegistro, areasEspeciais, comparadorDoCaminho, defeitoComGuardaCancelada, enderecosForaDeUso, enderecosNoCaminho, limitesDePeso, parametrosCaminho } from '@/lib/servidor/caminho-wms'
 import {
   ErroEndereco,
-  configEnderecos,
+  pickingsDoProduto,
   controlaEndereco,
   criarInventarioEndereco,
   linhaDoProduto,
   novaRequisicao,
   reporPorDemanda,
   saldoNoEndereco,
+  saldosDoProdutoPorEndereco,
 } from '@/lib/servidor/estoque-enderecos'
 
 type Resposta = { corpo: unknown; status?: number }
@@ -47,7 +48,7 @@ const numero = (v: unknown) => Number(String(v ?? '').replace(',', '.'))
 
 export type SugestaoGuarda = {
   endereco: string | null
-  /** Quanto cabe no endereço sugerido (null = sem capacidade cadastrada, cabe tudo). */
+  /** Quanto cabe no endereço sugerido (null = picking sem máximo ou pulmão: cabe tudo). */
   cabe: number | null
   regra: 'picking' | 'pulmao' | 'livre' | 'nenhum'
   motivo: string
@@ -64,27 +65,23 @@ function aCaminho(banco: Banco, produtoId: string, endereco: string): number {
   return arredQtd(total)
 }
 
-/** Endereços que não servem para guarda livre: com saldo, no cadastro de algum produto ou com tarefa a caminho. */
+/** Posições que não servem para guarda livre: com saldo, picking de algum produto ou com tarefa a caminho. */
 function enderecosOcupados(banco: Banco): Set<string> {
   const ocupados = new Set<string>()
   for (const s of colecao(banco, 'saldosEndereco')) if ((Number(s.quantidade) || 0) > 0) ocupados.add(normalizarCodigo(s.endereco))
-  for (const p of colecao(banco, 'produtos')) for (const c of configEnderecos(p)) ocupados.add(normalizarCodigo(c.endereco))
+  for (const p of colecao(banco, 'produtos')) for (const c of pickingsDoProduto(p)) ocupados.add(normalizarCodigo(c.endereco))
   for (const r of colecao(banco, 'requisicoes')) {
     if (REQ_ATIVAS.includes(String(r.status)) && r.destinoCodigo) ocupados.add(normalizarCodigo(r.destinoCodigo))
   }
   return ocupados
 }
 
-/** Mesma zona e mesma rua do endereço de referência (DEP-RUA) vêm primeiro; depois, a ordem do caminho. */
+/** A mesma rua do endereço de referência (LOCAL-RUA) vem primeiro; depois, a ordem do caminho. */
 function ordenarPorProximidade(banco: Banco, codigos: string[], referencia: string | null): string[] {
   const rua = (c: string) => c.split('-').slice(0, 2).join('-').toUpperCase()
-  const zona = (c: string | null) => String(cadastroDoEndereco(banco, c)?.zona ?? '').trim().toUpperCase()
   const alvo = referencia ? rua(referencia) : ''
-  const zonaAlvo = zona(referencia)
-  const zonaDe = new Map(codigos.map((c) => [c, zona(c)]))
   const noCaminho = comparadorDoCaminho(banco)
-  const foraDaZona = (c: string) => (zonaAlvo && zonaDe.get(c) === zonaAlvo ? 0 : 1)
-  return [...codigos].sort((a, b) => foraDaZona(a) - foraDaZona(b) || (rua(a) === alvo ? 0 : 1) - (rua(b) === alvo ? 0 : 1) || noCaminho(a, b))
+  return [...codigos].sort((a, b) => (rua(a) === alvo ? 0 : 1) - (rua(b) === alvo ? 0 : 1) || noCaminho(a, b))
 }
 
 /** Peso (kg) de uma unidade do produto, se estiver no cadastro. */
@@ -92,82 +89,96 @@ const pesoUnitario = (produto: Registro) => Number(produto.pesoKg ?? produto.pes
 
 /**
  * Onde guardar `quantidade` do produto:
- *  1. picking do produto, se abaixo do mínimo ou com espaço (capacidade − saldo − a caminho);
- *  2. pulmão do cadastro do produto (primeiro o que já tem saldo dele, para não espalhar);
- *  3. endereço ativo e livre, o mais perto do picking;
+ *  1. no picking dele, até o máximo (sem máximo cadastrado, cabe tudo);
+ *  2. no pulmão: a posição que já tem o produto guardado, para não espalhar;
+ *  3. numa posição livre, a mais perto do picking;
  *  4. nenhum: avisa em texto para a pessoa escolher.
+ * Posição bloqueada e área do local nunca são sugeridas, nem posição cujo nível não aguenta o peso.
  */
 export function sugerirEnderecoGuarda(banco: Banco, produto: Registro, quantidade: number, ignorar: string[] = []): SugestaoGuarda {
   const produtoId = String(produto.id)
-  const config = configEnderecos(produto).filter((c) => !ignorar.some((i) => mesmo(i, c.endereco)))
-  const ativos = colecao(banco, 'enderecosWms').filter((a) => (a.status ?? 'ativo') === 'ativo')
-  const existeEAtivo = (codigo: string) => {
-    const ap = colecao(banco, 'enderecosWms').find((a) => mesmo(a.codigoCompleto, codigo))
-    // Endereço só do cadastro do produto (fora da estrutura WMS) continua valendo.
-    return !ap || (ap.status ?? 'ativo') === 'ativo'
+  const foraDeUso = enderecosForaDeUso(banco)
+  const limites = limitesDePeso(banco)
+  const pesoTotal = pesoUnitario(produto) * quantidade
+  const serve = (codigo: string) => {
+    const chave = normalizarCodigo(codigo)
+    if (foraDeUso.has(chave) || ignorar.some((i) => mesmo(i, codigo))) return false
+    const limite = limites.get(chave)
+    return !(pesoTotal > 0 && limite && pesoTotal > limite)
   }
+  const pickings = pickingsDoProduto(produto)
 
-  for (const c of config.filter((x) => x.tipo === 'picking' && existeEAtivo(x.endereco))) {
+  for (const c of pickings.filter((x) => serve(x.endereco))) {
     const ocupado = arredQtd(saldoNoEndereco(banco, produtoId, c.endereco) + aCaminho(banco, produtoId, c.endereco))
-    if (c.capacidade > 0) {
-      const espaco = arredQtd(c.capacidade - ocupado)
-      if (espaco > 0) {
-        return {
-          endereco: c.endereco,
-          cabe: espaco,
-          regra: 'picking',
-          motivo: `Picking do produto com espaço para ${espaco} (capacidade ${c.capacidade}, ocupado ${ocupado}).`,
-        }
-      }
-    } else if (c.minimo > 0 ? ocupado < c.minimo : !config.some((x) => x.tipo === 'pulmao')) {
-      return {
-        endereco: c.endereco,
-        cabe: null,
-        regra: 'picking',
-        motivo: c.minimo > 0 ? `Picking abaixo do mínimo (${ocupado} de ${c.minimo}).` : 'Único endereço do cadastro do produto.',
-      }
+    if (!c.maximo) return { endereco: c.endereco, cabe: null, regra: 'picking', motivo: 'Picking do produto (sem máximo cadastrado).' }
+    const espaco = arredQtd(c.maximo - ocupado)
+    if (espaco > 0) {
+      return { endereco: c.endereco, cabe: espaco, regra: 'picking', motivo: `Picking do produto com espaço para ${espaco} (máximo ${c.maximo}, ocupado ${ocupado}).` }
     }
   }
 
-  const pulmoes = config
-    .filter((x) => x.tipo === 'pulmao' && existeEAtivo(x.endereco))
-    .map((c) => ({ ...c, saldo: saldoNoEndereco(banco, produtoId, c.endereco) }))
-    .sort((a, b) => (a.saldo > 0 ? 0 : 1) - (b.saldo > 0 ? 0 : 1) || compararEnderecos(a.endereco, b.endereco))
-  if (pulmoes.length) {
-    const p = pulmoes[0]
+  const picking = pickings[0]?.endereco ?? null
+  const areas = areasEspeciais(banco)
+  // Pulmão: onde o produto já está, ou para onde outra guarda dele já está indo (não espalha).
+  const comOProduto = [
+    ...saldosDoProdutoPorEndereco(banco, produtoId).filter((s) => (Number(s.quantidade) || 0) > 0).map((s) => String(s.endereco)),
+    ...colecao(banco, 'requisicoes')
+      .filter((r) => r.produtoId === produtoId && r.tipoOperacao === 'armazenagem' && REQ_ATIVAS.includes(String(r.status)) && r.destinoCodigo)
+      .map((r) => String(r.destinoCodigo)),
+  ]
+  const pulmoes = [...new Set(comOProduto.map((c) => c.toUpperCase()))].filter((c) => !areas.has(normalizarCodigo(c)) && !pickings.some((x) => mesmo(x.endereco, c)) && serve(c))
+  const [pulmao] = ordenarPorProximidade(banco, pulmoes, picking)
+  if (pulmao) {
+    const guardado = saldoNoEndereco(banco, produtoId, pulmao)
     return {
-      endereco: p.endereco,
+      endereco: pulmao,
       cabe: null,
       regra: 'pulmao',
-      motivo: p.saldo > 0 ? `Pulmão do produto que já tem ${p.saldo} guardado.` : 'Pulmão do cadastro do produto.',
+      motivo: guardado > 0 ? `Pulmão: posição que já tem ${guardado} do produto guardado.` : 'Posição para onde outra guarda deste produto já está indo.',
     }
   }
 
   const ocupados = enderecosOcupados(banco)
-  const pesoTotal = pesoUnitario(produto) * quantidade
-  const livres = ativos
-    // Só endereço de armazenagem: recebimento, expedição, avaria e quarentena não recebem guarda.
-    .filter((a) => tipoEnderecoValido(a.tipoEndereco) === 'armazenagem')
-    // Com peso no produto e limite no endereço, não sugere onde o peso não cabe.
-    .filter((a) => !(pesoTotal > 0 && Number(a.capacidadePesoKg) > 0 && pesoTotal > Number(a.capacidadePesoKg)))
-    .map((a) => String(a.codigoCompleto ?? ''))
-    .filter((c) => c && !ocupados.has(normalizarCodigo(c)) && !ignorar.some((i) => mesmo(i, c)))
-  const picking = config.find((x) => x.tipo === 'picking')?.endereco ?? null
+  const livres = colecao(banco, 'enderecosWms')
+    .filter((a) => !areaDoRegistro(a) && a.codigoCompleto)
+    .map((a) => String(a.codigoCompleto))
+    .filter((c) => !ocupados.has(normalizarCodigo(c)) && serve(c))
   const [livre] = ordenarPorProximidade(banco, livres, picking)
   if (livre) {
     return {
       endereco: livre,
       cabe: null,
       regra: 'livre',
-      motivo: picking ? `Endereço livre mais perto do picking ${picking}.` : 'Primeiro endereço livre na ordem do caminho.',
+      motivo: picking ? `Posição livre mais perto do picking ${picking}.` : 'Produto ainda sem picking: a posição onde ele for guardado passa a ser o picking dele.',
     }
   }
   return {
     endereco: null,
     cabe: null,
     regra: 'nenhum',
-    motivo: `Não há endereço livre para ${quantidade} de ${produto.nomeVenda ?? 'produto'}: cadastre endereços em Estoque e endereços ou escolha o destino na ordem.`,
+    motivo: `Não há posição livre para ${quantidade} de ${produto.nomeVenda ?? 'produto'}: cadastre posições em Endereços ou escolha o destino na ordem.`,
   }
+}
+
+/**
+ * A pessoa bipou, na guarda, um lugar diferente do sugerido. Devolve o código do novo destino
+ * quando ele serve, ou o motivo da recusa. Serve: posição cadastrada, em uso, que não seja o
+ * picking de outro produto e cujo nível aguente o peso. Área do local não serve.
+ */
+export function outroDestinoDaGuarda(banco: Banco, r: Registro, bipado: string): { codigo: string } | { problema: string } {
+  const semSeparador = (v: unknown) => normalizarCodigo(v).replace(/[^A-Z0-9]/g, '')
+  const cadastro = colecao(banco, 'enderecosWms').find((a) => a.codigoCompleto && (mesmo(a.codigoCompleto, bipado) || semSeparador(a.codigoCompleto) === semSeparador(bipado)))
+  if (!cadastro) return { problema: `ENDEREÇO INCORRETO: "${bipado}" não existe em Endereços. O sugerido é ${r.destinoCodigo}.` }
+  const codigo = String(cadastro.codigoCompleto)
+  if (areaDoRegistro(cadastro)) return { problema: `${codigo} é uma área do local, não é lugar de guardar. O sugerido é ${r.destinoCodigo}.` }
+  if (enderecosForaDeUso(banco).has(normalizarCodigo(codigo))) return { problema: `${codigo} está bloqueado. Guarde em ${r.destinoCodigo} ou em outra posição.` }
+  const dono = colecao(banco, 'produtos').find((p) => p.id !== r.produtoId && pickingsDoProduto(p).some((c) => mesmo(c.endereco, codigo)))
+  if (dono) return { problema: `${codigo} é o picking de ${dono.nomeVenda ?? 'outro produto'}. Guarde em ${r.destinoCodigo} ou em outra posição.` }
+  const produto = colecao(banco, 'produtos').find((p) => p.id === r.produtoId)
+  const limite = limitesDePeso(banco).get(normalizarCodigo(codigo))
+  const peso = produto ? pesoUnitario(produto) * (Number(r.qtdExecutada) || Number(r.quantidade) || 0) : 0
+  if (limite && peso > limite) return { problema: `${codigo} aguenta até ${limite} kg e esta guarda pesa ${arredQtd(peso)} kg. Escolha outra posição.` }
+  return { codigo }
 }
 
 /** Quanto do produto está sem endereço e ainda sem ordem de guarda aberta. */
@@ -185,7 +196,7 @@ export function pendenteDeGuarda(banco: Banco, produto: Registro): number {
 
 /**
  * Cria as ordens de guarda do que está sem endereço: enche o picking primeiro e manda o
- * resto para o pulmão ou endereço livre. Devolve as ordens criadas.
+ * resto para o pulmão ou para uma posição livre. Devolve as ordens criadas.
  */
 export function gerarGuarda(banco: Banco, produto: Registro, quantidade: number, origem: string, origemCodigo: string | null = null): Registro[] {
   const criadas: Registro[] = []
@@ -353,8 +364,9 @@ export function indicadoresWms(banco: Banco, agora = new Date()) {
   )
   const certas = contagens.filter((r) => Math.abs(Number(r.divergenciaContagem) || 0) < 1e-9).length
 
-  // Ocupação: endereços ativos com algum saldo.
-  const ativos = colecao(banco, 'enderecosWms').filter((a) => (a.status ?? 'ativo') === 'ativo')
+  // Ocupação: posições em uso (fora as bloqueadas e as áreas) com algum saldo.
+  const foraDeUso = enderecosForaDeUso(banco)
+  const ativos = colecao(banco, 'enderecosWms').filter((a) => !areaDoRegistro(a) && !foraDeUso.has(normalizarCodigo(a.codigoCompleto)))
   const comSaldo = new Set(
     colecao(banco, 'saldosEndereco')
       .filter((s) => (Number(s.quantidade) || 0) > 0)
@@ -512,7 +524,7 @@ export function tratarOperacoesWms(
 
   if (rota === 'etiquetas' && metodo === 'GET') {
     const enderecos = colecao(banco, 'enderecosWms')
-      .filter((a) => (a.status ?? 'ativo') !== 'inativo' && a.codigoCompleto)
+      .filter((a) => a.codigoCompleto)
       .map((a) => String(a.codigoCompleto))
       .sort(compararEnderecos)
     const produtos = colecao(banco, 'produtos')

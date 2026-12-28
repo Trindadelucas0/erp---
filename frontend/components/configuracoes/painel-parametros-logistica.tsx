@@ -47,7 +47,7 @@ const SECOES: Record<SecaoDeParametros, { titulo: string; descricao: string; cam
     titulo: 'Recebimento e guarda',
     descricao: 'Para onde vai o que chega e quando o painel avisa que algo parou.',
     campos: [
-      { chave: 'destinoEncomenda', rotulo: 'Mercadoria de encomenda que chega', opcoes: [['expedicao', 'Vai direto para a expedição'], ['endereco', 'Vai para o endereço normal']], ajuda: 'Direto para a expedição precisa de um endereço do tipo Expedição cadastrado.' },
+      { chave: 'destinoEncomenda', rotulo: 'Mercadoria de encomenda que chega', opcoes: [['expedicao', 'Vai direto para a expedição'], ['endereco', 'Vai para o endereço normal']], ajuda: 'Direto para a expedição usa a área de expedição do local, que já vem pronta em Endereços.' },
       { chave: 'alertaContagemHoras', rotulo: 'Avisar quando uma nota ficar sem contar por mais de', unidade: 'horas' },
       { chave: 'alertaGuardaHoras', rotulo: 'Avisar quando uma guarda ficar parada por mais de', unidade: 'horas' },
     ],
