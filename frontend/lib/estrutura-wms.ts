@@ -109,7 +109,7 @@ export const FORM_GERAR_WMS_VAZIO: FormGerarWms = {
   departamentoNome: '',
   ruas: '',
   predios: '',
-  niveis: '1',
+  niveis: '01',
   apartamentos: '',
   codigos: '',
 }
@@ -180,7 +180,7 @@ export function mascaraCodigoNivelWms(nivel: string, valor: string): string {
   return mascaraParteEnderecoWms(nivel as ParteEnderecoWms, valor)
 }
 
-/** Código final do nível: zeros à esquerda em rua, prédio e posição (2 dígitos). */
+/** Código final do nível: zeros à esquerda em rua, prédio, nível e posição (2 dígitos). */
 export function completarCodigoNivelWms(nivel: string, valor: string): string {
   return normalizarParteEnderecoWms(nivel as ParteEnderecoWms, valor)
 }

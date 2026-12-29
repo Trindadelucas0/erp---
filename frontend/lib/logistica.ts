@@ -12,6 +12,8 @@
  *     ou saiu para entrega.
  */
 
+import { completarCodigoEnderecoWms } from '@/lib/endereco-wms'
+
 export type ModalidadeEntrega = 'no_ato' | 'a_retirar' | 'entregar' | 'encomenda'
 
 export const ROTULO_MODALIDADE: Record<ModalidadeEntrega, string> = {
@@ -94,11 +96,11 @@ export function normalizarCodigo(valor: unknown): string {
     .replace(/\s+/g, '')
 }
 
-/** O código bipado é deste endereço? Aceita com ou sem os separadores (ex.: A-01-02 = A0102). */
+/** O código bipado é deste endereço? Aceita com ou sem os separadores (ex.: A-01-02 = A0102) e sem os zeros à esquerda (A-7-12-2-3). */
 export function confereEndereco(bipado: string, endereco: string | null | undefined): boolean {
   if (!endereco) return false
-  const a = normalizarCodigo(bipado)
-  const b = normalizarCodigo(endereco)
+  const a = completarCodigoEnderecoWms(normalizarCodigo(bipado))
+  const b = completarCodigoEnderecoWms(normalizarCodigo(endereco))
   return a === b || a.replace(/[^A-Z0-9]/g, '') === b.replace(/[^A-Z0-9]/g, '')
 }
 

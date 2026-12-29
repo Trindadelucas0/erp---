@@ -35,7 +35,7 @@ describe('resumirCadastroWms', () => {
 
   it('na aba colar conta códigos válidos e linhas com erro', () => {
     const r = resumirCadastroWms({ ...FORM_OK, aba: 'colar', codigos: '14-7-41-0-203\n14 7 42 0 101\nxx' })
-    expect(r.colados.codigos).toEqual(['14-07-41-0-203', '14-07-42-0-101'])
+    expect(r.colados.codigos).toEqual(['14-07-41-00-203', '14-07-42-00-101'])
     expect(r.colados.erros).toHaveLength(1)
     expect(r.erro).toMatch(/1 linha/)
   })

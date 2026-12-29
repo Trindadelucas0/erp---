@@ -9,12 +9,12 @@ const pos = (nivelId: string, codigo: string, produtos: unknown[] = [], extra: R
   ({ id: codigo, nivelId, codigo: codigo.slice(-2), codigoCompleto: codigo, status: 'ativo', bloqueadoPorCima: false, produtos, ...extra }) as unknown as PosicaoDoMapa
 const no = (id: string, nivel: string, codigo: string, filhos: unknown[] = [], nome = codigo) => ({ id, nivel, codigo, nome, filhos }) as unknown as ItemEstruturaWms
 
-const rua = no('r', 'rua', '01', [no('p1', 'predio', '01', [no('n1', 'nivel', '1'), no('n2', 'nivel', '2')]), no('p2', 'predio', '02', [no('n3', 'nivel', '10')])], 'Tintas')
+const rua = no('r', 'rua', '01', [no('p1', 'predio', '01', [no('n1', 'nivel', '01'), no('n2', 'nivel', '02')]), no('p2', 'predio', '02', [no('n3', 'nivel', '10')])], 'Tintas')
 const arvore = [no('d', 'departamento', 'A', [rua])]
 const posicoes = [
-  pos('n1', 'A-01-01-1-01', [naPosicao('Tinta branca', { tipo: 'picking', minimo: 10 })]),
-  pos('n1', 'A-01-01-1-02', [naPosicao('Tinta azul', { tipo: 'picking' })]),
-  pos('n2', 'A-01-01-2-01', [naPosicao('Cabo')]),
+  pos('n1', 'A-01-01-01-01', [naPosicao('Tinta branca', { tipo: 'picking', minimo: 10 })]),
+  pos('n1', 'A-01-01-01-02', [naPosicao('Tinta azul', { tipo: 'picking' })]),
+  pos('n2', 'A-01-01-02-01', [naPosicao('Cabo')]),
   pos('n3', 'A-01-02-10-01'),
   pos('n3', 'A-01-02-10-02', [naPosicao('Cabo')], { bloqueadoPorCima: true }),
 ]
@@ -28,13 +28,13 @@ describe('mapa dos endereços', () => {
   it('filtra por começo do código, produto, nome da rua e situação', () => {
     const achar = (busca: string, situacao: Parameters<typeof filtrarPosicoes>[3] = 'todas') => filtrarPosicoes(arvore, posicoes, busca, situacao).map((p) => p.id)
     expect(achar('a-01-02')).toEqual(['A-01-02-10-01', 'A-01-02-10-02'])
-    expect(achar('tinta azul')).toEqual(['A-01-01-1-02'])
+    expect(achar('tinta azul')).toEqual(['A-01-01-01-02'])
     expect(achar('tintas')).toHaveLength(5)
     expect(achar('cabo', 'bloqueada')).toEqual(['A-01-02-10-02'])
   })
 
   it('põe o nível mais alto em cima e junta o que está abaixo de cada item', () => {
-    expect(niveisDaRua(rua)).toEqual(['10', '2', '1'])
+    expect(niveisDaRua(rua)).toEqual(['10', '02', '01'])
     const porNivel = posicoesPorNivel(posicoes)
     expect(posicoesAbaixo(rua, porNivel)).toHaveLength(5)
     expect(posicoesAbaixo(rua.filhos![0], porNivel)).toHaveLength(3)
@@ -48,7 +48,7 @@ describe('mapa dos endereços', () => {
 
 describe('situação do produto', () => {
   type Linha = Parameters<typeof situacaoDoProduto>[0]
-  const lugar = (extra: Partial<Linha['enderecos'][number]> = {}): Linha['enderecos'][number] => ({ endereco: 'A-01-01-1-01', tipo: 'picking', minimo: 10, quantidade: 20, lancado: true, area: null, foraDeUso: false, bloqueadoAteContagem: false, reposicaoAberta: null, contagemAberta: null, ...extra })
+  const lugar = (extra: Partial<Linha['enderecos'][number]> = {}): Linha['enderecos'][number] => ({ endereco: 'A-01-01-01-01', tipo: 'picking', minimo: 10, quantidade: 20, lancado: true, area: null, foraDeUso: false, bloqueadoAteContagem: false, reposicaoAberta: null, contagemAberta: null, ...extra })
   const texto = (enderecos: Linha['enderecos'], extra: Partial<Linha> = {}) => situacaoDoProduto({ estoque: 20, controlaEndereco: true, aEnderecar: 0, enderecos, ...extra }).texto
 
   it('mostra uma só, a que mais pede ação', () => {
@@ -67,10 +67,10 @@ describe('situação do produto', () => {
   })
 
   it('manda pegar no picking, depois no pulmão, nunca na avaria nem no bloqueado', () => {
-    const pulmao = lugar({ endereco: 'A-01-01-2-01', tipo: 'pulmao' })
+    const pulmao = lugar({ endereco: 'A-01-01-02-01', tipo: 'pulmao' })
     const avaria = lugar({ endereco: 'A-AVA', tipo: null, area: 'avaria' })
-    expect(ondePegar({ enderecos: [avaria, pulmao, lugar()] })).toEqual({ endereco: 'A-01-01-1-01', outros: 2 })
-    expect(ondePegar({ enderecos: [lugar({ foraDeUso: true }), pulmao] })).toEqual({ endereco: 'A-01-01-2-01', outros: 1 })
+    expect(ondePegar({ enderecos: [avaria, pulmao, lugar()] })).toEqual({ endereco: 'A-01-01-01-01', outros: 2 })
+    expect(ondePegar({ enderecos: [lugar({ foraDeUso: true }), pulmao] })).toEqual({ endereco: 'A-01-01-02-01', outros: 1 })
     expect(ondePegar({ enderecos: [avaria] })).toEqual({ endereco: null, outros: 1 })
   })
 })

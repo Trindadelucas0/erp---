@@ -74,7 +74,7 @@ export function FormCorrigirSaldo({ linha, endereco, aoGravar, aoCancelar }: Pro
           <label htmlFor="ajuste-endereco" className="text-sm font-medium">
             Endereço
           </label>
-          <input id="ajuste-endereco" name="ajuste-endereco" autoFocus className={cn(classesCampo, 'font-mono')} placeholder="Bipe ou digite, ex.: A-01-01-1-01" value={codigoNovo} onChange={(e) => setCodigoNovo(e.target.value)} />
+          <input id="ajuste-endereco" name="ajuste-endereco" autoFocus className={cn(classesCampo, 'font-mono')} placeholder="Bipe ou digite, ex.: A-01-01-01-01" value={codigoNovo} onChange={(e) => setCodigoNovo(e.target.value)} />
         </div>
       )}
       <div className="space-y-1.5">

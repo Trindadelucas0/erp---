@@ -3,12 +3,10 @@
  *   GET /consulta-coletor?codigo=...
  * Só leitura. Um código que é endereço e produto ao mesmo tempo é tratado como endereço.
  */
-import { lerCodigoProduto, normalizarCodigo } from '@/lib/logistica'
+import { confereEndereco, lerCodigoProduto, normalizarCodigo } from '@/lib/logistica'
 import { colecao, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { saldosDoProduto } from '@/lib/servidor/estoque'
 import { ErroLogistica } from '@/lib/servidor/logistica'
-
-const soLetrasENumeros = (v: unknown) => normalizarCodigo(v).replace(/[^A-Z0-9]/g, '')
 
 export type ConsultaColetor =
   | {
@@ -38,8 +36,7 @@ export function consultaRapida(banco: Banco, codigoLido: unknown): ConsultaColet
   const saldos = colecao(banco, 'saldosEndereco')
   const nomeDe = (p: Registro | undefined) => String(p?.nomeVenda ?? p?.nome ?? p?.descricao ?? 'Produto')
 
-  const chave = soLetrasENumeros(codigo)
-  const noEndereco = saldos.filter((s) => soLetrasENumeros(s.endereco) === chave)
+  const noEndereco = saldos.filter((s) => confereEndereco(codigo, String(s.endereco)))
   if (noEndereco.length) {
     return {
       tipo: 'endereco',

@@ -65,7 +65,7 @@ export function localDasAreas(banco: Banco, local: Registro): Registro {
 export const LUGAR_EM_TRANSITO = 'EM-TRANSITO'
 export const ehEmTransito = (codigo: unknown) => normalizarCodigo(codigo) === normalizarCodigo(LUGAR_EM_TRANSITO)
 
-/** Local (galpão) em que o endereço fica: posições e áreas começam pela sigla do local (A-07-12-2-03, A-REC). */
+/** Local (galpão) em que o endereço fica: posições e áreas começam pela sigla do local (A-07-12-02-03, A-REC). */
 export function localDoEndereco(banco: Banco, codigo: unknown): Registro | undefined {
   if (!codigo || ehEmTransito(codigo)) return undefined
   const sigla = String(codigo).trim().toUpperCase().split('-')[0]

@@ -17,17 +17,17 @@ const USUARIO = { id: 'u', nome: 'Pessoa Teste' } as Registro
 const agora = new Date()
 const dias = (n: number) => new Date(agora.getTime() - n * 86_400_000).toISOString()
 const no = (id: string, nivel: string, codigo: string, parentId: string | null) => ({ id, nivel, codigo, nome: codigo, parentId, status: 'ativo' })
-const pos = (codigo: string, extra: Record<string, unknown> = {}) => ({ id: `e${codigo}`, nivelId: 'n', codigo, codigoCompleto: `A-01-01-1-${codigo}`, status: 'ativo', ...extra })
+const pos = (codigo: string, extra: Record<string, unknown> = {}) => ({ id: `e${codigo}`, nivelId: 'n', codigo, codigoCompleto: `A-01-01-01-${codigo}`, status: 'ativo', ...extra })
 const area = (qual: string, sigla: string) => ({ id: sigla, localId: 'd', area: qual, codigo: sigla, codigoCompleto: `A-${sigla}`, status: 'ativo' })
 const produto = (id: string, nome: string, estoque: number, extra: Record<string, unknown> = {}) => ({ id, sku: id.toUpperCase(), nomeVenda: nome, unidade: 'UN', estoque, enderecosEstoque: [], ...extra })
-const saldo = (produtoId: string, codigo: string, quantidade: number, contadoEm: string | null = agora.toISOString()) => ({ id: `${produtoId}${codigo}`, produtoId, endereco: codigo.startsWith('A-') ? codigo : `A-01-01-1-${codigo}`, quantidade, contadoEm })
+const saldo = (produtoId: string, codigo: string, quantidade: number, contadoEm: string | null = agora.toISOString()) => ({ id: `${produtoId}${codigo}`, produtoId, endereco: codigo.startsWith('A-') ? codigo : `A-01-01-01-${codigo}`, quantidade, contadoEm })
 
 beforeEach(() => {
   memoria.banco = {
-    estruturaWms: [no('d', 'departamento', 'A', null), no('r', 'rua', '01', 'd'), no('pr', 'predio', '01', 'r'), no('n', 'nivel', '1', 'pr')],
+    estruturaWms: [no('d', 'departamento', 'A', null), no('r', 'rua', '01', 'd'), no('pr', 'predio', '01', 'r'), no('n', 'nivel', '01', 'pr')],
     enderecosWms: [pos('01'), pos('02'), pos('03'), pos('04', { status: 'bloqueado' }), area('recebimento', 'REC'), area('expedicao', 'EXP'), area('avaria', 'AVA')],
     produtos: [
-      produto('tinta', 'Tinta branca', 52, { codigoBarras: '7891000000011', enderecosEstoque: [{ endereco: 'A-01-01-1-01', minimo: 10, maximo: 30 }] }),
+      produto('tinta', 'Tinta branca', 52, { codigoBarras: '7891000000011', enderecosEstoque: [{ endereco: 'A-01-01-01-01', minimo: 10, maximo: 30 }] }),
       produto('cabo', 'Cabo flexível', 20),
       produto('fita', 'Fita isolante', 8),
       produto('cola', 'Cola', 0),
@@ -59,7 +59,7 @@ describe('lista da aba Onde está', () => {
 
   it('acha pelo código de barras e pelo endereço', () => {
     expect(nomes(pedir<Lista>('', 'q=7891000000011'))).toEqual(['tinta'])
-    expect(nomes(pedir<Lista>('', 'q=A-01-01-1-03'))).toEqual(['cabo'])
+    expect(nomes(pedir<Lista>('', 'q=A-01-01-01-03'))).toEqual(['cabo'])
   })
 
   it('com um produto só, traz também quanto está livre para vender', () => {
@@ -76,7 +76,7 @@ describe('faixa Para resolver e reposição', () => {
     expect((outra.corpo as { requisicoes: Registro[] }).requisicoes).toEqual([])
     const feita = tratarOperacoesWms(b(), 'POST', 'repor', new URLSearchParams(), { produtoId: 'tinta' }, USUARIO)!
     const [r] = (feita.corpo as { requisicoes: Registro[] }).requisicoes
-    expect(r).toMatchObject({ produtoNome: 'Tinta branca', destinoCodigo: 'A-01-01-1-01' })
+    expect(r).toMatchObject({ produtoNome: 'Tinta branca', destinoCodigo: 'A-01-01-01-01' })
     expect(pedir<ParaResolver>('para-resolver').abaixoDoMinimo).toBe(0)
     const picking = pedir<Lista>('', 'produtoId=tinta').linhas[0].enderecos.find((e) => e.tipo === 'picking')!
     expect(picking.reposicaoAberta).toBe(r.numero)
@@ -111,8 +111,8 @@ describe('contagens do Inventário', () => {
   const ciclico = (busca: string) => tratarOperacoesWms(b(), 'GET', 'inventario-ciclico', new URLSearchParams(busca), {}, USUARIO)!.corpo as Ciclico
 
   it('separa vencidas de em contagem, com quem está contando', () => {
-    expect(ciclico('situacao=vencidas').plano.map((l) => l.endereco)).toEqual(['A-01-01-1-03'])
-    b().requisicoes = [{ id: 'q', numero: 9, tipoOperacao: 'inventario', status: 'em_execucao', produtoId: 'cabo', origemCodigo: 'A-01-01-1-03', responsavelNome: 'Caio Teste' }]
+    expect(ciclico('situacao=vencidas').plano.map((l) => l.endereco)).toEqual(['A-01-01-01-03'])
+    b().requisicoes = [{ id: 'q', numero: 9, tipoOperacao: 'inventario', status: 'em_execucao', produtoId: 'cabo', origemCodigo: 'A-01-01-01-03', responsavelNome: 'Caio Teste' }]
     expect(ciclico('situacao=vencidas').total).toBe(0)
     expect(ciclico('situacao=contando').plano).toMatchObject([{ contagemAberta: true, contando: true, responsavelNome: 'Caio Teste' }])
     expect(ciclico('situacao=contando').resumo).toMatchObject({ vencidos: 0, emContagem: 1 })

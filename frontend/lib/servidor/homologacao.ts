@@ -20,6 +20,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { normalizarConfiguracaoTef, type ConfiguracaoTef } from '@/lib/financeiro/tef'
 import { alterarBanco, lerBanco, type Banco, type Registro } from '@/lib/servidor/banco-json'
+import { alinharEnderecosDaCopia } from '@/lib/servidor/migracao-enderecos'
 
 type Resposta = { corpo: unknown; status?: number }
 const falha = (mensagem: string, status = 400): Resposta => ({ corpo: { mensagem }, status })
@@ -233,6 +234,8 @@ export async function encerrarHomologacao(quem: string): Promise<Resposta> {
     } catch {
       return falha('Não foi possível guardar a cópia dos dados de teste. Nada foi apagado.', 500)
     }
+    // O código dos endereços pode ter mudado desde a cópia: saldos e requisições voltam com o código de hoje.
+    alinharEnderecosDaCopia(inicio, banco)
     aplicarEncerramento(banco, inicio, quem)
     return { corpo: { ...estadoHomologacao(banco), resumo: [], semCopia: false } }
   })
