@@ -263,7 +263,7 @@ export function ComboboxEnderecoWms({
         )}
         {!carregando && !semPermissao && !erroRede && !busca.trim() && (
           <li className="px-3 py-2 text-muted-foreground">
-            Digite o código da posição (ex.: A-07-12-2-03) ou trechos (A 07 12). Local, rua,
+            Digite o código da posição (ex.: A-07-12-02-03) ou trechos (A 07 12). Local, rua,
             prédio e nível sozinhos não aparecem aqui.
           </li>
         )}
@@ -319,7 +319,7 @@ export function ComboboxEnderecoWms({
             }}
             onFocus={abrirSeFechado}
             disabled={disabled}
-            placeholder="Buscar endereço (ex.: A-07-12-2-03)"
+            placeholder="Buscar endereço (ex.: A-07-12-02-03)"
             autoComplete="off"
             className={cn(
               classesCampo,

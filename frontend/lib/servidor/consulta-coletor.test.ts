@@ -46,6 +46,12 @@ describe('consulta rápida do coletor', () => {
     expect(vazio.tipo === 'endereco' && vazio.itens).toEqual([])
   })
 
+  it('etiqueta antiga, com o nível em 1 dígito, abre o endereço de hoje', () => {
+    const b = { produtos: [{ id: 'pa', nomeVenda: 'Tinta' }], saldosEndereco: [{ id: 's1', produtoId: 'pa', endereco: 'A-07-12-02-03', quantidade: 4 }] } as unknown as Banco
+    const r = consultaRapida(b, 'A-07-12-2-03')
+    expect(r.tipo === 'endereco' && [r.endereco, r.itens.length]).toEqual(['A-07-12-02-03', 1])
+  })
+
   it('código desconhecido ou vazio é recusado com texto claro', () => {
     expect(() => consultaRapida(banco(), '000')).toThrow(/Nenhum produto ou endereço/)
     expect(() => consultaRapida(banco(), '  ')).toThrow(/Bipe ou digite/)

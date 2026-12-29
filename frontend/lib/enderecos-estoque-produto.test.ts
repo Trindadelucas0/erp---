@@ -9,8 +9,8 @@ describe('haEnderecoEstoqueDuplicado', () => {
   it('detecta o mesmo código em duas linhas', () => {
     expect(
       haEnderecoEstoqueDuplicado([
-        { endereco: 'A-RC-20-01-2-05' },
-        { endereco: 'a-rc-20-01-2-05' },
+        { endereco: 'A-RC-20-01-02-05' },
+        { endereco: 'a-rc-20-01-02-05' },
       ])
     ).toBe(true)
   })

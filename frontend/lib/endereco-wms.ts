@@ -1,10 +1,10 @@
 /**
- * Endereço do estoque: LOCAL-RUA-PRÉDIO-NÍVEL-POSIÇÃO (ex.: A-07-12-2-03).
+ * Endereço do estoque: LOCAL-RUA-PRÉDIO-NÍVEL-POSIÇÃO (ex.: A-07-12-02-03).
  *
  * - Local: o galpão, 1 ou 2 letras ou números (A, B, G1)
  * - Rua: 2 dígitos (07)
  * - Prédio: 2 dígitos (12)
- * - Nível: 1 dígito (1 = chão)
+ * - Nível: 2 dígitos (01 = chão)
  * - Posição: 2 dígitos (03)
  *
  * Cada local tem também três áreas prontas, com código próprio: A-REC (recebimento),
@@ -41,13 +41,13 @@ export const REGRAS_ENDERECO_WMS: Record<ParteEnderecoWms, RegraParte> = {
   departamento: { rotulo: 'Local', max: 2, letras: true, dica: '1 ou 2 letras ou números (ex.: A)' },
   rua: { rotulo: 'Rua', max: 2, fixo: 2, dica: '2 dígitos (ex.: 07)' },
   predio: { rotulo: 'Prédio', max: 2, fixo: 2, dica: '2 dígitos (ex.: 12)' },
-  nivel: { rotulo: 'Nível', max: 1, dica: '1 dígito (1 = chão)' },
+  nivel: { rotulo: 'Nível', max: 2, fixo: 2, dica: '2 dígitos (01 = chão)' },
   // Aceita 3 dígitos para as posições que já existiam com número acima de 99.
   apartamento: { rotulo: 'Posição', max: 3, fixo: 2, dica: '2 dígitos (ex.: 03)' },
 }
 
 export const FORMATO_ENDERECO_WMS = 'LOCAL-RUA-PRÉDIO-NÍVEL-POSIÇÃO'
-export const EXEMPLO_ENDERECO_WMS = 'A-07-12-2-03'
+export const EXEMPLO_ENDERECO_WMS = 'A-07-12-02-03'
 
 // ─── Áreas prontas de cada local ─────────────────────────────────────────────
 
@@ -161,7 +161,7 @@ export function resumirListaWms(valores: string[], max = 6): string {
 export type ErroLinhaCodigoWms = { linha: number; texto: string; erro: string }
 
 /**
- * Lê vários códigos colados, um por linha. Aceita "A-07-12-2-03", "A 07 12 2 03"
+ * Lê vários códigos colados, um por linha. Aceita "A-07-12-02-03", "A 07 12 2 03"
  * ou colunas copiadas de planilha (tab). Devolve códigos válidos e erros por linha.
  */
 export function interpretarCodigosWms(texto: string): {
@@ -200,6 +200,12 @@ export function segmentosCodigoEnderecoWms(codigo: string): ComponentesEnderecoW
   if (PARTES_ENDERECO_WMS.some((p, i) => validarParteEnderecoWms(p, partes[i]))) return null
   const [departamento, rua, predio, nivel, apartamento] = partes
   return { departamento, rua, predio, nivel, apartamento }
+}
+
+/** Endereço de 5 partes com os zeros no lugar (A-7-12-2-3 = A-07-12-02-03). Outro código volta como veio. */
+export function completarCodigoEnderecoWms(codigo: string): string {
+  const partes = segmentosCodigoEnderecoWms(codigo)
+  return partes ? PARTES_ENDERECO_WMS.map((p) => normalizarParteEnderecoWms(p, partes[p])).join('-') : codigo
 }
 
 export type DadosDetalheEnderecoWms = Partial<ComponentesEnderecoWms> & {

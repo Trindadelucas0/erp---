@@ -50,18 +50,18 @@ function banco(extra: Record<string, unknown> = {}): Banco {
       local('la', 'A', 1),
       local('lb', 'B', 2),
       local('lc', 'C', 3, { usaAreasDe: 'la' }),
-      ...['A', 'B', 'C'].map((s) => ({ id: `n-${s}`, nivel: 'nivel', codigo: '1', nome: '1', parentId: `l${s.toLowerCase()}`, sequencia: 1, status: 'ativo' })),
+      ...['A', 'B', 'C'].map((s) => ({ id: `n-${s}`, nivel: 'nivel', codigo: '01', nome: '01', parentId: `l${s.toLowerCase()}`, sequencia: 1, status: 'ativo' })),
     ],
     enderecosWms: [
-      ...['A-01-01-1-01', 'A-01-01-1-02', 'B-01-01-1-01', 'B-01-01-1-02', 'C-01-01-1-01'].map(posicao),
+      ...['A-01-01-01-01', 'A-01-01-01-02', 'B-01-01-01-01', 'B-01-01-01-02', 'C-01-01-01-01'].map(posicao),
       ...areas('la', 'A'),
       ...areas('lb', 'B'),
       { id: 'e-A-EXP-01', localId: 'la', area: 'expedicao', vaga: '01', codigo: 'EXP-01', codigoCompleto: 'A-EXP-01', status: 'ativo' },
     ],
     produtos: [
-      { id: 'dis', sku: 'DIS', codigoBarras: '7891', nomeVenda: 'Disjuntor', unidade: 'UN', estoque: 0, enderecosEstoque: [{ endereco: 'A-01-01-1-01', minimo: 10, maximo: 40 }] },
-      { id: 'tub', sku: 'TUB', codigoBarras: '7892', nomeVenda: 'Tubo', unidade: 'UN', estoque: 0, enderecosEstoque: [{ endereco: 'C-01-01-1-01' }] },
-      { id: 'arg', sku: 'ARG', codigoBarras: '7893', nomeVenda: 'Argamassa', unidade: 'SC', estoque: 0, enderecosEstoque: [{ endereco: 'B-01-01-1-01' }] },
+      { id: 'dis', sku: 'DIS', codigoBarras: '7891', nomeVenda: 'Disjuntor', unidade: 'UN', estoque: 0, enderecosEstoque: [{ endereco: 'A-01-01-01-01', minimo: 10, maximo: 40 }] },
+      { id: 'tub', sku: 'TUB', codigoBarras: '7892', nomeVenda: 'Tubo', unidade: 'UN', estoque: 0, enderecosEstoque: [{ endereco: 'C-01-01-01-01' }] },
+      { id: 'arg', sku: 'ARG', codigoBarras: '7893', nomeVenda: 'Argamassa', unidade: 'SC', estoque: 0, enderecosEstoque: [{ endereco: 'B-01-01-01-01' }] },
     ],
     saldosEndereco: [],
     requisicoes: [],
@@ -89,7 +89,7 @@ describe('galpões', () => {
       ['A', ['A', 'C']],
       ['B', ['B']],
     ])
-    expect([galpaoDoEndereco(b, 'C-01-01-1-01'), galpaoDoEndereco(b, 'B-REC'), galpaoDoEndereco(b, LUGAR_EM_TRANSITO)]).toEqual(['la', 'lb', null])
+    expect([galpaoDoEndereco(b, 'C-01-01-01-01'), galpaoDoEndereco(b, 'B-REC'), galpaoDoEndereco(b, LUGAR_EM_TRANSITO)]).toEqual(['la', 'lb', null])
     expect([areaDoGalpao(b, 'lb', 'recebimento'), lugaresDaExpedicao(b, 'la'), lugaresDaExpedicao(b, 'lb')]).toEqual(['B-REC', ['A-EXP', 'A-EXP-01'], ['B-EXP']])
   })
 })
@@ -97,7 +97,7 @@ describe('galpões', () => {
 describe('expedição com saldo de verdade', () => {
   function separando() {
     const b = banco({
-      saldosEndereco: [saldo('dis', 'A-01-01-1-01', 40)],
+      saldosEndereco: [saldo('dis', 'A-01-01-01-01', 40)],
       pedidosVenda: [{ id: 'pv1', numero: '120', clienteNome: 'Cliente', prazoEntrega: 'entregar', status: 'em_separacao', itens: [{ id: 'i1', produtoId: 'dis', quantidade: 35 }] }],
     })
     produto(b, 'dis').estoque = 40
@@ -105,19 +105,19 @@ describe('expedição com saldo de verdade', () => {
     const [ordem] = criarOrdensDoItem(b, pedido, { id: 'i1', produtoId: 'dis', quantidade: 35 }, produto(b, 'dis'), 35, ana)
     ordem.status = 'em_execucao'
     ordem.responsavelId = 'u1'
-    biparRequisicao(b, ordem, 'A-01-01-1-01', ana)
+    biparRequisicao(b, ordem, 'A-01-01-01-01', ana)
     biparRequisicao(b, ordem, '7891', ana, 35)
     return { b, pedido, ordem }
   }
 
   it('o que foi separado sai do picking e passa a constar na expedição do galpão; o total não muda', () => {
     const { b, ordem } = separando()
-    expect([saldoNoEndereco(b, 'dis', 'A-01-01-1-01'), saldoNoEndereco(b, 'dis', 'A-EXP'), emExpedicao(b, 'dis')]).toEqual([5, 35, 35])
+    expect([saldoNoEndereco(b, 'dis', 'A-01-01-01-01'), saldoNoEndereco(b, 'dis', 'A-EXP'), emExpedicao(b, 'dis')]).toEqual([5, 35, 35])
     expect(ordem).toMatchObject({ baixaEndereco: 35, expedicaoCodigo: 'A-EXP' })
     expect(linhaDoProduto(b, produto(b, 'dis'))).toMatchObject({ estoque: 40, enderecado: 5, emExpedicao: 35, aEnderecar: 0 })
     // Da expedição ninguém separa outro pedido.
     expect(alocarSeparacao(b, produto(b, 'dis'), 10).map((p) => [p.endereco, p.quantidade])).toEqual([
-      ['A-01-01-1-01', 5],
+      ['A-01-01-01-01', 5],
       [null, 5],
     ])
     // Bloquear a expedição não tira a mercadoria do disponível duas vezes (ela já está reservada pelo pedido).
@@ -140,27 +140,27 @@ describe('expedição com saldo de verdade', () => {
     const { b, ordem } = separando()
     chamar(b, [String(ordem.id), 'cancelar'], { motivo: 'cliente desistiu' })
     const volta = (b.requisicoes as Registro[]).find((r) => r.voltaDeSeparacaoId === ordem.id)!
-    expect([volta.origemCodigo, volta.destinoCodigo, volta.quantidade]).toEqual(['A-EXP', 'A-01-01-1-01', 35])
+    expect([volta.origemCodigo, volta.destinoCodigo, volta.quantidade]).toEqual(['A-EXP', 'A-01-01-01-01', 35])
     chamar(b, [String(volta.id), 'iniciar'])
     conferir(b, String(volta.id), 'origem', 'A-EXP')
     conferir(b, String(volta.id), 'produto', '7891')
     conferir(b, String(volta.id), 'quantidade', '35')
-    conferir(b, String(volta.id), 'destino', 'A-01-01-1-01')
+    conferir(b, String(volta.id), 'destino', 'A-01-01-01-01')
     chamar(b, [String(volta.id), 'concluir'])
-    expect([saldoNoEndereco(b, 'dis', 'A-EXP'), saldoNoEndereco(b, 'dis', 'A-01-01-1-01')]).toEqual([0, 40])
+    expect([saldoNoEndereco(b, 'dis', 'A-EXP'), saldoNoEndereco(b, 'dis', 'A-01-01-01-01')]).toEqual([0, 40])
     expect(fecha(b, 'dis')).toBe(true)
   })
 
   it('a conversão põe na expedição o que já estava separado e ainda não saiu', () => {
     const b = banco({
-      saldosEndereco: [saldo('dis', 'A-01-01-1-01', 5)],
+      saldosEndereco: [saldo('dis', 'A-01-01-01-01', 5)],
       pedidosVenda: [
         { id: 'pv1', numero: '1', status: 'separado' },
         { id: 'pv2', numero: '2', status: 'entregue', saidaEstoque: { em: '2026-01-01' }, estoqueBaixado: true },
       ],
       requisicoes: [
-        { id: 'r1', numero: 1, tipoOperacao: 'separacao', status: 'concluida', produtoId: 'dis', pedidoVendaId: 'pv1', baixaEndereco: 35, origemCodigo: 'A-01-01-1-01' },
-        { id: 'r2', numero: 2, tipoOperacao: 'separacao', status: 'concluida', produtoId: 'dis', pedidoVendaId: 'pv2', baixaEndereco: 9, origemCodigo: 'A-01-01-1-01' },
+        { id: 'r1', numero: 1, tipoOperacao: 'separacao', status: 'concluida', produtoId: 'dis', pedidoVendaId: 'pv1', baixaEndereco: 35, origemCodigo: 'A-01-01-01-01' },
+        { id: 'r2', numero: 2, tipoOperacao: 'separacao', status: 'concluida', produtoId: 'dis', pedidoVendaId: 'pv2', baixaEndereco: 9, origemCodigo: 'A-01-01-01-01' },
       ],
     })
     produto(b, 'dis').estoque = 40
@@ -172,45 +172,45 @@ describe('expedição com saldo de verdade', () => {
 
 describe('transferência entre galpões', () => {
   const comSaldo = () => {
-    const b = banco({ saldosEndereco: [saldo('dis', 'A-01-01-1-01', 40)] })
+    const b = banco({ saldosEndereco: [saldo('dis', 'A-01-01-01-01', 40)] })
     produto(b, 'dis').estoque = 40
     return b
   }
 
   it('sai do endereço, fica em trânsito, chega no recebimento do outro galpão e ganha a guarda de lá', () => {
     const b = comSaldo()
-    const r = criarTransferencia(b, { produtoId: 'dis', origem: 'A-01-01-1-01', quantidade: 12, galpaoId: 'lb' }, ana)
-    expect([r.tipoOperacao, r.origemCodigo, r.destinoCodigo]).toEqual(['movimentacao', 'A-01-01-1-01', 'B-REC'])
+    const r = criarTransferencia(b, { produtoId: 'dis', origem: 'A-01-01-01-01', quantidade: 12, galpaoId: 'lb' }, ana)
+    expect([r.tipoOperacao, r.origemCodigo, r.destinoCodigo]).toEqual(['movimentacao', 'A-01-01-01-01', 'B-REC'])
     const id = String(r.id)
     chamar(b, [id, 'iniciar'])
-    conferir(b, id, 'origem', 'A-01-01-1-01')
+    conferir(b, id, 'origem', 'A-01-01-01-01')
     conferir(b, id, 'produto', '7891')
     conferir(b, id, 'quantidade', '12')
-    expect([saldoNoEndereco(b, 'dis', 'A-01-01-1-01'), saldoNoEndereco(b, 'dis', LUGAR_EM_TRANSITO)]).toEqual([28, 12])
+    expect([saldoNoEndereco(b, 'dis', 'A-01-01-01-01'), saldoNoEndereco(b, 'dis', LUGAR_EM_TRANSITO)]).toEqual([28, 12])
     expect(linhaDoProduto(b, produto(b, 'dis'))).toMatchObject({ emTransito: 12, aEnderecar: 0 })
     // Em trânsito conta para vender, mas ninguém separa dele; e a transferência não pode mais ser cancelada.
     expect(saldosDoProduto(b, 'dis').qtdDisponivel).toBe(40)
     expect(alocarSeparacao(b, produto(b, 'dis'), 40).map((p) => [p.endereco, p.quantidade])).toEqual([
-      ['A-01-01-1-01', 28],
+      ['A-01-01-01-01', 28],
       [null, 12],
     ])
     expect(() => chamar(b, [id, 'cancelar'], { motivo: 'desisti' })).toThrow(/está em trânsito/)
     expect(() => conferir(b, id, 'quantidade', '5')).toThrow(/já saiu/)
-    expect(() => conferir(b, id, 'destino', 'B-01-01-1-01')).toThrow(/chega em um recebimento/)
+    expect(() => conferir(b, id, 'destino', 'B-01-01-01-01')).toThrow(/chega em um recebimento/)
     conferir(b, id, 'destino', 'B-REC')
     chamar(b, [id, 'concluir'])
     expect([saldoNoEndereco(b, 'dis', LUGAR_EM_TRANSITO), saldoNoEndereco(b, 'dis', 'B-REC')]).toEqual([0, 12])
     // A guarda é no galpão de chegada: não volta para o picking do galpão A.
     const guarda = (b.requisicoes as Registro[]).find((x) => x.tipoOperacao === 'armazenagem')!
-    expect([guarda.origemCodigo, guarda.destinoCodigo]).toEqual(['B-REC', 'B-01-01-1-02'])
+    expect([guarda.origemCodigo, guarda.destinoCodigo]).toEqual(['B-REC', 'B-01-01-01-02'])
     expect(fecha(b, 'dis')).toBe(true)
   })
 
   it('a viagem não aconteceu: bipar o recebimento do galpão de saída devolve a mercadoria para ele', () => {
     const b = comSaldo()
-    const id = String(criarTransferencia(b, { produtoId: 'dis', origem: 'A-01-01-1-01', quantidade: 12, galpaoId: 'lb' }, ana).id)
+    const id = String(criarTransferencia(b, { produtoId: 'dis', origem: 'A-01-01-01-01', quantidade: 12, galpaoId: 'lb' }, ana).id)
     chamar(b, [id, 'iniciar'])
-    conferir(b, id, 'origem', 'A-01-01-1-01')
+    conferir(b, id, 'origem', 'A-01-01-01-01')
     conferir(b, id, 'produto', '7891')
     conferir(b, id, 'quantidade', '12')
     expect(conferir(b, id, 'destino', 'A-REC').destinoCodigo).toBe('A-REC')
@@ -221,7 +221,7 @@ describe('transferência entre galpões', () => {
   it('recusa: mesmo galpão, área de expedição ou avaria, mais do que há livre e recebimento bloqueado', () => {
     const b = comSaldo()
     ;(b.saldosEndereco as Registro[]).push(saldo('dis', 'A-AVA', 3))
-    const pedir = (dados: Record<string, unknown>) => () => criarTransferencia(b, { produtoId: 'dis', origem: 'A-01-01-1-01', quantidade: 5, galpaoId: 'lb', ...dados }, ana)
+    const pedir = (dados: Record<string, unknown>) => () => criarTransferencia(b, { produtoId: 'dis', origem: 'A-01-01-01-01', quantidade: 5, galpaoId: 'lb', ...dados }, ana)
     expect(pedir({ galpaoId: 'la' })).toThrow(/já fica no Galpão A/)
     expect(pedir({ origem: 'A-AVA' })).toThrow(/área de avaria/)
     expect(pedir({ quantidade: 41 })).toThrow(/só tem 40 livre/)
@@ -233,22 +233,22 @@ describe('transferência entre galpões', () => {
     const b = comSaldo()
     ;(b.saldosEndereco as Registro[]).push(saldo('dis', 'A-AVA', 3), saldo('dis', 'A-EXP', 2))
     const mover = (origemCodigo: string, destinoCodigo: string) => () => chamar(b, [], { tipoOperacao: 'movimentacao', produtoId: 'dis', origemCodigo, destinoCodigo, quantidade: 1, transferencia: true })
-    expect(mover('A-01-01-1-01', 'B-01-01-1-01')).toThrow(/galpões diferentes. Use Transferir/)
-    expect(mover('A-AVA', 'A-01-01-1-02')).toThrow(/área de avaria/)
-    expect(mover('A-EXP', 'A-01-01-1-02')).toThrow(/área de expedição/)
-    expect(mover('A-01-01-1-01', 'C-01-01-1-01')().requisicao.transferencia).toBeUndefined()
+    expect(mover('A-01-01-01-01', 'B-01-01-01-01')).toThrow(/galpões diferentes. Use Transferir/)
+    expect(mover('A-AVA', 'A-01-01-01-02')).toThrow(/área de avaria/)
+    expect(mover('A-EXP', 'A-01-01-01-02')).toThrow(/área de expedição/)
+    expect(mover('A-01-01-01-01', 'C-01-01-01-01')().requisicao.transferencia).toBeUndefined()
     // A guarda criada à mão segue a mesma regra: da avaria só se sai com aprovação.
     const guardar = (origemCodigo: string, destinoCodigo: string) => () => chamar(b, [], { tipoOperacao: 'armazenagem', produtoId: 'dis', origemCodigo, destinoCodigo, quantidade: 1 })
-    expect(guardar('A-AVA', 'A-01-01-1-02')).toThrow(/área de avaria/)
-    expect(guardar('A-REC', 'B-01-01-1-02')).toThrow(/galpões diferentes/)
+    expect(guardar('A-AVA', 'A-01-01-01-02')).toThrow(/área de avaria/)
+    expect(guardar('A-REC', 'B-01-01-01-02')).toThrow(/galpões diferentes/)
   })
 
   it('completar o picking com pulmão só no outro galpão vira transferência, uma por vez', () => {
-    const b = banco({ saldosEndereco: [saldo('dis', 'A-01-01-1-01', 4), saldo('dis', 'B-01-01-1-02', 100)] })
+    const b = banco({ saldosEndereco: [saldo('dis', 'A-01-01-01-01', 4), saldo('dis', 'B-01-01-01-02', 100)] })
     produto(b, 'dis').estoque = 104
-    const r = talvezRepor(b, 'dis', 'A-01-01-1-01')!
-    expect(r).toMatchObject({ transferencia: true, origemCodigo: 'B-01-01-1-02', destinoCodigo: 'A-REC', quantidade: 36 })
-    expect(talvezRepor(b, 'dis', 'A-01-01-1-01')).toBeNull()
+    const r = talvezRepor(b, 'dis', 'A-01-01-01-01')!
+    expect(r).toMatchObject({ transferencia: true, origemCodigo: 'B-01-01-01-02', destinoCodigo: 'A-REC', quantidade: 36 })
+    expect(talvezRepor(b, 'dis', 'A-01-01-01-01')).toBeNull()
   })
 })
 
@@ -257,22 +257,22 @@ describe('guarda sempre no galpão onde a mercadoria chegou', () => {
     const b = banco({ saldosEndereco: [saldo('dis', 'B-REC', 20)] })
     produto(b, 'dis').estoque = 20
     const [ordem] = gerarGuarda(b, produto(b, 'dis'), 20, 'teste', 'B-REC')
-    expect([ordem.destinoCodigo, ordem.destinoSugerido]).toEqual(['B-01-01-1-02', 'livre'])
+    expect([ordem.destinoCodigo, ordem.destinoSugerido]).toEqual(['B-01-01-01-02', 'livre'])
     const id = String(ordem.id)
     chamar(b, [id, 'iniciar'])
     conferir(b, id, 'origem', 'B-REC')
     conferir(b, id, 'produto', '7891')
     conferir(b, id, 'quantidade', '20')
-    conferir(b, id, 'destino', 'B-01-01-1-02')
+    conferir(b, id, 'destino', 'B-01-01-01-02')
     chamar(b, [id, 'concluir'])
-    expect(pickingsDoProduto(produto(b, 'dis')).map((c) => c.endereco)).toEqual(['A-01-01-1-01', 'B-01-01-1-02'])
-    expect(gerarGuarda(b, produto(b, 'dis'), 5, 'teste', 'B-REC').map((r) => [r.destinoCodigo, r.destinoSugerido])).toEqual([['B-01-01-1-02', 'picking']])
+    expect(pickingsDoProduto(produto(b, 'dis')).map((c) => c.endereco)).toEqual(['A-01-01-01-01', 'B-01-01-01-02'])
+    expect(gerarGuarda(b, produto(b, 'dis'), 5, 'teste', 'B-REC').map((r) => [r.destinoCodigo, r.destinoSugerido])).toEqual([['B-01-01-01-02', 'picking']])
   })
 })
 
 describe('pedido dividido por galpão', () => {
   const comEstoque = () => {
-    const b = banco({ saldosEndereco: [saldo('dis', 'A-01-01-1-01', 40), saldo('tub', 'C-01-01-1-01', 30), saldo('arg', 'B-01-01-1-01', 50), saldo('dis', 'B-01-01-1-02', 100)] })
+    const b = banco({ saldosEndereco: [saldo('dis', 'A-01-01-01-01', 40), saldo('tub', 'C-01-01-01-01', 30), saldo('arg', 'B-01-01-01-01', 50), saldo('dis', 'B-01-01-01-02', 100)] })
     for (const [id, q] of [['dis', 140], ['tub', 30], ['arg', 50]] as const) produto(b, id).estoque = q
     return b
   }
@@ -293,7 +293,7 @@ describe('pedido dividido por galpão', () => {
     // A parte do galpão A não busca disjuntor no B, mesmo havendo lá.
     const ordens = criarOrdensDoItem(b, partes[0], item('i1', 'dis', 60), produto(b, 'dis'), 60, ana)
     expect(ordens.map((r) => [r.origemCodigo, r.quantidade, r.semSaldoNoEndereco])).toEqual([
-      ['A-01-01-1-01', 40, false],
+      ['A-01-01-01-01', 40, false],
       [null, 20, true],
     ])
     expect(ordens[1].observacao).toContain('peça a transferência do outro galpão')
@@ -319,14 +319,14 @@ describe('pedido dividido por galpão', () => {
 describe('separadores por local', () => {
   it('a pessoa só recebe trabalho dos locais marcados; sem nenhum marcado, de todos', () => {
     const b = banco({ funcionarios: [{ id: 'f1', nome: 'Bia', locaisDeTrabalho: ['lb'] }, { id: 'f2', nome: 'Caio' }, { id: 'f3', nome: 'Duda', locaisDeTrabalho: ['apagado'] }] })
-    expect([trabalhaNosEnderecos(b, 'f1', ['B-01-01-1-01']), trabalhaNosEnderecos(b, 'f1', ['B-01-01-1-01', 'A-01-01-1-01']), trabalhaNosEnderecos(b, 'f1', [null])]).toEqual([true, false, true])
-    expect([trabalhaNosEnderecos(b, 'f2', ['A-01-01-1-01']), trabalhaNosEnderecos(b, 'f3', ['A-01-01-1-01'])]).toEqual([true, true])
+    expect([trabalhaNosEnderecos(b, 'f1', ['B-01-01-01-01']), trabalhaNosEnderecos(b, 'f1', ['B-01-01-01-01', 'A-01-01-01-01']), trabalhaNosEnderecos(b, 'f1', [null])]).toEqual([true, false, true])
+    expect([trabalhaNosEnderecos(b, 'f2', ['A-01-01-01-01']), trabalhaNosEnderecos(b, 'f3', ['A-01-01-01-01'])]).toEqual([true, true])
   })
 })
 
 describe('saída da avaria, com aprovação', () => {
   const naAvaria = () => {
-    const b = banco({ saldosEndereco: [saldo('dis', 'A-01-01-1-01', 10), saldo('dis', 'A-AVA', 6)] })
+    const b = banco({ saldosEndereco: [saldo('dis', 'A-01-01-01-01', 10), saldo('dis', 'A-AVA', 6)] })
     produto(b, 'dis').estoque = 16
     return b
   }
@@ -356,7 +356,7 @@ describe('saída da avaria, com aprovação', () => {
     expect(() => estoque(b, 'POST', ['avaria', String(volta.id), 'recusar'], {}, true)).toThrow(/por que a saída foi recusada/)
     const aprovada = estoque(b, 'POST', ['avaria', String(volta.id), 'aprovar'], {}, true).saida as Registro
     const guarda = (b.requisicoes as Registro[]).find((r) => r.numero === (aprovada.guardas as number[])[0])!
-    expect([guarda.tipoOperacao, guarda.origemCodigo, guarda.destinoCodigo, guarda.quantidade]).toEqual(['armazenagem', 'A-AVA', 'A-01-01-1-01', 6])
+    expect([guarda.tipoOperacao, guarda.origemCodigo, guarda.destinoCodigo, guarda.quantidade]).toEqual(['armazenagem', 'A-AVA', 'A-01-01-01-01', 6])
     // Só volta a contar para vender depois de guardada.
     expect(saldosDoProduto(b, 'dis').qtdDisponivel).toBe(10)
     // Enquanto a guarda não leva, a mesma mercadoria não ganha outra saída.
@@ -368,7 +368,7 @@ describe('saída da avaria, com aprovação', () => {
 
 describe('estoque como soma dos lugares', () => {
   it('o que não consta em lugar nenhum é "A endereçar"; encerrado e aprovado, o estoque vira a soma dos lugares', () => {
-    const b = banco({ saldosEndereco: [saldo('dis', 'A-01-01-1-01', 30)] })
+    const b = banco({ saldosEndereco: [saldo('dis', 'A-01-01-01-01', 30)] })
     produto(b, 'dis').estoque = 37
     expect(linhaDoProduto(b, produto(b, 'dis')).aEnderecar).toBe(7)
     const ajuste = estoque(b, 'POST', ['encerrar-a-enderecar'], { produtoId: 'dis' }).ajuste as Registro
@@ -383,7 +383,7 @@ describe('estoque como soma dos lugares', () => {
   })
 
   it('a baixa do "a endereçar" vale pelo que falta na hora da aprovação, não pelo que faltava ao pedir', () => {
-    const b = banco({ saldosEndereco: [saldo('dis', 'A-01-01-1-01', 5)] })
+    const b = banco({ saldosEndereco: [saldo('dis', 'A-01-01-01-01', 5)] })
     produto(b, 'dis').estoque = 20
     const ajuste = estoque(b, 'POST', ['encerrar-a-enderecar'], { produtoId: 'dis' }).ajuste as Registro
     expect(ajuste.diferenca).toBe(-15)
@@ -403,7 +403,7 @@ describe('estoque como soma dos lugares', () => {
   })
 
   it('tudo guardado antes da decisão: a baixa não pode mais ser aprovada', () => {
-    const b = banco({ saldosEndereco: [saldo('dis', 'A-01-01-1-01', 5)] })
+    const b = banco({ saldosEndereco: [saldo('dis', 'A-01-01-01-01', 5)] })
     produto(b, 'dis').estoque = 20
     const ajuste = estoque(b, 'POST', ['encerrar-a-enderecar'], { produtoId: 'dis' }).ajuste as Registro
     ;(b.saldosEndereco as Registro[])[0].quantidade = 20
@@ -412,10 +412,10 @@ describe('estoque como soma dos lugares', () => {
   })
 
   it('os lugares juntos nunca passam do estoque do produto', () => {
-    const b = banco({ saldosEndereco: [saldo('dis', 'A-01-01-1-01', 30), saldo('dis', 'A-EXP', 5), saldo('dis', LUGAR_EM_TRANSITO, 3)] })
+    const b = banco({ saldosEndereco: [saldo('dis', 'A-01-01-01-01', 30), saldo('dis', 'A-EXP', 5), saldo('dis', LUGAR_EM_TRANSITO, 3)] })
     produto(b, 'dis').estoque = 40
-    expect(() => estoque(b, 'POST', ['ajuste'], { produtoId: 'dis', endereco: 'A-01-01-1-02', quantidade: 3, motivo: 'contagem' })).toThrow(/Os lugares somariam 41/)
-    estoque(b, 'POST', ['ajuste'], { produtoId: 'dis', endereco: 'A-01-01-1-02', quantidade: 2, motivo: 'contagem' })
+    expect(() => estoque(b, 'POST', ['ajuste'], { produtoId: 'dis', endereco: 'A-01-01-01-02', quantidade: 3, motivo: 'contagem' })).toThrow(/Os lugares somariam 41/)
+    estoque(b, 'POST', ['ajuste'], { produtoId: 'dis', endereco: 'A-01-01-01-02', quantidade: 2, motivo: 'contagem' })
     expect(fecha(b, 'dis')).toBe(true)
     expect(linhaDoProduto(b, produto(b, 'dis')).porGalpao).toEqual([
       { id: 'la', nome: 'Galpão A (locais A, C)', quantidade: 32 },

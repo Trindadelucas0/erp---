@@ -37,7 +37,7 @@ export function limparSaldosZerados(banco: Banco, excluidos: Registro[]) {
   banco.saldosEndereco = colecao(banco, 'saldosEndereco').filter((s) => (Number(s.quantidade) || 0) > 0 || !codigos.has(normalizarCodigo(s.endereco)))
 }
 
-/** Endereços renomeados (código antigo → novo): saldos, requisições e diferenças acompanham. */
+/** Endereços renomeados (código antigo → novo): picking dos produtos, saldos, requisições, diferenças e saídas da avaria acompanham. */
 export function acompanharEnderecosRenomeados(banco: Banco, renomeados: Map<string, string>) {
   if (!renomeados.size) return
   // Cada registro passa pelo mapa uma vez só: numa troca (A vira B e B vira A) nada é renomeado duas vezes.
@@ -46,6 +46,10 @@ export function acompanharEnderecosRenomeados(banco: Banco, renomeados: Map<stri
     const novo = registro[campo] ? mapa.get(normalizarCodigo(registro[campo])) : undefined
     if (novo) registro[campo] = novo
     return !!novo
+  }
+
+  for (const p of colecao(banco, 'produtos')) {
+    if (Array.isArray(p.enderecosEstoque)) for (const e of p.enderecosEstoque as Registro[]) if (e) trocar(e, 'endereco')
   }
 
   const saldos = colecao(banco, 'saldosEndereco')
@@ -69,6 +73,9 @@ export function acompanharEnderecosRenomeados(banco: Banco, renomeados: Map<stri
     if (r.status === 'cancelada' || (r.status === 'concluida' && r.tipoOperacao !== 'separacao')) continue
     trocar(r, 'origemCodigo')
     trocar(r, 'destinoCodigo')
+    // Onde o separado espera a saída: sem isso, a baixa procuraria a mercadoria no código antigo.
+    trocar(r, 'expedicaoCodigo')
   }
   for (const a of colecao(banco, 'ajustesInventario')) if (a.status === 'pendente') trocar(a, 'endereco')
+  for (const s of colecao(banco, 'saidasAvaria')) if (s.status === 'pendente') trocar(s, 'endereco')
 }

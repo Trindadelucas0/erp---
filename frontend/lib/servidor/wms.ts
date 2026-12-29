@@ -182,22 +182,7 @@ export function recalcularApartamentos(banco: Banco) {
       codigoCompleto,
     })
   }
-  atualizarEnderecosDosProdutos(banco, renomeados)
   acompanharEnderecosRenomeados(banco, renomeados)
-}
-
-/** O picking do produto guarda o código completo: acompanha quando o endereço é renomeado ou movido. */
-function atualizarEnderecosDosProdutos(banco: Banco, renomeados: Map<string, string>) {
-  if (!renomeados.size) return
-  const mapa = new Map([...renomeados].map(([de, para]) => [normalizarCodigo(de), para]))
-  for (const produto of colecao(banco, 'produtos')) {
-    const enderecos = produto.enderecosEstoque as Record<string, unknown>[] | undefined
-    if (!Array.isArray(enderecos)) continue
-    for (const e of enderecos) {
-      const novo = e.endereco ? mapa.get(normalizarCodigo(e.endereco)) : undefined
-      if (novo) e.endereco = novo
-    }
-  }
 }
 
 function idsDescendentes(banco: Banco, id: string): string[] {

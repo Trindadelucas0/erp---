@@ -26,6 +26,7 @@ import {
   resumoDoEncerramento,
   situacaoDaHomologacao,
 } from '@/lib/servidor/homologacao'
+import { migrarEnderecos } from '@/lib/servidor/migracao-enderecos'
 import { situacaoDoLinkCartao } from '@/lib/servidor/link-cartao'
 import { cancelarPixDoCaixa, configuracaoPix, confirmarPixDeHomologacao, consultarPixDoCaixa, gerarPixDoCaixa, situacaoDoPixNoCaixa } from '@/lib/servidor/pix-cobranca'
 import { emitirBoletosDaVenda } from '@/lib/servidor/recebimento'
@@ -95,6 +96,26 @@ describe('ligar e encerrar', () => {
     expect(copia.homologacao).toBeUndefined()
     expect(copia.produtos[0].estoque).toBe(10)
     expect((await ligarHomologacao('Ana')).status).toBe(409)
+  })
+
+  it('encerrar devolve saldos e requisições com o código de endereço de hoje, não com o da cópia', async () => {
+    const b = memoria.banco as Banco
+    Object.assign(b, {
+      versaoEnderecos: 1,
+      estruturaWms: [
+        { id: 'l', nivel: 'departamento', codigo: 'A', nome: 'Galpão', parentId: null },
+        { id: 'r', nivel: 'rua', codigo: '07', nome: '07', parentId: 'l' },
+        { id: 'p', nivel: 'predio', codigo: '12', nome: '12', parentId: 'r' },
+        { id: 'n', nivel: 'nivel', codigo: '2', nome: '2', parentId: 'p' },
+      ],
+      enderecosWms: [{ id: 'e1', nivelId: 'n', codigo: '03', codigoCompleto: 'A-07-12-2-03', status: 'ativo' }],
+      saldosEndereco: [{ id: 's1', produtoId: 'p1', endereco: 'A-07-12-2-03', quantidade: 10 }],
+    })
+    await ligarHomologacao('Ana')
+    migrarEnderecos(b)
+    ;(b.saldosEndereco as Registro[])[0].quantidade = 1
+    await encerrarHomologacao('Ana')
+    expect((b.saldosEndereco as Registro[]).map((s) => [s.endereco, s.quantidade])).toEqual([['A-07-12-02-03', 10]])
   })
 
   it('sem conseguir gravar a cópia, não liga', async () => {

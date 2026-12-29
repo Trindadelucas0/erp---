@@ -39,7 +39,7 @@ export function MapaDaRua({ rua, porNivel, escolhida, aoEscolher }: Props) {
             <tr key={codigo}>
               <th scope="row" className="sticky left-0 z-10 bg-background pr-2 text-left font-semibold whitespace-nowrap text-muted-foreground">
                 Nível {codigo}
-                {codigo === '1' ? <span className="block font-normal">chão</span> : null}
+                {Number(codigo) === 1 ? <span className="block font-normal">chão</span> : null}
               </th>
               {predios.map((predio) => {
                 const nivel = (predio.filhos ?? []).find((n) => n.codigo === codigo)

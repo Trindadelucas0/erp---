@@ -70,7 +70,7 @@ export function PainelEndereco({ posicao: p, podeEditar, aoMudar, aoVoltar, aoEd
         {partes ? (
           <p className="text-sm text-muted-foreground">
             Local {partes.departamento}, rua {partes.rua}, prédio {partes.predio}, nível {partes.nivel}
-            {partes.nivel === '1' ? ' (chão)' : ''}, posição {partes.apartamento}
+            {Number(partes.nivel) === 1 ? ' (chão)' : ''}, posição {partes.apartamento}
           </p>
         ) : null}
         {bloqueada ? (

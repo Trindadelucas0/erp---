@@ -44,6 +44,11 @@ describe('bipagem', () => {
     expect(confereEndereco('A-01-03', 'A-01-02')).toBe(false)
     expect(confereEndereco('A-01-02', null)).toBe(false)
   })
+  it('etiqueta antiga, com o nível em 1 dígito, ainda vale para o mesmo endereço', () => {
+    expect(confereEndereco('A-07-12-2-03', 'A-07-12-02-03')).toBe(true)
+    expect(confereEndereco('A-07-12-02-03', 'A-07-12-2-03')).toBe(true)
+    expect(confereEndereco('A-07-12-2-03', 'A-07-12-03-03')).toBe(false)
+  })
   it('produto aceita código de barras, SKU e barras de embalagem', () => {
     const produto = { codigoBarras: '7891000000001', sku: '000001', codigosBarrasEmbalagem: [{ codigo: '17891000000008' }, '27891'] }
     expect(confereProduto(' 7891000000001 ', produto)).toBe(true)

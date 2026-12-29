@@ -1,6 +1,7 @@
 /**
- * Conversão dos endereços do estoque para o modelo atual (feita uma vez, na subida do servidor):
+ * Conversão dos endereços do estoque para o modelo atual (feita uma vez, na subida do servidor).
  *
+ * Versão 1, o modelo de locais, áreas e picking único:
  *  - código LOCAL-RUA-PRÉDIO-NÍVEL-POSIÇÃO com rua e prédio em 2 dígitos e posição em 2 (ou 3,
  *    quando o número passa de 99). Quem guardava o código antigo acompanha;
  *  - situação só "em uso" ou "bloqueado" (o antigo "inativo" vira bloqueado);
@@ -11,8 +12,10 @@
  *  - o que já estava separado e ainda não saiu passa a constar na expedição;
  *  - no produto fica só o picking, com mínimo e máximo (a antiga capacidade). O pulmão não tem
  *    mais cadastro: é a posição onde o produto está guardado.
+ *
+ * Versão 2: o nível passa a ter 2 dígitos (A-07-12-2-03 vira A-07-12-02-03).
  */
-import { codigoDaArea, normalizarParteEnderecoWms, SIGLA_AREA, type AreaDoLocal, type ParteEnderecoWms } from '@/lib/endereco-wms'
+import { codigoDaArea, completarCodigoEnderecoWms, normalizarParteEnderecoWms, SIGLA_AREA, type AreaDoLocal, type ParteEnderecoWms } from '@/lib/endereco-wms'
 import { normalizarCodigo } from '@/lib/logistica'
 import { alterarBanco, colecao, lerBanco, novoId, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { areaDoRegistro, locaisWms } from '@/lib/servidor/caminho-wms'
@@ -21,7 +24,7 @@ import { moverSaldo } from '@/lib/servidor/estoque-enderecos'
 import { acharPedidoDaLogistica } from '@/lib/servidor/partes-pedido'
 import { garantirAreasDoLocal, recalcularApartamentos } from '@/lib/servidor/wms'
 
-export const VERSAO_ENDERECOS = 1
+export const VERSAO_ENDERECOS = 2
 
 /** Para onde vai cada tipo de endereço do modelo antigo. */
 const AREA_DO_TIPO_ANTIGO: Record<string, AreaDoLocal> = { recebimento: 'recebimento', expedicao: 'expedicao', avaria: 'avaria', quarentena: 'avaria' }
@@ -153,19 +156,66 @@ function levarSeparadoParaExpedicao(banco: Banco, principal: Registro | undefine
   }
 }
 
+/** Nível com 2 dígitos. Vale para qualquer código de local, e todos que guardam o código acompanham. */
+function levarNivelParaDoisDigitos(banco: Banco) {
+  for (const no of colecao(banco, 'estruturaWms')) {
+    if (no.nivel === 'departamento') continue
+    no.codigo = normalizarParteEnderecoWms(no.nivel as ParteEnderecoWms, String(no.codigo ?? '')) || no.codigo
+    // Sem nome próprio, o nome é o código: "1" e "01" lado a lado pareceriam duas coisas.
+    if (/^\d+$/.test(String(no.nome ?? '')) && Number(no.nome) === Number(no.codigo)) no.nome = no.codigo
+  }
+  recalcularApartamentos(banco)
+  // Código guardado que não está mais no cadastro também muda, para não sobrar o formato antigo.
+  const soltos = new Map<string, string>()
+  const conferir = (codigo: unknown) => {
+    const antigo = normalizarCodigo(codigo)
+    const novo = completarCodigoEnderecoWms(antigo)
+    if (novo !== antigo) soltos.set(antigo, novo)
+  }
+  for (const p of colecao(banco, 'produtos')) if (Array.isArray(p.enderecosEstoque)) for (const e of p.enderecosEstoque as Registro[]) conferir(e?.endereco)
+  for (const s of colecao(banco, 'saldosEndereco')) conferir(s.endereco)
+  for (const r of colecao(banco, 'requisicoes')) {
+    conferir(r.origemCodigo)
+    conferir(r.destinoCodigo)
+  }
+  for (const a of colecao(banco, 'ajustesInventario')) conferir(a.endereco)
+  acompanharEnderecosRenomeados(banco, soltos)
+}
+
 /** Converte os endereços para o modelo atual. Idempotente. */
 export function migrarEnderecos(banco: Banco): boolean {
   if (Number(banco.versaoEnderecos) >= VERSAO_ENDERECOS) return false
-  arrumarArvore(banco)
-  const principal = criarAreas(banco)
-  deixarSoOPickingNosProdutos(banco)
-  levarEspeciaisParaAreas(banco, principal)
-  levarAreasDasMetasParaVagas(banco, principal)
-  // Códigos no formato novo: produtos, saldos e requisições acompanham a troca.
-  recalcularApartamentos(banco)
-  levarSeparadoParaExpedicao(banco, principal)
+  if (!(Number(banco.versaoEnderecos) >= 1)) {
+    arrumarArvore(banco)
+    const principal = criarAreas(banco)
+    deixarSoOPickingNosProdutos(banco)
+    levarEspeciaisParaAreas(banco, principal)
+    levarAreasDasMetasParaVagas(banco, principal)
+    // Códigos no formato novo: produtos, saldos e requisições acompanham a troca.
+    recalcularApartamentos(banco)
+    levarSeparadoParaExpedicao(banco, principal)
+  }
+  levarNivelParaDoisDigitos(banco)
   banco.versaoEnderecos = VERSAO_ENDERECOS
   return true
+}
+
+/**
+ * Cópia antiga do banco (a do início da homologação) que vai devolver saldos e requisições ao banco
+ * atual: converte a cópia e troca os códigos dela pelos que cada endereço tem hoje.
+ */
+export function alinharEnderecosDaCopia(copia: Banco, atual: Banco) {
+  migrarEnderecos(copia)
+  // As áreas nascem na conversão, com id próprio em cada banco: o que as identifica é o local e a vaga.
+  const chave = (a: Registro) => (areaDoRegistro(a) ? `${a.localId}|${a.area}|${a.vaga ?? ''}` : String(a.id))
+  const hoje = new Map(colecao(atual, 'enderecosWms').map((a) => [chave(a), String(a.codigoCompleto ?? '')]))
+  const renomeados = new Map<string, string>()
+  for (const a of colecao(copia, 'enderecosWms')) {
+    const antes = String(a.codigoCompleto ?? '')
+    const agora = hoje.get(chave(a))
+    if (antes && agora && agora !== antes) renomeados.set(antes, agora)
+  }
+  acompanharEnderecosRenomeados(copia, renomeados)
 }
 
 export async function garantirMigracaoEnderecos() {

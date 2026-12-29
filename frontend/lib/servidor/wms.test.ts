@@ -14,7 +14,7 @@ vi.mock('@/lib/servidor/banco-json', async (original) => ({
 
 const b = () => memoria.banco as unknown as Banco
 const no = (id: string, nivel: string, codigo: string, parentId: string | null) => ({ id, nivel, codigo, nome: codigo, parentId, sequencia: 1, status: 'ativo' })
-const ap = (id: string, codigo: string, extra: Record<string, unknown> = {}) => ({ id, nivelId: 'n', codigo, codigoCompleto: `A-07-01-1-${codigo}`, status: 'ativo', sequencia: 1, ...extra })
+const ap = (id: string, codigo: string, extra: Record<string, unknown> = {}) => ({ id, nivelId: 'n', codigo, codigoCompleto: `A-07-01-01-${codigo}`, status: 'ativo', sequencia: 1, ...extra })
 const area = (id: string, qual: string, sigla: string) => ({ id, localId: 'd', area: qual, codigo: sigla, codigoCompleto: `A-${sigla}`, status: 'ativo' })
 const saldo = (endereco: string, quantidade: number, extra: Record<string, unknown> = {}) => ({ id: `s-${endereco}`, produtoId: 'p1', endereco, quantidade, ...extra })
 const enderecos = () => b().enderecosWms as Registro[]
@@ -22,10 +22,10 @@ const codigos = () => enderecos().map((a) => a.codigoCompleto)
 
 beforeEach(() => {
   memoria.banco = {
-    estruturaWms: [no('d', 'departamento', 'A', null), no('r', 'rua', '07', 'd'), no('pr', 'predio', '01', 'r'), no('n', 'nivel', '1', 'pr')],
+    estruturaWms: [no('d', 'departamento', 'A', null), no('r', 'rua', '07', 'd'), no('pr', 'predio', '01', 'r'), no('n', 'nivel', '01', 'pr')],
     enderecosWms: [ap('a1', '01'), ap('a2', '02'), area('rec', 'recebimento', 'REC'), area('exp', 'expedicao', 'EXP'), area('av', 'avaria', 'AVA')],
     produtos: [{ id: 'p1', sku: 'CIM', nomeVenda: 'Cimento', estoque: 10, enderecosEstoque: [] }],
-    saldosEndereco: [saldo('A-07-01-1-01', 6), saldo('A-AVA', 4)],
+    saldosEndereco: [saldo('A-07-01-01-01', 6), saldo('A-AVA', 4)],
     requisicoes: [],
     ajustesInventario: [],
   }
@@ -34,13 +34,13 @@ const chamar = (metodo: string, caminho: string[], corpo: Record<string, unknown
 
 describe('excluir endereço em uso (item 17)', () => {
   it('recusa excluir posição (ou a rua dela) com saldo; a avaria não volta à venda', async () => {
-    await expect(chamar('DELETE', ['enderecos-wms', 'a1'])).rejects.toThrow(/A-07-01-1-01 tem 6 de Cimento/)
+    await expect(chamar('DELETE', ['enderecos-wms', 'a1'])).rejects.toThrow(/A-07-01-01-01 tem 6 de Cimento/)
     await expect(chamar('DELETE', ['estrutura-wms', 'r'])).rejects.toThrow(/tem 6 de Cimento/)
     expect(saldosDoProduto(b(), 'p1').qtdDisponivel).toBe(6)
   })
 
   it('recusa com requisição aberta (mesmo bloqueada) para o endereço; encerrada não impede', async () => {
-    b().requisicoes = [{ id: 'q1', numero: 3, tipoOperacao: 'armazenagem', status: 'bloqueada', destinoCodigo: 'A-07-01-1-02' }]
+    b().requisicoes = [{ id: 'q1', numero: 3, tipoOperacao: 'armazenagem', status: 'bloqueada', destinoCodigo: 'A-07-01-01-02' }]
     await expect(chamar('DELETE', ['enderecos-wms', 'a2'])).rejects.toThrow(/requisição nº 3/)
     ;(b().requisicoes as Registro[])[0].status = 'concluida'
     await chamar('DELETE', ['enderecos-wms', 'a2'])
@@ -48,47 +48,51 @@ describe('excluir endereço em uso (item 17)', () => {
   })
 
   it('endereço vazio sai com o saldo zerado dele', async () => {
-    ;(b().saldosEndereco as Registro[]).push(saldo('A-07-01-1-02', 0))
+    ;(b().saldosEndereco as Registro[]).push(saldo('A-07-01-01-02', 0))
     await chamar('DELETE', ['enderecos-wms', 'a2'])
     expect((b().saldosEndereco as Registro[]).map((s) => s.quantidade)).toEqual([6, 4])
   })
 
   it('posição que é picking de um produto não é excluída', async () => {
-    ;(b().produtos as Registro[])[0].enderecosEstoque = [{ endereco: 'A-07-01-1-02' }]
+    ;(b().produtos as Registro[])[0].enderecosEstoque = [{ endereco: 'A-07-01-01-02' }]
     await expect(chamar('DELETE', ['enderecos-wms', 'a2'])).rejects.toThrow(/é o picking de Cimento/)
   })
 })
 
 describe('renomear ou mover endereço (item 17)', () => {
   it('trocar o código da rua leva o saldo, o picking, as ordens abertas e a diferença de inventário', async () => {
-    ;(b().produtos as Registro[])[0].enderecosEstoque = [{ endereco: 'A-07-01-1-01', minimo: 2, maximo: 8 }]
+    ;(b().produtos as Registro[])[0].enderecosEstoque = [{ endereco: 'A-07-01-01-01', minimo: 2, maximo: 8 }]
     b().requisicoes = [
-      { id: 'q1', tipoOperacao: 'reposicao', status: 'disponivel', origemCodigo: 'A-07-01-1-02', destinoCodigo: 'A-07-01-1-01' },
-      { id: 'q2', tipoOperacao: 'reposicao', status: 'concluida', origemCodigo: 'A-07-01-1-02', destinoCodigo: 'A-07-01-1-01' },
+      { id: 'q1', tipoOperacao: 'reposicao', status: 'disponivel', origemCodigo: 'A-07-01-01-02', destinoCodigo: 'A-07-01-01-01' },
+      { id: 'q2', tipoOperacao: 'reposicao', status: 'concluida', origemCodigo: 'A-07-01-01-02', destinoCodigo: 'A-07-01-01-01' },
     ]
-    b().ajustesInventario = [{ id: 'j1', status: 'pendente', produtoId: 'p1', endereco: 'A-07-01-1-01' }]
+    b().ajustesInventario = [{ id: 'j1', status: 'pendente', produtoId: 'p1', endereco: 'A-07-01-01-01' }]
     await chamar('PUT', ['estrutura-wms', 'r'], { codigo: '8' })
-    expect(saldoNoEndereco(b(), 'p1', 'A-08-01-1-01')).toBe(6)
-    expect(alocarSeparacao(b(), (b().produtos as Registro[])[0], 3)[0].endereco).toBe('A-08-01-1-01')
-    expect(((b().produtos as Registro[])[0].enderecosEstoque as Registro[])[0].endereco).toBe('A-08-01-1-01')
+    expect(saldoNoEndereco(b(), 'p1', 'A-08-01-01-01')).toBe(6)
+    expect(alocarSeparacao(b(), (b().produtos as Registro[])[0], 3)[0].endereco).toBe('A-08-01-01-01')
+    expect(((b().produtos as Registro[])[0].enderecosEstoque as Registro[])[0].endereco).toBe('A-08-01-01-01')
     expect(saldosDoProduto(b(), 'p1').qtdDisponivel).toBe(6)
     const [aberta, concluida] = b().requisicoes as Registro[]
-    expect([aberta.origemCodigo, aberta.destinoCodigo]).toEqual(['A-08-01-1-02', 'A-08-01-1-01'])
-    expect(concluida.origemCodigo).toBe('A-07-01-1-02')
-    expect((b().ajustesInventario as Registro[])[0].endereco).toBe('A-08-01-1-01')
+    expect([aberta.origemCodigo, aberta.destinoCodigo]).toEqual(['A-08-01-01-02', 'A-08-01-01-01'])
+    expect(concluida.origemCodigo).toBe('A-07-01-01-02')
+    expect((b().ajustesInventario as Registro[])[0].endereco).toBe('A-08-01-01-01')
   })
 
   it('trocar a letra do local leva junto as áreas e o que está nelas', async () => {
+    b().requisicoes = [{ id: 'q1', tipoOperacao: 'separacao', status: 'concluida', produtoId: 'p1', origemCodigo: 'A-07-01-01-01', expedicaoCodigo: 'A-EXP', baixaEndereco: 1 }]
+    b().saidasAvaria = [{ id: 's1', status: 'pendente', produtoId: 'p1', endereco: 'A-AVA', quantidade: 1 }]
     await chamar('PUT', ['estrutura-wms', 'd'], { codigo: 'b' })
-    expect(codigos()).toEqual(['B-07-01-1-01', 'B-07-01-1-02', 'B-REC', 'B-EXP', 'B-AVA'])
+    expect(codigos()).toEqual(['B-07-01-01-01', 'B-07-01-01-02', 'B-REC', 'B-EXP', 'B-AVA'])
     expect(saldoNoEndereco(b(), 'p1', 'B-AVA')).toBe(4)
+    expect((b().requisicoes as Registro[])[0].expedicaoCodigo).toBe('B-EXP')
+    expect((b().saidasAvaria as Registro[])[0].endereco).toBe('B-AVA')
     expect(saldosDoProduto(b(), 'p1').qtdDisponivel).toBe(6)
   })
 
   it('já existe saldo solto no código novo: soma num registro só', async () => {
-    ;(b().saldosEndereco as Registro[]).push(saldo('A-07-01-1-03', 2, { bloqueadoAteContagem: true }))
+    ;(b().saldosEndereco as Registro[]).push(saldo('A-07-01-01-03', 2, { bloqueadoAteContagem: true }))
     await chamar('PUT', ['enderecos-wms', 'a1'], { codigo: '3' })
-    const lista = (b().saldosEndereco as Registro[]).filter((s) => s.endereco === 'A-07-01-1-03')
+    const lista = (b().saldosEndereco as Registro[]).filter((s) => s.endereco === 'A-07-01-01-03')
     expect(lista).toHaveLength(1)
     expect(lista[0]).toMatchObject({ quantidade: 8, bloqueadoAteContagem: true })
   })
@@ -102,8 +106,8 @@ describe('código novo e áreas prontas do local', () => {
 
   it('cadastro em lote monta o código no formato novo e cria o local com as áreas', async () => {
     const r = (await chamar('POST', ['estrutura-wms', 'gerar'], { departamentoCodigo: 'c', ruas: '1-2', predios: '5', niveis: '1', apartamentos: '1-2' }))!
-    expect(r.corpo).toMatchObject({ criados: 4, codigos: ['C-01-05-1-01', 'C-01-05-1-02', 'C-02-05-1-01', 'C-02-05-1-02'] })
-    expect(codigos().filter((c) => String(c).startsWith('C-'))).toEqual(['C-REC', 'C-EXP', 'C-AVA', 'C-01-05-1-01', 'C-01-05-1-02', 'C-02-05-1-01', 'C-02-05-1-02'])
+    expect(r.corpo).toMatchObject({ criados: 4, codigos: ['C-01-05-01-01', 'C-01-05-01-02', 'C-02-05-01-01', 'C-02-05-01-02'] })
+    expect(codigos().filter((c) => String(c).startsWith('C-'))).toEqual(['C-REC', 'C-EXP', 'C-AVA', 'C-01-05-01-01', 'C-01-05-01-02', 'C-02-05-01-01', 'C-02-05-01-02'])
   })
 
   it('local vizinho pode usar as áreas de outro; com mercadoria nas áreas a troca é recusada', async () => {

@@ -38,7 +38,7 @@ type Previa = { total: number; novos: number; existentes: number; exemplos: stri
 const CAMPOS: { campo: CampoListaWms; ajuda: string }[] = [
   { campo: 'ruas', ajuda: '2 números' },
   { campo: 'predios', ajuda: '2 números' },
-  { campo: 'niveis', ajuda: '1 é o chão' },
+  { campo: 'niveis', ajuda: '2 números, 01 é o chão' },
   { campo: 'apartamentos', ajuda: '2 números' },
 ]
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`
@@ -133,7 +133,7 @@ export function CadastroEnderecos({ inicial, locais, existentes, aoCancelar, aoC
                 spellCheck={false}
                 disabled={salvando}
                 className={cn(classesCampo, 'h-auto min-h-52 py-2 font-mono')}
-                placeholder={'A-07-12-2-03\nA-07-13-1-01\nA 07 14 3 02'}
+                placeholder={'A-07-12-02-03\nA-07-13-01-01\nA 07 14 03 02'}
                 value={form.codigos}
                 onChange={(e) => mudar({ codigos: e.target.value })}
               />
