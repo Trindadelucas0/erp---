@@ -237,6 +237,10 @@ describe('transferência entre galpões', () => {
     expect(mover('A-AVA', 'A-01-01-1-02')).toThrow(/área de avaria/)
     expect(mover('A-EXP', 'A-01-01-1-02')).toThrow(/área de expedição/)
     expect(mover('A-01-01-1-01', 'C-01-01-1-01')().requisicao.transferencia).toBeUndefined()
+    // A guarda criada à mão segue a mesma regra: da avaria só se sai com aprovação.
+    const guardar = (origemCodigo: string, destinoCodigo: string) => () => chamar(b, [], { tipoOperacao: 'armazenagem', produtoId: 'dis', origemCodigo, destinoCodigo, quantidade: 1 })
+    expect(guardar('A-AVA', 'A-01-01-1-02')).toThrow(/área de avaria/)
+    expect(guardar('A-REC', 'B-01-01-1-02')).toThrow(/galpões diferentes/)
   })
 
   it('completar o picking com pulmão só no outro galpão vira transferência, uma por vez', () => {
@@ -376,6 +380,35 @@ describe('estoque como soma dos lugares', () => {
     expect([produto(b, 'dis').estoque, linhaDoProduto(b, produto(b, 'dis')).aEnderecar]).toEqual([30, 0])
     expect(String((b.movimentosEstoque as Registro[])[0].motivo)).toContain('do que estava a endereçar')
     expect(() => estoque(b, 'POST', ['encerrar-a-enderecar'], { produtoId: 'dis' })).toThrow(/não tem nada a endereçar/)
+  })
+
+  it('a baixa do "a endereçar" vale pelo que falta na hora da aprovação, não pelo que faltava ao pedir', () => {
+    const b = banco({ saldosEndereco: [saldo('dis', 'A-01-01-1-01', 5)] })
+    produto(b, 'dis').estoque = 20
+    const ajuste = estoque(b, 'POST', ['encerrar-a-enderecar'], { produtoId: 'dis' }).ajuste as Registro
+    expect(ajuste.diferenca).toBe(-15)
+    // Acharam 10 e guardaram antes de o supervisor decidir.
+    const [guarda] = gerarGuarda(b, produto(b, 'dis'), 10, 'teste')
+    expect(() => estoque(b, 'POST', ['ajustes-inventario', String(ajuste.id), 'aprovar'], {}, true)).toThrow(/Há ordem de guarda aberta/)
+    const id = String(guarda.id)
+    chamar(b, [id, 'iniciar'])
+    conferir(b, id, 'produto', '7891')
+    conferir(b, id, 'quantidade', '10')
+    conferir(b, id, 'destino', String(guarda.destinoCodigo))
+    chamar(b, [id, 'concluir'])
+    const pendente = (estoque(b, 'GET', ['ajustes-inventario']) as unknown as { pendentes: Registro[] }).pendentes[0]
+    expect(pendente.diferenca).toBe(-5)
+    estoque(b, 'POST', ['ajustes-inventario', String(ajuste.id), 'aprovar'], {}, true)
+    expect([produto(b, 'dis').estoque, linhaDoProduto(b, produto(b, 'dis')).aEnderecar]).toEqual([15, 0])
+  })
+
+  it('tudo guardado antes da decisão: a baixa não pode mais ser aprovada', () => {
+    const b = banco({ saldosEndereco: [saldo('dis', 'A-01-01-1-01', 5)] })
+    produto(b, 'dis').estoque = 20
+    const ajuste = estoque(b, 'POST', ['encerrar-a-enderecar'], { produtoId: 'dis' }).ajuste as Registro
+    ;(b.saldosEndereco as Registro[])[0].quantidade = 20
+    expect(() => estoque(b, 'POST', ['ajustes-inventario', String(ajuste.id), 'aprovar'], {}, true)).toThrow(/não tem mais nada a endereçar/)
+    expect(produto(b, 'dis').estoque).toBe(20)
   })
 
   it('os lugares juntos nunca passam do estoque do produto', () => {

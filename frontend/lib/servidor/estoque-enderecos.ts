@@ -744,6 +744,12 @@ function registrarDiferencaDeInventario(banco: Banco, r: Registro, usuario: Regi
 /** "A endereçar": o que é do estoque do produto e não consta em nenhum lugar. Não é endereço de verdade. */
 export const LUGAR_A_ENDERECAR = 'A ENDEREÇAR'
 
+/** Guarda aberta do que está a endereçar: enquanto ela não termina, a conta do "a endereçar" ainda vai mudar. */
+function exigirSemGuardaDoAEnderecar(banco: Banco, produto: Registro, nome: string) {
+  const guardaAberta = colecao(banco, 'requisicoes').some((r) => r.tipoOperacao === 'armazenagem' && r.produtoId === produto.id && REQ_ATIVAS.includes(String(r.status)) && !r.origemCodigo)
+  if (guardaAberta) throw new ErroEndereco(`Há ordem de guarda aberta de ${nome}. Conclua ou cancele a guarda antes de encerrar o que falta endereçar.`, 409)
+}
+
 /**
  * Todos os lugares do produto já foram contados e ainda sobra (ou falta) no "A endereçar": a
  * diferença vai para o supervisor. Aprovada, o estoque do produto passa a ser a soma dos lugares.
@@ -753,8 +759,7 @@ function encerrarAEnderecar(banco: Banco, produtoId: unknown, usuario: Registro)
   if (!produto) throw new ErroEndereco('Escolha o produto.', 404)
   const linha = linhaDoProduto(banco, produto)
   if (Math.abs(linha.aEnderecar) < 1e-9) throw new ErroEndereco(`${linha.produtoNome} não tem nada a endereçar: o estoque já é a soma dos lugares.`, 409)
-  const guardaAberta = colecao(banco, 'requisicoes').some((r) => r.tipoOperacao === 'armazenagem' && r.produtoId === produto.id && REQ_ATIVAS.includes(String(r.status)) && !r.origemCodigo)
-  if (guardaAberta) throw new ErroEndereco(`Há ordem de guarda aberta de ${linha.produtoNome}. Conclua ou cancele a guarda antes de encerrar o que falta endereçar.`, 409)
+  exigirSemGuardaDoAEnderecar(banco, produto, linha.produtoNome)
   const lista = ajustesInventario(banco)
   const diferenca = arredQtd(-linha.aEnderecar)
   const aberto = lista.find((a) => a.status === 'pendente' && a.produtoId === linha.produtoId && a.endereco === LUGAR_A_ENDERECAR)
@@ -936,7 +941,9 @@ function tratarAjustesInventario(banco: Banco, metodo: string, ajusteId: string 
     const comAEnderecar = (a: AjusteInventario) => {
       const p = colecao(banco, 'produtos').find((x) => x.id === a.produtoId)
       const linha = p ? linhaDoProduto(banco, p) : null
-      return { ...a, estoque: linha?.estoque ?? 0, aEnderecar: linha?.aEnderecar ?? 0 }
+      // O pedido de baixa do "a endereçar" vale pelo que falta endereçar agora, não pelo que faltava ao pedir.
+      const diferenca = a.endereco === LUGAR_A_ENDERECAR && linha ? arredQtd(-linha.aEnderecar) : a.diferenca
+      return { ...a, diferenca, estoque: linha?.estoque ?? 0, aEnderecar: linha?.aEnderecar ?? 0 }
     }
     return {
       corpo: {
@@ -959,6 +966,15 @@ function tratarAjustesInventario(banco: Banco, metodo: string, ajusteId: string 
     if (acao === 'aprovar') {
       const produto = colecao(banco, 'produtos').find((p) => p.id === a.produtoId)
       if (!produto) throw new ErroEndereco('O produto desta contagem não existe mais.', 404)
+      if (a.endereco === LUGAR_A_ENDERECAR) {
+        // A mercadoria pode ter sido guardada depois do pedido: a baixa é só do que continua sem lugar.
+        const linha = linhaDoProduto(banco, produto)
+        exigirSemGuardaDoAEnderecar(banco, produto, linha.produtoNome)
+        if (Math.abs(linha.aEnderecar) < 1e-9) {
+          throw new ErroEndereco(`${linha.produtoNome} não tem mais nada a endereçar: a mercadoria já foi guardada. Use "Não ajustar o estoque" e diga o motivo.`, 409)
+        }
+        a.diferenca = arredQtd(-linha.aEnderecar)
+      }
       if ((Number(produto.estoque) || 0) + a.diferenca < -1e-9) {
         throw new ErroEndereco(
           `A perda (${-a.diferenca} ${a.unidade}) é maior que o estoque total do produto (${Number(produto.estoque) || 0}). Confira a contagem antes de aprovar.`,

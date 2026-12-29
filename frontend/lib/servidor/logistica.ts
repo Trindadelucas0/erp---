@@ -783,7 +783,7 @@ export function tratarRequisicoes(
     // Transferência só nasce em Onde está › Transferir; a tarefa criada à mão fica dentro do galpão.
     delete req.transferencia
     delete req.emTransito
-    if (tipo === 'movimentacao' || tipo === 'reposicao') {
+    if (MOVEM_SALDO.includes(tipo)) {
       const areaDaOrigem = areaDoEndereco(banco, req.origemCodigo)
       if (areaDaOrigem === 'avaria') throw new ErroLogistica(`${req.origemCodigo} é área de avaria: a mercadoria só sai de lá por uma saída aprovada, em Estoque e endereços › Inventário › Avaria.`, 409)
       if (areaDaOrigem === 'expedicao') throw new ErroLogistica(`${req.origemCodigo} é área de expedição: o que está lá já foi separado para pedidos.`, 409)
