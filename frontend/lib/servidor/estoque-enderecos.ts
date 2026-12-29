@@ -21,7 +21,10 @@
  *  - Inventário: a diferença entre o contado e o saldo na hora da contagem corrige o endereço.
  *
  * Rotas:
- *   GET  /estoque-enderecos?q=&produtoId=        → { linhas }
+ *   GET  /estoque-enderecos?q=&produtoId=&filtro=&limite= → { linhas, total, contagens, galpoes, venda? }
+ *        filtro: abaixo | sem-lugar | contagem | sem-controle; sem limite vêm todas as linhas;
+ *        com produtoId vem também `venda` (físico, reservado, bloqueado e disponível)
+ *   GET  /estoque-enderecos/para-resolver        → { semLugar, abaixoDoMinimo, contagensVencidas, porVez, decisoes }
  *   GET  /estoque-enderecos/movimentos?produtoId= → { movimentos }
  *   POST /estoque-enderecos/ajuste               → { produtoId, endereco, quantidade, motivo }
  *   GET  /estoque-enderecos/ajustes-inventario   → { pendentes, decididos, podeDecidir }
@@ -37,10 +40,11 @@ import { arredQtd, compararEnderecos } from '@/lib/missoes-separacao'
 import { normalizarCodigo } from '@/lib/logistica'
 import { colecao, novoId, proximoNumero, type Banco, type Registro } from '@/lib/servidor/banco-json'
 import { acharPedidoDaLogistica } from '@/lib/servidor/partes-pedido'
-import { gerarGuarda, tratarOperacoesWms } from '@/lib/servidor/wms-operacoes'
+import { gerarGuarda, parametrosCiclico, planoCiclico, tratarOperacoesWms } from '@/lib/servidor/wms-operacoes'
 import { areaDoGalpao, areaDoTipo, areaForaDaVenda, areasEspeciais, comparadorDoCaminho, ehEmTransito, enderecosForaDeUso, galpaoDoEndereco, galpoes, leitorDeGalpao, LUGAR_EM_TRANSITO, nomeDoGalpao } from '@/lib/servidor/caminho-wms'
-import { movimentar } from '@/lib/servidor/estoque'
+import { movimentar, saldosDoProduto } from '@/lib/servidor/estoque'
 import { numeroRecebido } from '@/lib/numero-brasileiro'
+import { pickingAbaixoDoMinimo } from '@/lib/saldo-endereco'
 
 export class ErroEndereco extends Error {
   constructor(mensagem: string, public status = 400) {
@@ -615,9 +619,10 @@ function concluirTransferencia(banco: Banco, r: Registro, usuario: Registro) {
 }
 
 /** Varre todos os pickings com mínimo e cria as reposições que faltam. Devolve as criadas. */
-export function reporPorDemanda(banco: Banco): Registro[] {
+export function reporPorDemanda(banco: Banco, produtoId?: string): Registro[] {
   const criadas: Registro[] = []
   for (const produto of colecao(banco, 'produtos')) {
+    if (produtoId && produto.id !== produtoId) continue
     if (!controlaEndereco(banco, String(produto.id))) continue
     for (const c of pickingsDoProduto(produto)) {
       if (!c.minimo) continue
@@ -971,7 +976,7 @@ function tratarAjustesInventario(banco: Banco, metodo: string, ajusteId: string 
         const linha = linhaDoProduto(banco, produto)
         exigirSemGuardaDoAEnderecar(banco, produto, linha.produtoNome)
         if (Math.abs(linha.aEnderecar) < 1e-9) {
-          throw new ErroEndereco(`${linha.produtoNome} não tem mais nada a endereçar: a mercadoria já foi guardada. Use "Não ajustar o estoque" e diga o motivo.`, 409)
+          throw new ErroEndereco(`${linha.produtoNome} não tem mais nada a endereçar: a mercadoria já foi guardada. Use "Não ajustar" e diga o motivo.`, 409)
         }
         a.diferenca = arredQtd(-linha.aEnderecar)
       }
@@ -1069,16 +1074,40 @@ function adotarPickingNaPrimeiraGuarda(banco: Banco, produtoId: string, destino:
 
 // ─── Rotas ───────────────────────────────────────────────────────────────────
 
-export function linhaDoProduto(banco: Banco, p: Registro) {
+export const chaveDoLugar = (produtoId: unknown, endereco: unknown) => `${produtoId}|${normalizarCodigo(endereco)}`
+
+/** O que vale para todas as linhas, lido uma vez só (a lista tem milhares de produtos). */
+export function contextoDasLinhas(banco: Banco) {
+  const saldosDe = new Map<string, Registro[]>()
+  for (const s of saldos(banco)) {
+    const id = String(s.produtoId)
+    const lista = saldosDe.get(id)
+    if (lista) lista.push(s)
+    else saldosDe.set(id, [s])
+  }
+  const reservado = new Map<string, number>()
+  const reposicoes = new Map<string, number>()
+  const contagens = new Map<string, number>()
+  for (const r of colecao(banco, 'requisicoes')) {
+    if (!r.produtoId || !REQ_ATIVAS.includes(String(r.status))) continue
+    if (r.tipoOperacao === 'separacao' && r.origemCodigo) {
+      const chave = chaveDoLugar(r.produtoId, r.origemCodigo)
+      reservado.set(chave, (reservado.get(chave) ?? 0) + Math.max(0, (Number(r.quantidade) || 0) - (Number(r.baixaEndereco) || 0)))
+    }
+    if (r.tipoOperacao === 'reposicao' && r.destinoCodigo) reposicoes.set(chaveDoLugar(r.produtoId, r.destinoCodigo), Number(r.numero) || 0)
+    if (r.tipoOperacao === 'inventario' && r.origemCodigo) contagens.set(chaveDoLugar(r.produtoId, r.origemCodigo), Number(r.numero) || 0)
+  }
+  return { saldosDe, reservado, reposicoes, contagens, areas: areasEspeciais(banco), foraDeUso: enderecosForaDeUso(banco), galpaoDe: leitorDeGalpao(banco), galpoes: galpoes(banco) }
+}
+
+export function linhaDoProduto(banco: Banco, p: Registro, contexto = contextoDasLinhas(banco)) {
   const produtoId = String(p.id)
   const config = pickingsDoProduto(p)
   // "Em trânsito" só aparece enquanto há mercadoria viajando.
-  const todos = saldosDoProdutoPorEndereco(banco, produtoId)
+  const todos = contexto.saldosDe.get(produtoId) ?? []
   const lancados = todos.filter((s) => !ehEmTransito(String(s.endereco)) || (Number(s.quantidade) || 0) > 0)
   const codigos = [...new Set([...config.map((c) => c.endereco.toUpperCase()), ...lancados.map((s) => String(s.endereco).toUpperCase())])].sort(compararEnderecos)
-  const areas = areasEspeciais(banco)
-  const foraDeUso = enderecosForaDeUso(banco)
-  const galpaoDe = leitorDeGalpao(banco)
+  const { areas, foraDeUso, galpaoDe } = contexto
   const enderecos = codigos.map((codigo) => {
     const c = config.find((x) => mesmoEndereco(x.endereco, codigo))
     const s = lancados.find((x) => mesmoEndereco(x.endereco, codigo))
@@ -1096,8 +1125,13 @@ export function linhaDoProduto(banco: Banco, p: Registro) {
       tipo: c ? ('picking' as const) : area ? null : ('pulmao' as const),
       minimo: c?.minimo ?? 0,
       maximo: c?.maximo ?? 0,
-      quantidade: saldoNoEndereco(banco, produtoId, codigo),
-      reservado: reservadoNoEndereco(banco, produtoId, codigo),
+      quantidade: Number(s?.quantidade) || 0,
+      reservado: arredQtd(contexto.reservado.get(chaveDoLugar(produtoId, codigo)) ?? 0),
+      /** Já teve saldo lançado aqui (mesmo que hoje esteja zerado). */
+      lancado: !!s,
+      /** Nº da reposição e da contagem abertas para este endereço, se houver. */
+      reposicaoAberta: contexto.reposicoes.get(chaveDoLugar(produtoId, codigo)) ?? null,
+      contagemAberta: contexto.contagens.get(chaveDoLugar(produtoId, codigo)) ?? null,
     }
   })
   const fisico = Number(p.estoque) || 0
@@ -1106,7 +1140,7 @@ export function linhaDoProduto(banco: Banco, p: Registro) {
   const emTransito = soma((e) => e.area === 'transito')
   const enderecado = soma((e) => e.area !== 'expedicao' && e.area !== 'transito')
   // O que conta para vender em cada galpão: posições e recebimento em uso (o reservado dos pedidos ainda não foi descontado).
-  const lista = galpoes(banco)
+  const lista = contexto.galpoes
   const porGalpao =
     lista.length > 1
       ? lista.map((g) => ({
@@ -1133,6 +1167,37 @@ export function linhaDoProduto(banco: Banco, p: Registro) {
 }
 
 export type LinhaSaldoProduto = ReturnType<typeof linhaDoProduto>
+
+/** Filtros da tela Onde está. "Sem lugar" e "abaixo do mínimo" só valem para quem já tem saldo por endereço. */
+const FILTROS_DA_LISTA = {
+  abaixo: (l: LinhaSaldoProduto) => l.enderecos.some(pickingAbaixoDoMinimo),
+  'sem-lugar': (l: LinhaSaldoProduto) => l.controlaEndereco && l.aEnderecar > 1e-9,
+  contagem: (l: LinhaSaldoProduto) => l.enderecos.some((e) => e.contagemAberta != null),
+  'sem-controle': (l: LinhaSaldoProduto) => !l.controlaEndereco && l.estoque > 1e-9,
+} as const
+export type FiltroOndeEsta = keyof typeof FILTROS_DA_LISTA
+
+/** O que a tela Onde está mostra primeiro: o que espera uma ação de alguém. */
+function paraResolver(banco: Banco) {
+  const contexto = contextoDasLinhas(banco)
+  let semLugar = 0
+  let abaixoDoMinimo = 0
+  for (const p of colecao(banco, 'produtos')) {
+    if (p.controlaEstoque === false || p.ativo === false || !contexto.saldosDe.has(String(p.id))) continue
+    const linha = linhaDoProduto(banco, p, contexto)
+    if (FILTROS_DA_LISTA['sem-lugar'](linha)) semLugar++
+    // Com a reposição já criada, falta só alguém executar: não é mais pendência daqui.
+    abaixoDoMinimo += linha.enderecos.filter((e) => pickingAbaixoDoMinimo(e) && e.reposicaoAberta == null).length
+  }
+  return {
+    semLugar,
+    abaixoDoMinimo,
+    contagensVencidas: planoCiclico(banco).filter((l) => l.vencido && !l.contagemAberta).length,
+    porVez: parametrosCiclico(banco).porVez,
+    decisoes: ajustesInventarioPendentes(banco).length + saidasAvariaPendentes(banco).length,
+  }
+}
+export type ParaResolver = ReturnType<typeof paraResolver>
 
 function enderecoValido(banco: Banco, produto: Registro, endereco: string): boolean {
   if (pickingsDoProduto(produto).some((c) => mesmoEndereco(c.endereco, endereco))) return true
@@ -1161,24 +1226,41 @@ export function tratarEstoqueEnderecos(
     const produtoId = params.get('produtoId')
     let produtos = colecao(banco, 'produtos').filter((p) => p.controlaEstoque !== false && p.ativo !== false)
     if (produtoId) produtos = produtos.filter((p) => p.id === produtoId)
-    const linhas = produtos
-      .map((p) => linhaDoProduto(banco, p))
+    const contexto = contextoDasLinhas(banco)
+    const barras = new Map(produtos.map((p) => [String(p.id), normalizarCodigo(p.codigoBarras ?? '')]))
+    const achadas = produtos
+      .map((p) => linhaDoProduto(banco, p, contexto))
       .filter(
         (l) =>
           !termo ||
           normalizarCodigo(l.produtoNome).includes(termo) ||
           normalizarCodigo(l.sku ?? '').includes(termo) ||
+          barras.get(l.produtoId) === termo ||
           l.enderecos.some((e) => normalizarCodigo(e.endereco).includes(termo))
       )
       .sort((a, b) => a.produtoNome.localeCompare(b.produtoNome, 'pt-BR'))
-    return { corpo: { linhas, galpoes: galpoes(banco).map((g) => ({ id: g.id, nome: nomeDoGalpao(banco, g.id) })) } }
+    const filtro = FILTROS_DA_LISTA[params.get('filtro') as FiltroOndeEsta]
+    const linhas = filtro ? achadas.filter(filtro) : achadas
+    const limite = Math.max(0, Math.floor(Number(params.get('limite'))) || 0)
+    const quantos = (chave: FiltroOndeEsta) => achadas.filter(FILTROS_DA_LISTA[chave]).length
+    return {
+      corpo: {
+        linhas: limite ? linhas.slice(0, limite) : linhas,
+        total: linhas.length,
+        contagens: { todos: achadas.length, abaixo: quantos('abaixo'), 'sem-lugar': quantos('sem-lugar'), contagem: quantos('contagem'), 'sem-controle': quantos('sem-controle') },
+        galpoes: contexto.galpoes.map((g) => ({ id: g.id, nome: nomeDoGalpao(banco, g.id) })),
+        ...(produtoId ? { venda: saldosDoProduto(banco, produtoId) } : {}),
+      },
+    }
   }
+  if (metodo === 'GET' && id === 'para-resolver') return { corpo: paraResolver(banco) }
   if (metodo === 'GET' && id === 'movimentos') {
     const produtoId = params.get('produtoId')
     const movimentos = colecao(banco, 'movimentosEndereco')
       .filter((m) => !produtoId || m.produtoId === produtoId)
       .sort((a, b) => String(b.em).localeCompare(String(a.em)))
       .slice(0, 200)
+      .map((m) => ({ ...m, produtoNome: String(colecao(banco, 'produtos').find((p) => p.id === m.produtoId)?.nomeVenda ?? '') }))
     return { corpo: { movimentos } }
   }
   if (metodo === 'POST' && id === 'ajuste') {

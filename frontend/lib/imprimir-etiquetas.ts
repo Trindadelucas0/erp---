@@ -1,8 +1,8 @@
 /**
  * Impressão de etiquetas com código de barras (Code 128) numa janela do navegador.
- * Usado em Saldo por endereço (endereços e produtos) e na Entrada de Notas.
+ * Usado em Estoque e endereços (endereços e produtos) e na Entrada de Notas.
  */
-import { barrasCode128 } from '@/lib/codigo-barras'
+import { barrasCode128, cabeNoCode128 } from '@/lib/codigo-barras'
 
 export type Etiqueta = { codigo: string; titulo: string; detalhe: string }
 
@@ -38,4 +38,18 @@ export function imprimirEtiquetas(etiquetas: Etiqueta[]): boolean {
   </style></head><body><div class="folha">${corpo}</div><script>window.onload=function(){window.print()}<\/script></body></html>`)
   janela.document.close()
   return true
+}
+
+/** Máximo por impressão, para a janela do navegador não travar. */
+export const LIMITE_DE_ETIQUETAS = 500
+
+export const etiquetasDeEndereco = (codigos: string[]): Etiqueta[] => codigos.map((codigo) => ({ codigo, titulo: 'ENDEREÇO', detalhe: '' }))
+
+/** Confere os códigos, abre a impressão e devolve o que dizer à pessoa. */
+export function tentarImprimir(etiquetas: Etiqueta[]): { tipo: 'ok' | 'erro'; texto: string } {
+  const ruim = etiquetas.find((e) => !cabeNoCode128(e.codigo))
+  if (ruim) return { tipo: 'erro', texto: `Código com acento ou caractere que o leitor não lê: ${ruim.codigo}. Corrija o cadastro.` }
+  return imprimirEtiquetas(etiquetas)
+    ? { tipo: 'ok', texto: `${etiquetas.length} ${etiquetas.length === 1 ? 'etiqueta enviada' : 'etiquetas enviadas'} para a janela de impressão.` }
+    : { tipo: 'erro', texto: 'O navegador bloqueou a janela de impressão. Libere pop-ups para este endereço e tente de novo.' }
 }

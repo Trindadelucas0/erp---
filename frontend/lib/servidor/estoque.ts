@@ -349,13 +349,11 @@ export function kardex(banco: Banco, params: URLSearchParams) {
       permiteEstoqueNegativo: p.permiteEstoqueNegativo === true,
       bloqueadoVenda: p.bloqueadoVenda === true,
       ativo: p.ativo !== false,
-      enderecosEstoque: [],
     },
     fornecedores: [],
     tipoEstoque: (params.get('tipoEstoque') as 'disponivel' | 'fisico' | 'fiscal') || 'fisico',
     periodo: { de, ate },
     saldos: saldosDoProduto(banco, p.id),
-    bloqueioAtivo: null,
     saldoInicial,
     saldoFinal,
     totais: {

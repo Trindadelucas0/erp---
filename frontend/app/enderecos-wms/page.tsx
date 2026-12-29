@@ -1,46 +1,65 @@
 'use client'
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react'
-import { Plus } from 'lucide-react'
-import { clienteHttp } from '@/services/api'
+/**
+ * Logística › Estoque e endereços › Endereços: o depósito em mapa (a rua de frente) ou em lista, com o
+ * endereço escolhido ao lado. A busca e o filtro de situação trocam o mapa pelos endereços achados.
+ * O endereço escolhido fica no endereço da página (?endereco=): no celular, voltar mostra o mapa.
+ */
+import { Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
-import { usePermissao } from '@/hooks/use-permissao'
-import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
-import { CardPadrao } from '@/components/ui/card-padrao'
-import { TituloPagina } from '@/components/ui/titulo-pagina'
-import { LinhasSkeletonTabela } from '@/components/ui/linhas-skeleton-tabela'
-import { BotaoPrimario } from '@/components/ui/botao-primario'
-import { Button } from '@/components/ui/button'
-import { SelectPadrao } from '@/components/ui/select-padrao'
-import { CampoBuscaLista } from '@/components/compartilhado/campo-busca-lista'
 import { ModalConfirmacao } from '@/components/compartilhado/modal-confirmacao'
-import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
-import { abreParametrosDaLogistica } from '@/lib/filtrar-abas-pagina'
-import { textosContemTodosTermos } from '@/lib/normalizar-busca'
+import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
+import { AreasDoLocal } from '@/components/enderecos-wms/areas-do-local'
+import { ArvoreEnderecosWms, type ApartamentoWms } from '@/components/enderecos-wms/arvore-enderecos-wms'
+import { CadastroEnderecos, type CadastroAberto, type ResultadoCadastro } from '@/components/enderecos-wms/cadastro-enderecos'
+import { EnderecosAchados } from '@/components/enderecos-wms/enderecos-achados'
+import { MapaDaRua } from '@/components/enderecos-wms/mapa-da-rua'
+import { EXTRAS_NIVEL_WMS_VAZIOS, ModalNivelWms, type AlvoModalWms, type ExtrasNivelWms } from '@/components/enderecos-wms/modal-nivel-wms'
+import { PainelEndereco } from '@/components/enderecos-wms/painel-endereco'
+import { ModalEtiquetas } from '@/components/estoque/modal-etiquetas'
+import { PainelOperacoesWms } from '@/components/estoque/painel-operacoes-wms'
+import { AvisoDaTela, EscolhaEmBotoes, type AvisoTela } from '@/components/estoque/pecas-estoque'
+import { Button } from '@/components/ui/button'
+import { classesCampo } from '@/components/ui/classes-campo'
+import { TituloPagina } from '@/components/ui/titulo-pagina'
+import { usePermissao } from '@/hooks/use-permissao'
+import { ROTULO_AREA } from '@/lib/endereco-wms'
 import {
   completarCodigoNivelWms,
   coletarIdsCaminho,
-  corpoGerarEstruturaWms,
-  cadastroWmsProntoParaPreview,
   formGerarAPartirDoNo,
   FILHO_NIVEL,
   FORM_GERAR_WMS_VAZIO,
   ROTULO_NOVO_FILHO,
   rotuloNivelEstruturaWms,
   type AreaWms,
-  type FormGerarWms,
   type ItemEstruturaWms,
   type NivelEstruturaWms,
 } from '@/lib/estrutura-wms'
-import { EXEMPLO_ENDERECO_WMS, FORMATO_ENDERECO_WMS } from '@/lib/endereco-wms'
-import { ArvoreEnderecosWms, type ApartamentoWms } from '@/components/enderecos-wms/arvore-enderecos-wms'
-import { EXTRAS_NIVEL_WMS_VAZIOS, ModalNivelWms, type AlvoModalWms, type ExtrasNivelWms } from '@/components/enderecos-wms/modal-nivel-wms'
-import { PainelOperacoesWms } from '@/components/estoque/painel-operacoes-wms'
-import { ROTULO_AREA } from '@/lib/endereco-wms'
-import {
-  ModalGerarEstruturaWms,
-  type PreviaCadastroWms,
-} from '@/components/enderecos-wms/modal-gerar-estrutura-wms'
+import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
+import { abreParametrosDaLogistica } from '@/lib/filtrar-abas-pagina'
+import { etiquetasDeEndereco, LIMITE_DE_ETIQUETAS, tentarImprimir } from '@/lib/imprimir-etiquetas'
+import { contarUso, filtrarPosicoes, posicoesAbaixo, posicoesPorNivel, type SituacaoFiltro } from '@/lib/mapa-enderecos'
+import type { MapaDoDeposito, PosicaoDoMapa } from '@/lib/servidor/wms'
+import { clienteHttp } from '@/services/api'
+import { cn } from '@/lib/utils'
+
+const SITUACOES: { valor: SituacaoFiltro; rotulo: string }[] = [
+  { valor: 'todas', rotulo: 'Todas' },
+  { valor: 'livre', rotulo: 'Livres' },
+  { valor: 'picking', rotulo: 'Picking' },
+  { valor: 'pulmao', rotulo: 'Pulmão' },
+  { valor: 'repor', rotulo: 'Picking para repor' },
+  { valor: 'bloqueada', rotulo: 'Bloqueadas' },
+]
+
+function escolherEndereco(codigo: string | null) {
+  const url = new URL(window.location.href)
+  if (codigo) url.searchParams.set('endereco', codigo)
+  else url.searchParams.delete('endereco')
+  window.history.pushState(null, '', url)
+}
 
 function acharNo(nos: ItemEstruturaWms[], id: string): ItemEstruturaWms | null {
   for (const no of nos) {
@@ -65,39 +84,37 @@ function breadcrumb(nos: ItemEstruturaWms[], id: string): string {
   return codigos.join(' / ')
 }
 
-function idsQueCasam(nos: ItemEstruturaWms[], termo: string, prefixo: string[] = []): string[] {
-  const ids: string[] = []
-  for (const no of nos) {
-    const caminho = [...prefixo, no.id]
-    const filhos = no.filhos ?? []
-    const bate = textosContemTodosTermos([no.codigo, no.nome], termo)
-    const abaixo = idsQueCasam(filhos, termo, caminho)
-    if (bate || abaixo.length) ids.push(...caminho, ...abaixo)
-  }
-  return [...new Set(ids)]
-}
-
 export default function PaginaEnderecosWms() {
   return (
     <ProtegerRota chaveDaPagina="enderecos-wms">
-      <ConteudoEnderecosWms />
+      <Suspense fallback={<p className="text-sm text-muted-foreground">Carregando…</p>}>
+        <ConteudoEnderecosWms />
+      </Suspense>
     </ProtegerRota>
   )
 }
 
+type Confirmacao = { titulo: string; mensagem: string; rotulo: string; acao: () => Promise<void> }
+
 function ConteudoEnderecosWms() {
-  const { estaAutenticado, carregando: carregandoSessao } = useSessaoDoUsuario()
+  const { perfil } = useSessaoDoUsuario()
   const podeCriar = usePermissao('estoque:create')
   const podeEditar = usePermissao('estoque:edit')
+  const veSaldos = !!perfil && (perfil.ehAdmin || perfil.paginasPermitidas.some((p) => p.chave === 'saldos-endereco'))
+  const escolhido = useSearchParams().get('endereco')
 
   const [arvore, setArvore] = useState<ItemEstruturaWms[]>([])
-  const [aps, setAps] = useState<Record<string, ApartamentoWms[]>>({})
+  const [mapa, setMapa] = useState<MapaDoDeposito>({ posicoes: [], areas: [] })
   const [carregando, setCarregando] = useState(true)
+  const [localId, setLocalId] = useState('')
+  const [ruaId, setRuaId] = useState('')
+  const [modo, setModo] = useState<'mapa' | 'lista'>('mapa')
   const [busca, setBusca] = useState('')
-  const [filtroStatus, setFiltroStatus] = useState<'todos' | 'ativo' | 'bloqueado'>('todos')
+  const [situacao, setSituacao] = useState<SituacaoFiltro>('todas')
   const [expandidos, setExpandidos] = useState<Set<string>>(new Set())
-  const [erro, setErro] = useState('')
-  const [mensagem, setMensagem] = useState('')
+  const [aviso, setAviso] = useState<AvisoTela>(null)
+  const [etiquetasDe, setEtiquetasDe] = useState<string | null>(null)
+  const [cadastro, setCadastro] = useState<CadastroAberto | null>(null)
 
   const [modalNivel, setModalNivel] = useState(false)
   const [editando, setEditando] = useState(false)
@@ -112,68 +129,41 @@ function ConteudoEnderecosWms() {
   const [salvando, setSalvando] = useState(false)
   const [erroModal, setErroModal] = useState('')
 
-  const [modalGerar, setModalGerar] = useState(false)
-  const [origemGerar, setOrigemGerar] = useState<NivelEstruturaWms | null>(null)
-  const [caminhoGerar, setCaminhoGerar] = useState('')
-  const [formGerar, setFormGerar] = useState<FormGerarWms>(FORM_GERAR_WMS_VAZIO)
-  const [preview, setPreview] = useState<PreviaCadastroWms | null>(null)
-  const [calculandoPreview, setCalculandoPreview] = useState(false)
-  const [exclusao, setExclusao] = useState<{
-    tipo: 'no' | 'ap' | 'vaga'
-    id: string
-    titulo: string
-    mensagem: string
-    nivelId?: string
-  } | null>(null)
-  const [excluindo, setExcluindo] = useState(false)
+  const [confirmacao, setConfirmacao] = useState<Confirmacao | null>(null)
+  const [confirmando, setConfirmando] = useState(false)
 
   const carregar = useCallback(async () => {
-    setCarregando(true)
     try {
-      const { data } = await clienteHttp.get('/estrutura-wms')
-      setArvore(data.arvore ?? [])
-      setErro('')
+      const [estrutura, conteudo] = await Promise.all([clienteHttp.get<{ arvore: ItemEstruturaWms[] }>('/estrutura-wms'), clienteHttp.get<MapaDoDeposito>('/estrutura-wms/mapa')])
+      setArvore(estrutura.data.arvore)
+      setMapa(conteudo.data)
     } catch (err: unknown) {
-      setErro(extrairMensagemApi(err, 'Erro ao carregar a estrutura WMS.'))
+      setAviso({ tipo: 'erro', texto: extrairMensagemApi(err, 'Não foi possível carregar os endereços.') })
     } finally {
       setCarregando(false)
     }
   }, [])
-
   useEffect(() => {
-    if (!estaAutenticado || carregandoSessao) return
     void carregar()
-  }, [estaAutenticado, carregandoSessao, carregar])
-
-  useEffect(() => {
-    if (!busca.trim()) return
-    setExpandidos((prev) => {
-      const prox = new Set(prev)
-      for (const id of idsQueCasam(arvore, busca)) prox.add(id)
-      return prox
-    })
-  }, [busca, arvore])
-
-  async function carregarAps(nivelId: string) {
-    try {
-      const { data } = await clienteHttp.get(`/enderecos-wms?nivelId=${encodeURIComponent(nivelId)}`)
-      setAps((prev) => ({ ...prev, [nivelId]: data.enderecos ?? [] }))
-    } catch {
-      setAps((prev) => ({ ...prev, [nivelId]: [] }))
-    }
-  }
+  }, [carregar])
 
   function aoAlternarExpansao(id: string) {
     setExpandidos((prev) => {
       const prox = new Set(prev)
-      if (prox.has(id)) prox.delete(id)
-      else {
-        prox.add(id)
-        const no = acharNo(arvore, id)
-        if (no?.nivel === 'nivel') void carregarAps(id)
-      }
+      if (!prox.delete(id)) prox.add(id)
       return prox
     })
+  }
+
+  /** Faz a mudança, atualiza a tela e diz o resultado (ou o erro) no aviso do topo. */
+  async function mudar(acao: () => Promise<unknown>, texto: string, falhou: string) {
+    try {
+      await acao()
+      await carregar()
+      setAviso(texto ? { tipo: 'ok', texto } : null)
+    } catch (err: unknown) {
+      setAviso({ tipo: 'erro', texto: extrairMensagemApi(err, falhou) })
+    }
   }
 
   /** Abre o formulário já limpo; cada chamada diz só o que muda. */
@@ -255,12 +245,12 @@ function ConteudoEnderecosWms() {
         // Área e vaga: o código vem do local. Muda só a situação e, na vaga, o nome.
         if (editando) await clienteHttp.put(`/enderecos-wms/${idEdicao}`, { status, nome: nivelForm === 'vaga' ? nome.trim() : undefined })
         else await clienteHttp.post('/enderecos-wms', { localId: parentId, vaga: codigoOk, nome: nome.trim(), status })
-        await carregar()
       } else if (nivelForm === 'apartamento') {
-        if (editando) await clienteHttp.put(`/enderecos-wms/${idEdicao}`, { codigo: codigoOk, status })
-        else await clienteHttp.post('/enderecos-wms', { nivelId: parentId, codigo: codigoOk, status })
-        if (parentId) await carregarAps(parentId)
-        await carregar()
+        if (editando) {
+          const { data } = await clienteHttp.put<{ codigoCompleto?: string }>(`/enderecos-wms/${idEdicao}`, { codigo: codigoOk, status })
+          // O painel acompanha o código novo.
+          if (escolhido && data.codigoCompleto && idEdicao === selecionada?.id) escolherEndereco(data.codigoCompleto)
+        } else await clienteHttp.post('/enderecos-wms', { nivelId: parentId, codigo: codigoOk, status })
       } else {
         const corpo = {
           codigo: codigoOk,
@@ -271,10 +261,10 @@ function ConteudoEnderecosWms() {
         }
         if (editando) await clienteHttp.put(`/estrutura-wms/${idEdicao}`, corpo)
         else await clienteHttp.post('/estrutura-wms', { ...corpo, parentId: parentId || undefined })
-        await recarregarTudo()
       }
+      await carregar()
       setModalNivel(false)
-      setMensagem('Registro salvo.')
+      setAviso({ tipo: 'ok', texto: 'Salvo.' })
     } catch (err: unknown) {
       setErroModal(extrairMensagemApi(err, 'Não foi possível salvar.'))
     } finally {
@@ -282,295 +272,319 @@ function ConteudoEnderecosWms() {
     }
   }
 
-  /** A árvore e as posições já abertas: bloquear algo acima muda a situação das posições abaixo. */
-  async function recarregarTudo() {
+  function aoStatusNo(no: ItemEstruturaWms, novo: string) {
+    const nomeDoItem = `${rotuloNivelEstruturaWms(no.nivel)} ${no.codigo}`
+    const gravar = () => mudar(() => clienteHttp.put(`/estrutura-wms/${no.id}`, { status: novo }), novo === 'bloqueado' ? `${nomeDoItem}: bloqueio feito, com tudo o que fica abaixo.` : `${nomeDoItem}: bloqueio retirado.`, 'Não foi possível alterar a situação.')
+    if (novo !== 'bloqueado') return void gravar()
+    const uso = contarUso(posicoesAbaixo(no, porNivel))
+    setConfirmacao({
+      titulo: `Bloquear ${nomeDoItem.toLowerCase().replace(no.codigo.toLowerCase(), no.codigo)}?`,
+      mensagem: `Bloqueia ${uso.total} ${uso.total === 1 ? 'posição' : 'posições'}, ${uso.ocupadas} em uso. O que está guardado ali sai do disponível para venda até desbloquear.`,
+      rotulo: 'Bloquear',
+      acao: gravar,
+    })
+  }
+  const aoStatusAp = (ap: ApartamentoWms, novo: string) =>
+    void mudar(() => clienteHttp.put(`/enderecos-wms/${ap.id}`, { status: novo }), `Posição ${ap.codigoCompleto} ${novo === 'bloqueado' ? 'bloqueada' : 'desbloqueada'}.`, 'Não foi possível alterar a situação.')
+  const aoStatusArea = (area: AreaWms, novo: string) =>
+    void mudar(() => clienteHttp.put(`/enderecos-wms/${area.id}`, { status: novo }), `${area.codigoCompleto} ${novo === 'bloqueado' ? 'bloqueado' : 'desbloqueado'}.`, 'Não foi possível alterar a situação.')
+  const aoMoverNo = (id: string, alvoId: string, posicao: 'antes' | 'depois' | 'dentro') => void mudar(() => clienteHttp.patch(`/estrutura-wms/${id}/mover`, { alvoId, posicao }), '', 'Não foi possível mover.')
+  const aoMoverAp = (id: string, alvoId: string, posicao: 'antes' | 'depois') => void mudar(() => clienteHttp.patch(`/enderecos-wms/${id}/mover`, { alvoId, posicao }), '', 'Não foi possível mover.')
+
+  const locais = useMemo(() => arvore.filter((n) => n.nivel === 'departamento'), [arvore])
+  const porNivel = useMemo(() => posicoesPorNivel(mapa.posicoes), [mapa])
+  const existentes = useMemo(() => new Set(mapa.posicoes.map((p) => p.codigoCompleto)), [mapa])
+  const produtosPorArea = useMemo(() => new Map(mapa.areas.map((a) => [a.id, a.produtos])), [mapa])
+  const selecionada = escolhido ? mapa.posicoes.find((p) => p.codigoCompleto === escolhido.toUpperCase()) : undefined
+  /** Quem chega com um endereço escolhido vê a rua dele. */
+  const caminhoDoEscolhido = useMemo(() => (selecionada ? coletarIdsCaminho(arvore, selecionada.nivelId) ?? [] : []), [arvore, selecionada])
+  const local = locais.find((l) => l.id === (localId || caminhoDoEscolhido[0])) ?? locais[0]
+  const ruas = local?.filhos ?? []
+  const rua = ruas.find((x) => x.id === (ruaId || caminhoDoEscolhido[1])) ?? ruas[0]
+  const uso = contarUso(local ? posicoesAbaixo(local, porNivel) : [])
+  const procurando = busca.trim() !== '' || situacao !== 'todas'
+  const achadas = useMemo(() => (procurando ? filtrarPosicoes(arvore, mapa.posicoes, busca, situacao) : []), [procurando, arvore, mapa, busca, situacao])
+
+  function abrirCadastro(no?: ItemEstruturaWms) {
+    setAviso(null)
+    setCadastro(
+      no
+        ? { origem: no.nivel as NivelEstruturaWms, caminho: breadcrumb(arvore, no.id), form: formGerarAPartirDoNo(arvore, no) }
+        : { origem: null, caminho: '', form: { ...FORM_GERAR_WMS_VAZIO, departamentoId: local?.id ?? '', novoDepartamento: !local } }
+    )
+  }
+
+  async function aoCadastrar(r: ResultadoCadastro, imprimir: boolean) {
+    const impressao = imprimir && r.codigos.length ? tentarImprimir(etiquetasDeEndereco(r.codigos.slice(0, LIMITE_DE_ETIQUETAS))) : null
+    const feito = `${r.criados} ${r.criados === 1 ? 'endereço cadastrado' : 'endereços cadastrados'}${r.pulados ? `, ${r.pulados} já ${r.pulados === 1 ? 'existia' : 'existiam'}` : ''}.`
     await carregar()
-    await Promise.all(Object.keys(aps).map((nivelId) => carregarAps(nivelId)))
-  }
-
-  async function aoStatusNo(no: ItemEstruturaWms, novo: string) {
-    try {
-      await clienteHttp.put(`/estrutura-wms/${no.id}`, { status: novo })
-      await recarregarTudo()
-      setMensagem(novo === 'bloqueado' ? `${rotuloNivelEstruturaWms(no.nivel)} ${no.codigo}: bloqueio feito, com tudo o que fica abaixo.` : `${rotuloNivelEstruturaWms(no.nivel)} ${no.codigo}: bloqueio retirado.`)
-    } catch (err: unknown) {
-      setErro(extrairMensagemApi(err, 'Não foi possível alterar a situação.'))
-    }
-  }
-
-  async function aoStatusAp(ap: ApartamentoWms, novo: string) {
-    try {
-      await clienteHttp.put(`/enderecos-wms/${ap.id}`, { status: novo })
-      await carregarAps(ap.nivelId)
-      setMensagem(novo === 'bloqueado' ? `Posição ${ap.codigoCompleto} bloqueada.` : `Posição ${ap.codigoCompleto} desbloqueada.`)
-    } catch (err: unknown) {
-      setErro(extrairMensagemApi(err, 'Não foi possível alterar a situação.'))
-    }
-  }
-
-  async function aoStatusArea(area: AreaWms, novo: string) {
-    try {
-      await clienteHttp.put(`/enderecos-wms/${area.id}`, { status: novo })
-      await carregar()
-      setMensagem(novo === 'bloqueado' ? `${area.codigoCompleto} bloqueado.` : `${area.codigoCompleto} desbloqueado.`)
-    } catch (err: unknown) {
-      setErro(extrairMensagemApi(err, 'Não foi possível alterar a situação.'))
-    }
-  }
-
-  async function aoMoverNo(id: string, alvoId: string, posicao: 'antes' | 'depois' | 'dentro') {
-    try {
-      await clienteHttp.patch(`/estrutura-wms/${id}/mover`, { alvoId, posicao })
-      await carregar()
-    } catch (err: unknown) {
-      setErro(extrairMensagemApi(err, 'Não foi possível mover.'))
-    }
-  }
-
-  async function aoMoverAp(id: string, alvoId: string, posicao: 'antes' | 'depois') {
-    try {
-      await clienteHttp.patch(`/enderecos-wms/${id}/mover`, { alvoId, posicao })
-      const ap = Object.values(aps).flat().find((a) => a.id === id)
-      if (ap) await carregarAps(ap.nivelId)
-    } catch (err: unknown) {
-      setErro(extrairMensagemApi(err, 'Não foi possível mover.'))
-    }
-  }
-
-  const departamentos = useMemo(() => arvore.filter((n) => n.nivel === 'departamento'), [arvore])
-
-  useEffect(() => {
-    if (!modalGerar) return
-    if (!cadastroWmsProntoParaPreview(formGerar)) {
-      setPreview(null)
-      setCalculandoPreview(false)
-      return
-    }
-    const corpo = corpoGerarEstruturaWms(formGerar)
-    setCalculandoPreview(true)
-    let cancelado = false
-    const timer = window.setTimeout(async () => {
-      try {
-        const { data } = await clienteHttp.post('/estrutura-wms/gerar-preview', corpo)
-        if (cancelado) return
-        setPreview({
-          total: data.total,
-          novos: data.novos ?? data.total,
-          existentes: data.existentes ?? 0,
-          exemplos: data.exemplos ?? [],
-        })
-        setErroModal('')
-      } catch (err: unknown) {
-        if (cancelado) return
-        setErroModal(extrairMensagemApi(err, 'Não foi possível calcular a prévia.'))
-        setPreview(null)
-      } finally {
-        if (!cancelado) setCalculandoPreview(false)
-      }
-    }, 350)
-    return () => {
-      cancelado = true
-      window.clearTimeout(timer)
-    }
-  }, [modalGerar, formGerar])
-
-  async function aoConfirmarGerar() {
-    setSalvando(true)
-    setErroModal('')
-    try {
-      const { data } = await clienteHttp.post('/estrutura-wms/gerar', corpoGerarEstruturaWms(formGerar))
-      const ids: string[] = data.idsParaExpandir ?? []
-      const niveis: string[] = data.nivelIds ?? []
-      setModalGerar(false)
-      setPreview(null)
-      setMensagem(
-        `${data.criados} endereço${data.criados === 1 ? '' : 's'} cadastrado${data.criados === 1 ? '' : 's'}` +
-          (data.pulados ? `, ${data.pulados} já existia${data.pulados === 1 ? '' : 'm'}.` : '.')
-      )
-      setExpandidos(new Set(ids))
-      await carregar()
-      await Promise.all(niveis.map((id) => carregarAps(id)))
-    } catch (err: unknown) {
-      setErroModal(extrairMensagemApi(err, 'Não foi possível gerar.'))
-    } finally {
-      setSalvando(false)
-    }
-  }
-
-  function abrirCadastrarEnderecos() {
-    const primeiro = arvore.find((n) => n.nivel === 'departamento')
-    const inicial: FormGerarWms = {
-      ...FORM_GERAR_WMS_VAZIO,
-      departamentoId: primeiro?.id ?? '',
-      novoDepartamento: !primeiro,
-    }
-    setOrigemGerar(null)
-    setCaminhoGerar('')
-    setFormGerar(inicial)
-    setPreview(null)
-    setErroModal('')
-    setModalGerar(true)
-  }
-
-  function aoGerarEmMassa(no: ItemEstruturaWms) {
-    setOrigemGerar(no.nivel as NivelEstruturaWms)
-    setCaminhoGerar(breadcrumb(arvore, no.id))
-    setFormGerar(formGerarAPartirDoNo(arvore, no))
-    setPreview(null)
-    setErroModal('')
-    setModalGerar(true)
+    setCadastro(null)
+    setExpandidos(new Set(r.idsParaExpandir))
+    setLocalId(r.idsParaExpandir[0] ?? '')
+    setRuaId(r.idsParaExpandir[1] ?? '')
+    setModo('mapa')
+    setAviso({ tipo: impressao?.tipo ?? 'ok', texto: impressao ? `${feito} ${impressao.texto}` : feito })
   }
 
   function aoExcluirNo(no: ItemEstruturaWms) {
     const qtd = no.qtdApartamentos ?? 0
-    const nivel = rotuloNivelEstruturaWms(no.nivel)
-    setExclusao({
-      tipo: 'no',
-      id: no.id,
+    const nivel = rotuloNivelEstruturaWms(no.nivel).toLowerCase()
+    setConfirmacao({
       titulo: `Excluir ${nivel} ${no.codigo}?`,
-      mensagem:
-        qtd > 0
-          ? `Vai apagar este ${nivel.toLowerCase()} e ${qtd} ${qtd === 1 ? 'posição' : 'posições'} abaixo, se nenhum produto estiver vinculado. Não dá para desfazer.`
-          : `Vai apagar este ${nivel.toLowerCase()} e tudo abaixo sem produto. Não dá para desfazer.`,
+      mensagem: `Vai apagar ${nivel} ${no.codigo}${qtd ? ` e ${qtd} ${qtd === 1 ? 'posição' : 'posições'} abaixo` : ' e tudo o que fica abaixo'}, se não houver produto. Não dá para desfazer.`,
+      rotulo: 'Excluir',
+      acao: () => mudar(() => clienteHttp.delete(`/estrutura-wms/${no.id}`), 'Excluído.', 'Não foi possível excluir.'),
     })
   }
-
   function aoExcluirAp(ap: ApartamentoWms) {
-    setExclusao({
-      tipo: 'ap',
-      id: ap.id,
-      nivelId: ap.nivelId,
-      titulo: `Excluir a posição ${ap.codigo}?`,
-      mensagem: `Remove ${ap.codigoCompleto}. Se houver produto neste endereço, a exclusão será recusada para você realocar antes.`,
+    setConfirmacao({
+      titulo: `Excluir a posição ${ap.codigoCompleto}?`,
+      mensagem: 'Se houver produto neste endereço, a exclusão é recusada: mova a mercadoria antes. Não dá para desfazer.',
+      rotulo: 'Excluir',
+      acao: () =>
+        mudar(async () => {
+          await clienteHttp.delete(`/enderecos-wms/${ap.id}`)
+          if (ap.codigoCompleto === selecionada?.codigoCompleto) escolherEndereco(null)
+        }, `Posição ${ap.codigoCompleto} excluída.`, 'Não foi possível excluir.'),
     })
   }
-
   function aoExcluirVaga(area: AreaWms) {
-    setExclusao({
-      tipo: 'vaga',
-      id: area.id,
+    setConfirmacao({
       titulo: `Excluir a vaga ${area.codigoCompleto}?`,
-      mensagem: `Remove a vaga da ${ROTULO_AREA[area.area].toLowerCase()}. Se houver mercadoria nela, a exclusão será recusada.`,
+      mensagem: `Remove a vaga da ${ROTULO_AREA[area.area].toLowerCase()}. Se houver mercadoria nela, a exclusão é recusada.`,
+      rotulo: 'Excluir',
+      acao: () => mudar(() => clienteHttp.delete(`/enderecos-wms/${area.id}`), 'Vaga excluída.', 'Não foi possível excluir.'),
     })
   }
-
-  async function confirmarExclusao() {
-    if (!exclusao) return
-    setExcluindo(true)
-    setErro('')
-    try {
-      if (exclusao.tipo === 'ap' || exclusao.tipo === 'vaga') {
-        await clienteHttp.delete(`/enderecos-wms/${exclusao.id}`)
-        if (exclusao.nivelId) await carregarAps(exclusao.nivelId)
-        await carregar()
-      } else {
-        await clienteHttp.delete(`/estrutura-wms/${exclusao.id}`)
-        await carregar()
-        setAps({})
-      }
-      setMensagem('Registro excluído.')
-      setExclusao(null)
-    } catch (err: unknown) {
-      setErro(extrairMensagemApi(err, 'Não foi possível excluir.'))
-      setExclusao(null)
-    } finally {
-      setExcluindo(false)
-    }
+  async function confirmar() {
+    if (!confirmacao || confirmando) return
+    setConfirmando(true)
+    await confirmacao.acao()
+    setConfirmando(false)
+    setConfirmacao(null)
   }
+
+  /** Bipou ou digitou um código inteiro: abre o endereço. */
+  function buscar(e: FormEvent) {
+    e.preventDefault()
+    if (achadas.length === 1) escolherEndereco(achadas[0].codigoCompleto)
+  }
+
+  if (cadastro) {
+    return <CadastroEnderecos inicial={cadastro} locais={locais} existentes={existentes} aoCancelar={() => setCadastro(null)} aoCadastrar={(r, imprimir) => void aoCadastrar(r, imprimir)} />
+  }
+
+  const numeros = [
+    [uso.total, uso.total === 1 ? 'posição' : 'posições'],
+    [uso.ocupadas, uso.ocupadas === 1 ? 'ocupada' : 'ocupadas'],
+    [uso.livres, uso.livres === 1 ? 'livre' : 'livres'],
+    [uso.bloqueadas, uso.bloqueadas === 1 ? 'bloqueada' : 'bloqueadas'],
+  ] as const
 
   return (
     <div className="min-w-0 space-y-6">
-      <TituloPagina>Endereços</TituloPagina>
-      <p className="text-sm text-muted-foreground">
-        Formato: <span className="font-mono">{FORMATO_ENDERECO_WMS}</span> (ex.:{' '}
-        <span className="font-mono">{EXEMPLO_ENDERECO_WMS}</span>). O local é o galpão (1 ou 2 letras ou números), rua e
-        prédio têm 2 dígitos, o nível tem 1 (1 = chão) e a posição tem 2. Use <strong>Cadastrar endereços</strong>{' '}
-        (vários de uma vez, por faixa ou colando códigos) ou <strong>Cadastrar vários aqui</strong> no menu da linha. Excluir
-        pede realocação se houver produto no endereço.
-      </p>
-      <p className="text-sm text-muted-foreground">
-        Cada local já vem com três áreas prontas: recebimento, expedição e avaria. Bloquear um local, rua, prédio ou nível
-        bloqueia tudo o que fica abaixo, e o que está guardado ali sai do disponível para venda.
-      </p>
-      {mensagem && (
-        <p className="rounded-md bg-primary/10 px-3 py-2 text-sm text-primary">{mensagem}</p>
-      )}
-      {erro && (
-        <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{erro}</p>
-      )}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <TituloPagina>Endereços do depósito</TituloPagina>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" name="abrir-etiquetas" variant="outline" className="h-11" onClick={() => setEtiquetasDe('')}>
+            Imprimir etiquetas
+          </Button>
+          {podeCriar ? (
+            <>
+              <Button type="button" name="novo-local" variant="outline" className="h-11" onClick={abrirNovoLocal}>
+                Novo local
+              </Button>
+              <Button type="button" name="abrir-cadastro" className="h-11" onClick={() => abrirCadastro()}>
+                Cadastrar endereços
+              </Button>
+            </>
+          ) : null}
+        </div>
+      </div>
+      <AvisoDaTela aviso={aviso} />
 
-      <CardPadrao
-        titulo="Estrutura do depósito"
-        acoes={
-          <div className="flex flex-wrap gap-2">
-            {podeCriar && (
+      {carregando ? <p className="text-sm text-muted-foreground">Carregando os endereços…</p> : null}
+      {!carregando && local && escolhido && !selecionada ? <p role="status" className="rounded-lg border border-border bg-card px-4 py-3 text-sm">O endereço {escolhido} não existe mais ou mudou de código. Busque pelo código novo.</p> : null}
+      {!carregando && !local ? (
+        <p className="rounded-lg border border-border bg-card px-4 py-6 text-sm">Nenhum endereço ainda. Comece por “Cadastrar endereços”: o local já nasce com recebimento, expedição e avaria.</p>
+      ) : null}
+      {local ? (
+        <div className={cn('grid items-start gap-6', selecionada && 'lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_25rem]')}>
+          <div className={cn('min-w-0 space-y-5', selecionada && 'max-lg:hidden')}>
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+              <EscolhaEmBotoes
+                nome="local"
+                rotulo="Local"
+                opcoes={locais.map((l) => ({ valor: l.id, rotulo: l.nome && l.nome !== l.codigo ? `Local ${l.codigo} (${l.nome})` : `Local ${l.codigo}` }))}
+                valor={local.id}
+                aoMudar={(id) => {
+                  setLocalId(id)
+                  setRuaId('')
+                }}
+              />
+              <p className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+                {numeros.map(([n, rotulo]) => (
+                  <span key={rotulo}>
+                    <strong>{n}</strong> {rotulo}
+                  </span>
+                ))}
+              </p>
+            </div>
+
+            <form role="search" className="flex flex-wrap gap-3" onSubmit={buscar}>
+              <div className="min-w-0 flex-1 basis-64 space-y-1.5 sm:max-w-md">
+                <label htmlFor="busca-enderecos" className="text-sm font-medium">
+                  Buscar endereço ou produto
+                </label>
+                <input id="busca-enderecos" name="busca-enderecos" type="search" data-leitura-principal autoComplete="off" className={cn(classesCampo, 'h-11')} placeholder="Ex.: A-01-02 ou disjuntor" value={busca} onChange={(e) => setBusca(e.target.value)} />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="filtro-situacao" className="text-sm font-medium">
+                  Situação
+                </label>
+                <select id="filtro-situacao" name="filtro-situacao" className={cn(classesCampo, 'h-11')} value={situacao} onChange={(e) => setSituacao(e.target.value as SituacaoFiltro)}>
+                  {SITUACOES.map((x) => (
+                    <option key={x.valor} value={x.valor}>
+                      {x.rotulo}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </form>
+
+            {procurando ? (
+              <EnderecosAchados
+                key={`${busca}|${situacao}`}
+                posicoes={achadas}
+                escolhida={selecionada?.id ?? null}
+                aoEscolher={(p) => escolherEndereco(p.codigoCompleto)}
+                aoLimpar={() => {
+                  setBusca('')
+                  setSituacao('todas')
+                }}
+              />
+            ) : (
               <>
-                <BotaoPrimario type="button" onClick={abrirCadastrarEnderecos}>
-                  <Plus className="mr-1 inline size-4" />
-                  Cadastrar endereços
-                </BotaoPrimario>
-                <Button type="button" variant="outline" onClick={abrirNovoLocal}>
-                  Novo local
-                </Button>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  {modo === 'mapa' ? (
+                    <EscolhaEmBotoes
+                      nome="rua"
+                      rotulo="Rua"
+                      opcoes={ruas.map((x) => {
+                        const conta = contarUso(posicoesAbaixo(x, porNivel))
+                        return { valor: x.id, rotulo: `Rua ${x.codigo}${x.nome && x.nome !== x.codigo ? ` (${x.nome})` : ''} · ${conta.ocupadas} de ${conta.total} ocupadas` }
+                      })}
+                      valor={rua?.id ?? ''}
+                      aoMudar={setRuaId}
+                    />
+                  ) : (
+                    <p className="max-w-prose text-sm text-muted-foreground">
+                      Abra cada item para ver o que há dentro. {podeEditar ? 'Arraste as ruas e os prédios para a ordem em que a separação anda.' : ''}
+                    </p>
+                  )}
+                  <EscolhaEmBotoes
+                    nome="modo"
+                    rotulo="Ver como"
+                    opcoes={[
+                      { valor: 'mapa', rotulo: 'Mapa' },
+                      { valor: 'lista', rotulo: 'Lista' },
+                    ]}
+                    valor={modo}
+                    aoMudar={setModo}
+                  />
+                </div>
+                {modo === 'lista' ? (
+                  <ArvoreEnderecosWms
+                    arvore={arvore}
+                    apartamentosPorNivel={porNivel}
+                    podeEditar={podeEditar}
+                    podeCriar={podeCriar}
+                    expandidos={expandidos}
+                    aoAlternarExpansao={aoAlternarExpansao}
+                    aoEditarNo={aoEditarNo}
+                    aoEditarAp={aoEditarAp}
+                    aoAbrirAp={(ap) => escolherEndereco(ap.codigoCompleto)}
+                    aoNovoFilho={aoNovoFilho}
+                    aoStatusNo={aoStatusNo}
+                    aoStatusAp={aoStatusAp}
+                    aoExcluirNo={podeEditar ? aoExcluirNo : undefined}
+                    aoExcluirAp={podeEditar ? aoExcluirAp : undefined}
+                    aoEditarArea={aoEditarArea}
+                    aoStatusArea={aoStatusArea}
+                    aoNovaVaga={aoNovaVaga}
+                    aoExcluirVaga={podeEditar ? aoExcluirVaga : undefined}
+                    aoGerarEmMassa={podeCriar ? abrirCadastro : undefined}
+                    aoMoverNo={aoMoverNo}
+                    aoMoverAp={aoMoverAp}
+                  />
+                ) : rua ? (
+                  <>
+                    <MapaDaRua rua={rua} porNivel={porNivel} escolhida={selecionada?.id ?? null} aoEscolher={(p: PosicaoDoMapa) => escolherEndereco(p.codigoCompleto)} />
+                    <div className="flex flex-wrap gap-2">
+                      {podeCriar ? (
+                        <Button type="button" variant="outline" className="h-11" onClick={() => abrirCadastro(rua)}>
+                          Cadastrar mais na rua {rua.codigo}
+                        </Button>
+                      ) : null}
+                      <Button type="button" variant="outline" className="h-11" onClick={() => setEtiquetasDe(`${local.codigo}-${rua.codigo}-`)}>
+                        Imprimir etiquetas da rua {rua.codigo}
+                      </Button>
+                      {podeEditar ? (
+                        <Button type="button" variant="outline" className="h-11" onClick={() => aoStatusNo(rua, rua.status === 'bloqueado' ? 'ativo' : 'bloqueado')}>
+                          {rua.status === 'bloqueado' ? 'Desbloquear' : 'Bloquear'} a rua {rua.codigo}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </>
+                ) : (
+                  <p className="rounded-lg border border-border bg-card px-4 py-6 text-sm">O local {local.codigo} ainda não tem ruas. Use “Cadastrar endereços”.</p>
+                )}
+                {modo === 'mapa' ? (
+                  <AreasDoLocal
+                    local={local}
+                    dono={local.usaAreasDe ? locais.find((l) => l.id === local.usaAreasDe) : undefined}
+                    produtosPorArea={produtosPorArea}
+                    veSaldos={veSaldos}
+                    podeCriar={podeCriar}
+                    aoNovaVaga={aoNovaVaga}
+                    aoVerNaLista={() => {
+                      setExpandidos(new Set([local.id]))
+                      setModo('lista')
+                    }}
+                  />
+                ) : null}
               </>
             )}
+            {/* Quem abre Configurações ajusta o caminho lá. */}
+            {veSaldos && !abreParametrosDaLogistica(perfil) ? <PainelOperacoesWms partes={['caminho']} podeGravar /> : null}
           </div>
-        }
-      >
-        <div className="mb-4 grid gap-3 sm:grid-cols-2">
-          <CampoBuscaLista
-            rotulo="Buscar"
-            nomeCampo="busca-lista-enderecos-wms"
-            value={busca}
-            onChange={(e) => setBusca(e.target.value)}
-            placeholder="Código ou trecho (ex.: A-07-12)"
-          />
-          <SelectPadrao
-            rotulo="Situação"
-            valor={filtroStatus}
-            aoMudar={(v) => setFiltroStatus(v as typeof filtroStatus)}
-            opcoes={[
-              { value: 'todos', label: 'Todos' },
-              { value: 'ativo', label: 'Em uso' },
-              { value: 'bloqueado', label: 'Bloqueado' },
-            ]}
-          />
-        </div>
-        {carregando ? (
-          <table className="w-full text-sm">
-            <tbody>
-              <LinhasSkeletonTabela colunas={5} linhas={6} />
-            </tbody>
-          </table>
-        ) : (
-          <ArvoreEnderecosWms
-            arvore={arvore}
-            apartamentosPorNivel={aps}
-            busca={busca}
-            filtroStatus={filtroStatus}
-            podeEditar={podeEditar}
-            podeCriar={podeCriar}
-            expandidos={expandidos}
-            aoAlternarExpansao={aoAlternarExpansao}
-            aoEditarNo={aoEditarNo}
-            aoEditarAp={aoEditarAp}
-            aoNovoFilho={aoNovoFilho}
-            aoStatusNo={aoStatusNo}
-            aoStatusAp={aoStatusAp}
-            aoExcluirNo={podeEditar ? aoExcluirNo : undefined}
-            aoExcluirAp={podeEditar ? aoExcluirAp : undefined}
-            aoEditarArea={aoEditarArea}
-            aoStatusArea={aoStatusArea}
-            aoNovaVaga={aoNovaVaga}
-            aoExcluirVaga={podeEditar ? aoExcluirVaga : undefined}
-            aoGerarEmMassa={podeCriar ? aoGerarEmMassa : undefined}
-            aoMoverNo={aoMoverNo}
-            aoMoverAp={aoMoverAp}
-          />
-        )}
-      </CardPadrao>
 
-      <EtiquetasDeEndereco />
+          {selecionada ? (
+            <aside aria-label="Endereço escolhido" className="min-w-0 rounded-lg border border-border bg-card p-4 sm:p-6">
+              <PainelEndereco
+                key={selecionada.id}
+                posicao={selecionada}
+                podeEditar={podeEditar}
+                aoMudar={() => void carregar()}
+                aoVoltar={() => escolherEndereco(null)}
+                aoEditar={() => aoEditarAp(selecionada)}
+                aoBloquear={(status) => aoStatusAp(selecionada, status)}
+                aoExcluir={() => aoExcluirAp(selecionada)}
+                aoImprimir={() => setEtiquetasDe(selecionada.codigoCompleto)}
+              />
+            </aside>
+          ) : null}
+        </div>
+      ) : null}
+
+      {etiquetasDe != null ? (
+        <ModalEtiquetas
+          pedido={{ tipo: 'endereco', inicio: etiquetasDe }}
+          enderecos={[...mapa.posicoes.map((p) => p.codigoCompleto), ...locais.flatMap((l) => (l.areas ?? []).map((a) => a.codigoCompleto))]}
+          comProdutos={veSaldos}
+          aoFechar={() => setEtiquetasDe(null)}
+        />
+      ) : null}
 
       <ModalNivelWms
         aberto={modalNivel}
@@ -596,54 +610,24 @@ function ConteudoEnderecosWms() {
         aoMudarStatus={setStatus}
         extras={extras}
         aoMudarExtras={setExtras}
-        locaisComAreas={departamentos
+        locaisComAreas={locais
           .filter((l) => !l.usaAreasDe && l.id !== idEdicao)
           .map((l) => ({ id: l.id, rotulo: l.nome && l.nome !== l.codigo ? `${l.codigo} (${l.nome})` : l.codigo }))}
         aoFechar={() => setModalNivel(false)}
         aoSalvar={aoSalvarNivel}
       />
 
-      <ModalGerarEstruturaWms
-        aberto={modalGerar}
-        form={formGerar}
-        departamentos={departamentos}
-        previa={preview}
-        calculando={calculandoPreview}
-        salvando={salvando}
-        erro={erroModal}
-        origemNivel={origemGerar}
-        caminho={caminhoGerar}
-        aoMudar={(f) => {
-          setFormGerar(f)
-          setErroModal('')
-        }}
-        aoFechar={() => {
-          setModalGerar(false)
-          setOrigemGerar(null)
-        }}
-        aoConfirmar={aoConfirmarGerar}
-      />
-
       <ModalConfirmacao
-        aberto={Boolean(exclusao)}
-        titulo={exclusao?.titulo}
-        mensagem={exclusao?.mensagem}
-        textoConfirmar={excluindo ? 'Excluindo...' : 'Excluir'}
+        aberto={Boolean(confirmacao)}
+        titulo={confirmacao?.titulo}
+        mensagem={confirmacao?.mensagem}
+        textoConfirmar={confirmando ? 'Aguarde…' : confirmacao?.rotulo}
         textoCancelar="Cancelar"
-        aoConfirmar={() => {
-          if (!excluindo) void confirmarExclusao()
-        }}
+        aoConfirmar={() => void confirmar()}
         aoCancelar={() => {
-          if (!excluindo) setExclusao(null)
+          if (!confirmando) setConfirmacao(null)
         }}
       />
     </div>
   )
-}
-
-/** As etiquetas pedem a tela Onde está no cargo (é de lá que vêm os códigos e os produtos). */
-function EtiquetasDeEndereco() {
-  const { perfil } = useSessaoDoUsuario()
-  if (!perfil?.ehAdmin && !perfil?.paginasPermitidas.some((p) => p.chave === 'saldos-endereco')) return null
-  return <PainelOperacoesWms partes={abreParametrosDaLogistica(perfil) ? ['etiquetas'] : ['etiquetas', 'caminho']} podeGravar />
 }

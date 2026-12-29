@@ -13,10 +13,9 @@ import {
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers'
 import { ChevronDown, ChevronRight, Copy, GripVertical, Pencil, Plus, Trash2 } from 'lucide-react'
 import { MenuAcoesLinha } from '@/components/compartilhado/menu-acoes-linha'
-import { BadgeStatus } from '@/components/ui/badge-status'
+import { Situacao } from '@/components/estoque/pecas-estoque'
 import { CabecalhoColunaOrdenavel } from '@/components/ui/cabecalho-coluna-ordenavel'
 import { useOrdenacaoColunas } from '@/hooks/use-ordenacao-colunas'
-import { textosContemTodosTermos } from '@/lib/normalizar-busca'
 import { cn } from '@/lib/utils'
 import { ROTULO_AREA } from '@/lib/endereco-wms'
 import {
@@ -50,14 +49,13 @@ type Linha =
 type Props = {
   arvore: ItemEstruturaWms[]
   apartamentosPorNivel: Record<string, ApartamentoWms[]>
-  busca: string
-  filtroStatus: 'todos' | 'ativo' | 'bloqueado'
   podeEditar: boolean
   podeCriar: boolean
   expandidos: Set<string>
   aoAlternarExpansao: (id: string) => void
   aoEditarNo: (no: ItemEstruturaWms) => void
   aoEditarAp: (ap: ApartamentoWms) => void
+  aoAbrirAp: (ap: ApartamentoWms) => void
   aoNovoFilho: (no: ItemEstruturaWms) => void
   aoStatusNo: (no: ItemEstruturaWms, status: string) => void
   aoStatusAp: (ap: ApartamentoWms, status: string) => void
@@ -78,9 +76,9 @@ type ItemComSituacao = { status?: string; bloqueadoPorCima?: boolean }
 function SituacaoDaLinha({ item }: { item: ItemComSituacao }) {
   const bloqueado = situacaoWms(item) === 'bloqueado'
   return (
-    <BadgeStatus variante={bloqueado ? 'pendente' : 'ativo'}>
+    <Situacao tom={bloqueado ? 'problema' : 'neutro'}>
       {!bloqueado ? 'Em uso' : item.status === 'bloqueado' ? 'Bloqueado' : 'Bloqueado (pelo nível acima)'}
-    </BadgeStatus>
+    </Situacao>
   )
 }
 
@@ -92,7 +90,7 @@ function BotaoBloqueio({ item, nome, aoStatus }: { item: ItemComSituacao; nome: 
       type="button"
       name={bloqueado ? 'desbloquear-endereco' : 'bloquear-endereco'}
       aria-label={`${bloqueado ? 'Desbloquear' : 'Bloquear'} ${nome}`}
-      className="h-8 shrink-0 rounded-md border border-border px-2 text-xs font-medium hover:bg-muted"
+      className="h-9 shrink-0 rounded-md border border-border px-3 text-sm font-medium hover:bg-muted"
       onClick={() => aoStatus(bloqueado ? 'ativo' : 'bloqueado')}
     >
       {bloqueado ? 'Desbloquear' : 'Bloquear'}
@@ -260,7 +258,7 @@ function LinhaArea({
             <button
               type="button"
               name="nova-vaga-expedicao"
-              className="h-8 shrink-0 rounded-md border border-border px-2 text-xs font-medium hover:bg-muted"
+              className="h-9 shrink-0 rounded-md border border-border px-3 text-sm font-medium hover:bg-muted"
               onClick={aoNovaVaga}
             >
               Nova vaga
@@ -287,6 +285,7 @@ function LinhaAp({
   arrastar,
   podeEditar,
   aoEditar,
+  aoAbrir,
   aoStatus,
   aoExcluir,
 }: {
@@ -295,6 +294,7 @@ function LinhaAp({
   arrastar: boolean
   podeEditar: boolean
   aoEditar: () => void
+  aoAbrir: () => void
   aoStatus: (status: string) => void
   aoExcluir?: () => void
 }) {
@@ -321,10 +321,9 @@ function LinhaAp({
       </td>
       <td data-cartao="titulo" className="w-2/5 max-w-0 px-4 py-2">
         <div className="flex min-w-0 items-center gap-1.5" style={{ paddingLeft: `${profundidade * 16 + 20}px` }}>
-          <span className="truncate font-mono" title={ap.codigoCompleto}>
-            {ap.codigo}
-            <span className="ml-2 text-xs text-muted-foreground">{ap.codigoCompleto}</span>
-          </span>
+          <button type="button" className="min-h-8 truncate text-left font-mono underline underline-offset-4" aria-label={`Ver a posição ${ap.codigoCompleto}`} onClick={aoAbrir}>
+            {ap.codigoCompleto}
+          </button>
         </div>
       </td>
       <td className="px-2 py-2 text-muted-foreground">Posição</td>
@@ -361,37 +360,19 @@ export function ArvoreEnderecosWms(props: Props) {
   const linhas: Linha[] = useMemo(() => {
     const achatado = achatarArvoreWms(props.arvore, props.expandidos)
     const saida: Linha[] = []
-    const passaNoFiltro = (item: ItemComSituacao) => props.filtroStatus === 'todos' || props.filtroStatus === situacaoWms(item)
     for (const no of achatado) {
-      const matchStatus = passaNoFiltro(no)
-      const matchBusca =
-        !props.busca.trim() ||
-        textosContemTodosTermos([no.codigo, no.nome, ...(no.filhos ?? []).map((f) => f.codigo)], props.busca)
-      if (matchStatus && matchBusca) {
-        saida.push({ tipo: 'no', no, profundidade: no.profundidade, temFilhos: no.temFilhos })
-      }
+      saida.push({ tipo: 'no', no, profundidade: no.profundidade, temFilhos: no.temFilhos })
+      if (!props.expandidos.has(no.id)) continue
       // As áreas do local vêm logo abaixo dele, antes das ruas.
-      if (no.nivel === 'departamento' && props.expandidos.has(no.id)) {
+      if (no.nivel === 'departamento') {
         if (no.usaAreasDe) {
           const dono = props.arvore.find((l) => l.id === no.usaAreasDe)
           saida.push({ tipo: 'aviso', id: `areas-${no.id}`, texto: `Recebimento, expedição e avaria: usa as áreas do local ${dono?.codigo ?? ''}.`, profundidade: no.profundidade + 1 })
         }
-        for (const area of no.areas ?? []) {
-          const okQ = !props.busca.trim() || textosContemTodosTermos([area.codigoCompleto, area.nome ?? '', ROTULO_AREA[area.area]], props.busca)
-          if (passaNoFiltro(area) && okQ) saida.push({ tipo: 'area', area, profundidade: no.profundidade + 1 })
-        }
+        for (const area of no.areas ?? []) saida.push({ tipo: 'area', area, profundidade: no.profundidade + 1 })
       }
-      if (no.nivel === 'nivel' && props.expandidos.has(no.id)) {
-        const aps = props.apartamentosPorNivel[no.id] ?? []
-        for (const ap of aps) {
-          const okSt = passaNoFiltro(ap)
-          const okQ =
-            !props.busca.trim() ||
-            textosContemTodosTermos([ap.codigo, ap.codigoCompleto], props.busca)
-          if (okSt && okQ) {
-            saida.push({ tipo: 'ap', ap, profundidade: no.profundidade + 1 })
-          }
-        }
+      if (no.nivel === 'nivel') {
+        for (const ap of props.apartamentosPorNivel[no.id] ?? []) saida.push({ tipo: 'ap', ap, profundidade: no.profundidade + 1 })
       }
     }
     if (ordenacao?.coluna === 'situacao') {
@@ -400,9 +381,9 @@ export function ArvoreEnderecosWms(props: Props) {
       saida.sort((a, b) => situacaoDa(a).localeCompare(situacaoDa(b)) * fator)
     }
     return saida
-  }, [props.arvore, props.expandidos, props.apartamentosPorNivel, props.busca, props.filtroStatus, ordenacao])
+  }, [props.arvore, props.expandidos, props.apartamentosPorNivel, ordenacao])
 
-  const arrastar = Boolean(props.podeEditar && (props.aoMoverNo || props.aoMoverAp) && !props.busca.trim())
+  const arrastar = Boolean(props.podeEditar && (props.aoMoverNo || props.aoMoverAp))
 
   function aoDragEnd(evento: DragEndEvent) {
     setArrastando(null)
@@ -513,6 +494,7 @@ export function ArvoreEnderecosWms(props: Props) {
                     arrastar={arrastar}
                     podeEditar={props.podeEditar}
                     aoEditar={() => props.aoEditarAp(linha.ap)}
+                    aoAbrir={() => props.aoAbrirAp(linha.ap)}
                     aoStatus={(s) => props.aoStatusAp(linha.ap, s)}
                     aoExcluir={props.aoExcluirAp ? () => props.aoExcluirAp?.(linha.ap) : undefined}
                   />

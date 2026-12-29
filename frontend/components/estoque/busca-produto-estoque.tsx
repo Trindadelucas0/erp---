@@ -9,6 +9,7 @@ import {
 } from '@/components/produtos/linha-opcao-produto'
 import { classesCampo } from '@/components/ui/classes-campo'
 import { Label } from '@/components/ui/label'
+import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { cn } from '@/lib/utils'
 
 export type ProdutoBuscaEstoque = {
@@ -32,6 +33,9 @@ export function BuscaProdutoEstoque({ valor, aoSelecionar, disabled }: Props) {
   const [aberto, setAberto] = useState(false)
   const [carregando, setCarregando] = useState(false)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  /** Só a última busca vale: resposta atrasada não abre a lista de novo. */
+  const pedidoRef = useRef(0)
+  const [mensagem, setMensagem] = useState('')
   const wrapRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -48,10 +52,13 @@ export function BuscaProdutoEstoque({ valor, aoSelecionar, disabled }: Props) {
     return () => document.removeEventListener('mousedown', fecharFora)
   }, [])
 
-  const buscar = useCallback(async (q: string) => {
+  const buscar = useCallback(async (q: string): Promise<ProdutoBuscaEstoque[]> => {
+    const pedido = ++pedidoRef.current
+    setMensagem('')
     if (!q.trim()) {
       setOpcoes([])
-      return
+      setCarregando(false)
+      return []
     }
     setCarregando(true)
     try {
@@ -65,22 +72,37 @@ export function BuscaProdutoEstoque({ valor, aoSelecionar, disabled }: Props) {
       }>('/produtos', {
         params: { q: q.trim(), limite: 20, pagina: 1, resumo: 'true' },
       })
-      const lista = data.produtos ?? []
-      setOpcoes(
-        lista.map((p) => ({
-          id: p.id,
-          sku: p.sku,
-          nomeVenda: p.nomeVenda,
-          unidade: p.unidade,
-        }))
-      )
+      if (pedido !== pedidoRef.current) return []
+      const lista = (data.produtos ?? []).map((p) => ({ id: p.id, sku: p.sku, nomeVenda: p.nomeVenda, unidade: p.unidade }))
+      setOpcoes(lista)
       setAberto(true)
-    } catch {
-      setOpcoes([])
+      if (!lista.length) setMensagem(`Nenhum produto com "${q.trim()}".`)
+      return lista
+    } catch (falha) {
+      if (pedido === pedidoRef.current) {
+        setOpcoes([])
+        setMensagem(extrairMensagemApi(falha, 'Não foi possível buscar o produto.'))
+      }
+      return []
     } finally {
-      setCarregando(false)
+      if (pedido === pedidoRef.current) setCarregando(false)
     }
   }, [])
+
+  function escolher(p: ProdutoBuscaEstoque) {
+    aoSelecionar(p)
+    setTermo(p.nomeVenda)
+    setAberto(false)
+  }
+
+  /** Enter ou leitura do coletor: com um só resultado, já abre o produto. */
+  async function aoEnviar(e: React.FormEvent) {
+    e.preventDefault()
+    if (valor) return
+    if (debounceRef.current) clearTimeout(debounceRef.current)
+    const lista = await buscar(termo)
+    if (lista.length === 1) escolher(lista[0])
+  }
 
   function aoDigitar(texto: string) {
     setTermo(texto)
@@ -90,8 +112,9 @@ export function BuscaProdutoEstoque({ valor, aoSelecionar, disabled }: Props) {
   }
 
   function limpar() {
+    if (debounceRef.current) clearTimeout(debounceRef.current)
+    void buscar('')
     setTermo('')
-    setOpcoes([])
     aoSelecionar(null)
     setAberto(false)
   }
@@ -99,17 +122,20 @@ export function BuscaProdutoEstoque({ valor, aoSelecionar, disabled }: Props) {
   return (
     <div ref={wrapRef} className="relative min-w-0 flex-1 space-y-1.5">
       <Label htmlFor="busca-produto-estoque">Produto</Label>
-      <div className="relative">
+      <form className="relative" onSubmit={aoEnviar}>
         <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
         <input
           id="busca-produto-estoque"
+          name="busca-produto-estoque"
+          data-leitura-principal
+          autoComplete="off"
           type="text"
           disabled={disabled}
           value={termo}
           onChange={(e) => aoDigitar(e.target.value)}
           onFocus={() => opcoes.length > 0 && setAberto(true)}
-          placeholder="Digite o código ou nome do produto"
-          className={cn(classesCampo, 'pr-8 pl-8 max-sm:pr-11', disabled && 'opacity-50')}
+          placeholder="Nome, SKU ou código de barras"
+          className={cn(classesCampo, 'h-11 pr-8 pl-8 max-sm:pr-11', disabled && 'opacity-50')}
         />
         {carregando && (
           <Loader2 className="absolute top-1/2 right-2.5 size-4 -translate-y-1/2 animate-spin text-muted-foreground" />
@@ -124,7 +150,8 @@ export function BuscaProdutoEstoque({ valor, aoSelecionar, disabled }: Props) {
             <X className="size-4" />
           </button>
         )}
-      </div>
+      </form>
+      {mensagem ? <p role="status" className="text-sm">{mensagem}</p> : null}
       {aberto && opcoes.length > 0 && (
         <div className="absolute z-50 mt-1 max-h-60 w-full overflow-hidden rounded-md border bg-popover text-sm shadow-md">
           <CabecalhoOpcaoProduto />
@@ -134,11 +161,7 @@ export function BuscaProdutoEstoque({ valor, aoSelecionar, disabled }: Props) {
                 <button
                   type="button"
                   className="flex w-full items-baseline gap-2 px-3 py-2 text-left hover:bg-accent"
-                  onClick={() => {
-                    aoSelecionar(p)
-                    setTermo(p.nomeVenda)
-                    setAberto(false)
-                  }}
+                  onClick={() => escolher(p)}
                 >
                   <LinhaOpcaoProduto
                     sku={p.sku}

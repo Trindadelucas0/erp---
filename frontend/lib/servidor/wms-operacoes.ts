@@ -12,8 +12,9 @@
  * Rotas (todas abaixo de /estoque-enderecos):
  *   GET  /sugestao-guarda?produtoId=&quantidade=  → { sugestao }
  *   POST /guardar            { produtoId, quantidade? } → { requisicoes }
- *   POST /repor                                     → { requisicoes } (varre os pickings)
- *   GET  /inventario-ciclico                        → { parametros, plano, resumo }
+ *   POST /repor              { produtoId? }        → { requisicoes } (varre os pickings, ou só os do produto)
+ *   GET  /inventario-ciclico?situacao=&limite=      → { parametros, plano, total, resumo }
+ *        situacao: vencidas | contando | proximas (vencem em 7 dias)
  *   PUT  /inventario-ciclico  { diasA, diasB, diasC, porVez } → { parametros }
  *   POST /inventario-ciclico  { quantidade? }      → { requisicoes }
  *   GET  /indicadores                               → { indicadores }
@@ -28,6 +29,7 @@ import { areaDoRegistro, areasEspeciais, comparadorDoCaminho, defeitoComGuardaCa
 import {
   ErroEndereco,
   pickingsDoProduto,
+  contextoDasLinhas,
   controlaEndereco,
   criarInventarioEndereco,
   enderecoControlado,
@@ -297,6 +299,9 @@ export type LinhaCiclico = {
   vencido: boolean
   bloqueado: boolean
   contagemAberta: boolean
+  /** Contagem aberta: alguém já começou, e quem é o responsável (null = o sistema ainda vai chamar). */
+  contando: boolean
+  responsavelNome: string | null
 }
 
 /** Endereços com saldo, com a classe, a última contagem e se a contagem está vencida. */
@@ -307,6 +312,7 @@ export function planoCiclico(banco: Banco, agora = new Date()): LinhaCiclico[] {
   const intervalo: Record<ClasseAbc, number> = { A: p.diasA, B: p.diasB, C: p.diasC }
   const abertas = colecao(banco, 'requisicoes').filter((r) => r.tipoOperacao === 'inventario' && REQ_ATIVAS.includes(String(r.status)))
   const linhas: LinhaCiclico[] = []
+  const abertaEm = new Map(abertas.map((r) => [`${r.produtoId}|${normalizarCodigo(r.origemCodigo)}`, r]))
   for (const s of colecao(banco, 'saldosEndereco')) {
     const produto = produtos.find((x) => x.id === s.produtoId)
     if (!produto || produto.ativo === false) continue
@@ -315,6 +321,7 @@ export function planoCiclico(banco: Banco, agora = new Date()): LinhaCiclico[] {
     // Endereço zerado e sem bloqueio não tem o que contar.
     if (quantidade <= 0 && !bloqueado) continue
     const classe = classes.get(String(s.produtoId)) ?? 'C'
+    const aberta = abertaEm.get(`${s.produtoId}|${normalizarCodigo(s.endereco)}`)
     const contadoEm = typeof s.contadoEm === 'string' ? s.contadoEm : null
     const dias = contadoEm ? Math.floor((agora.getTime() - new Date(contadoEm).getTime()) / DIA_MS) : null
     linhas.push({
@@ -330,7 +337,9 @@ export function planoCiclico(banco: Banco, agora = new Date()): LinhaCiclico[] {
       // Nunca contado conta como vencido.
       vencido: bloqueado || dias == null || dias >= intervalo[classe],
       bloqueado,
-      contagemAberta: abertas.some((r) => r.produtoId === s.produtoId && mesmo(r.origemCodigo, s.endereco)),
+      contagemAberta: !!aberta,
+      contando: aberta?.status === 'em_execucao' || aberta?.status === 'pausada',
+      responsavelNome: aberta?.responsavelNome ? String(aberta.responsavelNome) : null,
     })
   }
   // Mais atrasado primeiro: bloqueado, depois o que passou mais do prazo (nunca contado = topo).
@@ -385,9 +394,10 @@ export function indicadoresWms(banco: Banco, agora = new Date()) {
   let unidadesAEnderecar = 0
   let pickingsAbaixo = 0
   let bloqueados = 0
+  const contexto = contextoDasLinhas(banco)
   for (const p of colecao(banco, 'produtos')) {
     if (p.ativo === false || !controlaEndereco(banco, String(p.id))) continue
-    const linha = linhaDoProduto(banco, p)
+    const linha = linhaDoProduto(banco, p, contexto)
     if (linha.aEnderecar > 1e-9) {
       produtosAEnderecar++
       unidadesAEnderecar = arredQtd(unidadesAEnderecar + linha.aEnderecar)
@@ -486,17 +496,26 @@ export function tratarOperacoesWms(
   }
 
   if (rota === 'repor' && metodo === 'POST') {
-    return { corpo: { requisicoes: reporPorDemanda(banco).map(paraLista) }, status: 201 }
+    const produtoId = corpo.produtoId == null ? undefined : String(corpo.produtoId)
+    return { corpo: { requisicoes: reporPorDemanda(banco, produtoId).map(paraLista) }, status: 201 }
   }
 
   if (rota === 'inventario-ciclico') {
     if (metodo === 'GET') {
       const plano = planoCiclico(banco)
+      const situacoes: Record<string, LinhaCiclico[]> = {
+        vencidas: plano.filter((l) => l.vencido && !l.contagemAberta),
+        contando: plano.filter((l) => l.contagemAberta),
+        proximas: plano.filter((l) => !l.vencido && !l.contagemAberta && l.diasSemContar != null && l.intervaloDias - l.diasSemContar <= 7),
+      }
+      const lista = situacoes[params.get('situacao') ?? ''] ?? plano
+      const limite = Math.min(200, Math.floor(Number(params.get('limite'))) || 200)
       return {
         corpo: {
           parametros: parametrosCiclico(banco),
-          plano: plano.slice(0, 200),
-          resumo: { enderecos: plano.length, vencidos: plano.filter((l) => l.vencido && !l.contagemAberta).length, emContagem: plano.filter((l) => l.contagemAberta).length },
+          plano: lista.slice(0, Math.max(1, limite)),
+          total: lista.length,
+          resumo: { enderecos: plano.length, vencidos: situacoes.vencidas.length, emContagem: situacoes.contando.length, proximas: situacoes.proximas.length },
         },
       }
     }

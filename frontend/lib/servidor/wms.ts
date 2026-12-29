@@ -30,6 +30,7 @@ import { atividadesDaPessoa } from '@/lib/servidor/funcoes-logistica'
 import { normalizarCodigo } from '@/lib/logistica'
 import { acompanharEnderecosRenomeados, limparSaldosZerados, usoDoEndereco } from '@/lib/servidor/enderecos-em-uso'
 import { numeroRecebido } from '@/lib/numero-brasileiro'
+import { chaveDoLugar, contextoDasLinhas, pickingsDoProduto } from '@/lib/servidor/estoque-enderecos'
 
 const NIVEIS = ['departamento', 'rua', 'predio', 'nivel'] as const
 type Nivel = (typeof NIVEIS)[number]
@@ -253,6 +254,70 @@ function montarArvore(banco: Banco) {
   return montar(null, false)
 }
 
+// ─── Mapa: o que está em cada posição e área ─────────────────────────────────
+
+export type ProdutoNoEndereco = {
+  produtoId: string
+  nome: string
+  sku: string | null
+  unidade: string
+  quantidade: number
+  tipo: 'picking' | 'pulmao' | null
+  minimo: number
+  maximo: number
+  lancado: boolean
+  contadoEm: string | null
+  /** Nº da reposição e da contagem abertas para o produto aqui, se houver. */
+  reposicaoAberta: number | null
+  contagemAberta: number | null
+}
+
+/** Posições de um local, com o que há em cada uma, e o que há nas áreas. Chave = código completo. */
+function mapaDoDeposito(banco: Banco) {
+  const { reposicoes, contagens, foraDeUso } = contextoDasLinhas(banco)
+  const produtos = new Map(colecao(banco, 'produtos').map((p) => [String(p.id), p]))
+  const conteudo = new Map<string, Map<string, ProdutoNoEndereco>>()
+  const lugar = (codigo: unknown, p: Registro): ProdutoNoEndereco => {
+    const chave = normalizarCodigo(codigo)
+    const aqui = conteudo.get(chave) ?? new Map<string, ProdutoNoEndereco>()
+    conteudo.set(chave, aqui)
+    const existente = aqui.get(String(p.id))
+    if (existente) return existente
+    const novo: ProdutoNoEndereco = { produtoId: String(p.id), nome: String(p.nomeVenda ?? ''), sku: (p.sku as string) ?? null, unidade: String(p.unidade ?? 'UN'), quantidade: 0, tipo: null, minimo: 0, maximo: 0, lancado: false, contadoEm: null, reposicaoAberta: reposicoes.get(chaveDoLugar(p.id, codigo)) ?? null, contagemAberta: contagens.get(chaveDoLugar(p.id, codigo)) ?? null }
+    aqui.set(novo.produtoId, novo)
+    return novo
+  }
+  for (const p of produtos.values()) {
+    if (p.ativo === false) continue
+    for (const c of pickingsDoProduto(p)) Object.assign(lugar(c.endereco, p), { tipo: 'picking', minimo: c.minimo, maximo: c.maximo })
+  }
+  for (const s of colecao(banco, 'saldosEndereco')) {
+    const p = produtos.get(String(s.produtoId))
+    const quantidade = Number(s.quantidade) || 0
+    // Saldo zerado só interessa se ali é o picking do produto.
+    if (!p || (quantidade <= 0 && !conteudo.get(normalizarCodigo(s.endereco))?.has(String(p.id)))) continue
+    const x = lugar(s.endereco, p)
+    Object.assign(x, { quantidade, lancado: true, contadoEm: typeof s.contadoEm === 'string' ? s.contadoEm : null, tipo: x.tipo ?? 'pulmao' })
+  }
+  const lista = (codigo: unknown) => [...(conteudo.get(normalizarCodigo(codigo))?.values() ?? [])]
+  return {
+    posicoes: ordenar(aps(banco).filter((a) => a.nivelId)).map((a) => ({
+      id: String(a.id),
+      nivelId: String(a.nivelId),
+      codigo: String(a.codigo),
+      codigoCompleto: String(a.codigoCompleto),
+      status: String(a.status ?? 'ativo'),
+      bloqueadoPorCima: a.status !== 'bloqueado' && foraDeUso.has(normalizarCodigo(a.codigoCompleto)),
+      produtos: lista(a.codigoCompleto),
+    })),
+    areas: aps(banco)
+      .filter((a) => areaDoRegistro(a))
+      .map((a) => ({ id: String(a.id), produtos: lista(a.codigoCompleto).filter((x) => x.quantidade > 0).length })),
+  }
+}
+export type MapaDoDeposito = ReturnType<typeof mapaDoDeposito>
+export type PosicaoDoMapa = MapaDoDeposito['posicoes'][number]
+
 // ─── Cadastro em lote (listas/faixas ou códigos colados) ─────────────────────
 
 type Combinacao = [departamento: string, rua: string, predio: string, nivel: string, apartamento: string]
@@ -336,8 +401,7 @@ function previa(banco: Banco, plano: PlanoGeracao) {
 
 function gerar(banco: Banco, plano: PlanoGeracao) {
   const expandir = new Set<string>()
-  const nivelIds = new Set<string>()
-  let criados = 0
+  const novos: Registro[] = []
   let pulados = 0
   for (const [dep, rua, predio, nivel, codigo] of plano.combinacoes) {
     const noDep = garantirNo(banco, 'departamento', dep, null, plano.nomeDepartamento).no
@@ -345,23 +409,24 @@ function gerar(banco: Banco, plano: PlanoGeracao) {
     const noPredio = garantirNo(banco, 'predio', predio, noRua.id).no
     const noNivel = garantirNo(banco, 'nivel', nivel, noPredio.id).no
     for (const id of [noDep.id, noRua.id, noPredio.id, noNivel.id]) expandir.add(id)
-    nivelIds.add(noNivel.id)
     const irmaos = aps(banco).filter((a) => a.nivelId === noNivel.id)
     if (irmaos.some((a) => a.codigo === codigo)) {
       pulados++
       continue
     }
-    aps(banco).push({
+    const novo: Registro = {
       id: novoId(),
       nivelId: noNivel.id,
       codigo,
       status: 'ativo',
       sequencia: proximaSequencia(irmaos),
-    })
-    criados++
+    }
+    aps(banco).push(novo)
+    novos.push(novo)
   }
   recalcularApartamentos(banco)
-  return { criados, pulados, idsParaExpandir: [...expandir], nivelIds: [...nivelIds] }
+  // Os códigos novos vão para as etiquetas; os ids, para a lista abrir onde mudou.
+  return { criados: novos.length, pulados, codigos: novos.map((a) => String(a.codigoCompleto)), idsParaExpandir: [...expandir] }
 }
 
 // ─── Vagas da expedição ──────────────────────────────────────────────────────
@@ -454,6 +519,7 @@ export async function tratarWms(
       const banco = await lerBanco()
       return { corpo: { arvore: montarArvore(banco) } }
     }
+    if (metodo === 'GET' && id === 'mapa') return { corpo: mapaDoDeposito(await lerBanco()) }
     if (metodo === 'POST' && (id === 'gerar-preview' || id === 'gerar')) {
       if (id === 'gerar-preview') {
         const banco = await lerBanco()

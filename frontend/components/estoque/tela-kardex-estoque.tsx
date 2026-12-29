@@ -1,431 +1,284 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+/**
+ * Logística › Estoque e endereços › Histórico: o que entrou e saiu do estoque de um produto.
+ * Os movimentos são sempre do estoque físico; em Disponível e Fiscal a tela mostra a conta de agora.
+ */
 import Link from 'next/link'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
-import { Package, RefreshCw } from 'lucide-react'
-import { clienteHttp } from '@/services/api'
-import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
-import { ModalCiencia } from '@/components/compartilhado/modal-ciencia'
-import { usePermissao } from '@/hooks/use-permissao'
-import { CardPadrao } from '@/components/ui/card-padrao'
-import { InputPadrao } from '@/components/ui/input-padrao'
-import { Button } from '@/components/ui/button'
-import { BotaoPrimario } from '@/components/ui/botao-primario'
-import { Label } from '@/components/ui/label'
-import {
-  formatarQtdEstoque,
-  hojeIso,
-  inicioDoMesIso,
-  ROTULO_TIPO_ESTOQUE,
-  tipoEstoqueVisaoValido,
-  type BloqueioAtivoKardex,
-  type RespostaKardex,
-  type TipoEstoqueVisao,
-} from '@/lib/estoque'
-import {
-  BuscaProdutoEstoque,
-  type ProdutoBuscaEstoque,
-} from '@/components/estoque/busca-produto-estoque'
-import { CardsSaldosEstoque } from '@/components/estoque/cards-saldos-estoque'
-import { GradeKardex } from '@/components/estoque/grade-kardex'
-import { PainelProdutoKardex } from '@/components/estoque/painel-produto-kardex'
-import { ResumoPorTipoKardex } from '@/components/estoque/resumo-por-tipo-kardex'
+import { BuscaProdutoEstoque, type ProdutoBuscaEstoque } from '@/components/estoque/busca-produto-estoque'
 import { ModalAjusteInventario } from '@/components/estoque/modal-ajuste-inventario'
+import { documentoDoMovimento, MovimentosDoHistorico } from '@/components/estoque/movimentos-do-historico'
+import { AvisoDaTela, EscolhaEmBotoes, type AvisoTela } from '@/components/estoque/pecas-estoque'
+import { baixarCsv } from '@/components/relatorios/comum'
+import { Button } from '@/components/ui/button'
+import { classesCampo } from '@/components/ui/classes-campo'
+import { TituloPagina } from '@/components/ui/titulo-pagina'
+import { usePermissao } from '@/hooks/use-permissao'
+import { diaIso, formatarDataHoraKardex, formatarMoedaKardex, tipoEstoqueVisaoValido, type RespostaKardex, type TipoEstoqueVisao } from '@/lib/estoque'
+import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
+import { filtrarAbasPagina } from '@/lib/filtrar-abas-pagina'
+import { formatarQtd } from '@/lib/missoes-separacao'
+import { clienteHttp } from '@/services/api'
 import { cn } from '@/lib/utils'
-import { filtrarAbasPagina, primeiraAbaPermitida } from '@/lib/filtrar-abas-pagina'
 
 const TIPOS: { valor: TipoEstoqueVisao; rotulo: string }[] = [
-  { valor: 'disponivel', rotulo: 'Disponível' },
   { valor: 'fisico', rotulo: 'Físico' },
+  { valor: 'disponivel', rotulo: 'Disponível' },
   { valor: 'fiscal', rotulo: 'Fiscal' },
 ]
+type Periodo = 'hoje' | '7' | '30' | 'datas'
+const PERIODOS: { valor: Periodo; rotulo: string }[] = [
+  { valor: 'hoje', rotulo: 'Hoje' },
+  { valor: '7', rotulo: '7 dias' },
+  { valor: '30', rotulo: '30 dias' },
+  { valor: 'datas', rotulo: 'Escolher datas' },
+]
+const EXPLICACAO: Record<TipoEstoqueVisao, string> = {
+  fisico: 'Físico é o que está no depósito.',
+  disponivel: 'Disponível é o físico menos o que já foi prometido a pedidos e o que está bloqueado. Embaixo, os movimentos do estoque físico.',
+  fiscal: 'Fiscal é o que as notas mostram. Hoje o sistema usa o mesmo número do físico. Embaixo, os movimentos do estoque físico.',
+}
+const diaMes = (iso: string) => iso.split('-').slice(1).reverse().join('/')
 
 export function TelaKardexEstoque() {
-  const searchParams = useSearchParams()
+  const parametros = useSearchParams()
   const { perfil } = useSessaoDoUsuario()
   const podeAjustar = usePermissao('estoque:edit')
-
-  const nomeEmpresa = useMemo(() => {
-    if (!perfil) return 'Empresa ativa'
-    const id = localStorage.getItem('empresaAtivaId')
-    return (
-      perfil.empresas.find((e) => e.company.id === id)?.company.name ??
-      perfil.empresas[0]?.company.name ??
-      'Empresa ativa'
-    )
+  const temTela = (chave: string) => !!perfil && (perfil.ehAdmin || perfil.paginasPermitidas.some((p) => p.chave === chave))
+  const tipos = useMemo(() => {
+    const permitidas = filtrarAbasPagina(perfil, 'estoque', TIPOS.map((t) => ({ id: t.valor, rotulo: t.rotulo })))
+    return TIPOS.filter((t) => permitidas.some((p) => p.id === t.valor))
   }, [perfil])
 
-  const tipoQuery = searchParams.get('tipoEstoque')
-  const produtoIdQuery = searchParams.get('produtoId')
-
-  const [de, setDe] = useState(inicioDoMesIso)
-  const [ate, setAte] = useState(hojeIso)
-  const tiposVisiveis = useMemo(() => {
-    const abas = TIPOS.map((t) => ({ id: t.valor, rotulo: t.rotulo }))
-    const filtradas = filtrarAbasPagina(perfil, 'estoque', abas)
-    return TIPOS.filter((t) => filtradas.some((f) => f.id === t.valor))
-  }, [perfil])
-
-  const [tipoEstoque, setTipoEstoque] = useState<TipoEstoqueVisao>(() =>
-    tipoEstoqueVisaoValido(tipoQuery) ? tipoQuery : 'fisico'
-  )
-
-  useEffect(() => {
-    if (tiposVisiveis.length === 0) return
-    if (!tiposVisiveis.some((t) => t.valor === tipoEstoque)) {
-      const padrao = primeiraAbaPermitida(
-        perfil,
-        'estoque',
-        TIPOS.map((t) => ({ id: t.valor, rotulo: t.rotulo })),
-        'fisico'
-      ) as TipoEstoqueVisao
-      setTipoEstoque(padrao)
-    }
-  }, [tiposVisiveis, tipoEstoque, perfil])
+  const tipoPedido = parametros.get('tipoEstoque')
+  const produtoPedido = parametros.get('produtoId')?.trim() ?? ''
+  const [tipoEscolhido, setTipoEscolhido] = useState<TipoEstoqueVisao>(tipoEstoqueVisaoValido(tipoPedido) ? tipoPedido : 'fisico')
+  const tipo = tipos.some((t) => t.valor === tipoEscolhido) ? tipoEscolhido : tipos[0]?.valor ?? 'fisico'
   const [produto, setProduto] = useState<ProdutoBuscaEstoque | null>(null)
-  const [kardex, setKardex] = useState<RespostaKardex | null>(null)
-  const [carregando, setCarregando] = useState(false)
+  const [periodo, setPeriodo] = useState<Periodo>('7')
+  const [datas, setDatas] = useState({ de: diaIso(30), ate: diaIso() })
+  const [dados, setDados] = useState<RespostaKardex | null>(null)
   const [erro, setErro] = useState('')
-  const [mensagem, setMensagem] = useState('')
-  const [modalInventario, setModalInventario] = useState(false)
-  const [hidratandoDeepLink, setHidratandoDeepLink] = useState(Boolean(produtoIdQuery?.trim()))
-  const [modalBloqueio, setModalBloqueio] = useState<{
-    aberto: boolean
-    bloqueio: BloqueioAtivoKardex | null
-  }>({ aberto: false, bloqueio: null })
-  const ultimoProdutoAvisoBloqueio = useRef<string | null>(null)
+  const [aviso, setAviso] = useState<AvisoTela>(null)
+  const [ajustando, setAjustando] = useState(false)
+  const [versao, setVersao] = useState(0)
 
-  function tentarAvisarBloqueio(produtoId: string, bloqueio: BloqueioAtivoKardex | null | undefined) {
-    if (!bloqueio || bloqueio.qtdBloqueada <= 0) return
-    if (ultimoProdutoAvisoBloqueio.current === produtoId) return
-    ultimoProdutoAvisoBloqueio.current = produtoId
-    setModalBloqueio({ aberto: true, bloqueio })
+  const { de, ate } = periodo === 'datas' ? datas : { de: diaIso(periodo === 'hoje' ? 0 : Number(periodo)), ate: diaIso() }
+
+  // Quem chega por "Ver histórico" já vem com o produto.
+  useEffect(() => {
+    if (!produtoPedido) return
+    let valida = true
+    clienteHttp
+      .get<{ produto: ProdutoBuscaEstoque }>(`/estoque/${encodeURIComponent(produtoPedido)}/saldos`)
+      .then(({ data }) => valida && setProduto(data.produto))
+      .catch((falha) => valida && setErro(extrairMensagemApi(falha, 'Não foi possível abrir o produto.')))
+    return () => {
+      valida = false
+    }
+  }, [produtoPedido])
+
+  const produtoId = produto?.id
+  useEffect(() => {
+    setDados(null)
+    setErro('')
+    if (!produtoId) return
+    let valida = true
+    clienteHttp
+      .get<RespostaKardex>('/estoque/kardex', { params: { produtoId, de, ate, tipoEstoque: tipo } })
+      .then(({ data }) => valida && setDados(data))
+      .catch((falha) => valida && setErro(extrairMensagemApi(falha, 'Não foi possível carregar o histórico.')))
+    return () => {
+      valida = false
+    }
+  }, [produtoId, de, ate, tipo, versao])
+
+  const aoSelecionar = useCallback((p: ProdutoBuscaEstoque | null) => {
+    setProduto(p)
+    setAviso(null)
+  }, [])
+
+  const linhas = useMemo(() => [...(dados?.linhas ?? [])].reverse(), [dados])
+  const ateHoje = ate >= diaIso()
+  const s = dados?.saldos
+  const quadros: { rotulo: string; valor: string; cor?: string }[] = !dados || !s
+    ? []
+    : tipo === 'fisico'
+      ? [
+          { rotulo: `Tinha em ${diaMes(de)}`, valor: formatarQtd(dados.saldoInicial) },
+          { rotulo: 'Entrou', valor: `${dados.totais.entrada ? '+' : ''}${formatarQtd(dados.totais.entrada)}`, cor: 'text-emerald-700 dark:text-emerald-400' },
+          { rotulo: 'Saiu', valor: `${dados.totais.saida ? '−' : ''}${formatarQtd(dados.totais.saida)}`, cor: 'text-red-700 dark:text-red-400' },
+          { rotulo: ateHoje ? 'Tem agora' : `Ficou em ${diaMes(ate)}`, valor: formatarQtd(ateHoje ? s.qtdFisica : dados.saldoFinal) },
+        ]
+      : tipo === 'disponivel'
+        ? [
+            { rotulo: 'No depósito agora', valor: formatarQtd(s.qtdFisica) },
+            { rotulo: 'Prometido a pedidos', valor: formatarQtd(s.qtdReservada) },
+            { rotulo: 'Bloqueado', valor: formatarQtd(s.qtdBloqueada) },
+            { rotulo: 'Livre para vender', valor: formatarQtd(s.qtdDisponivel) },
+          ]
+        : [{ rotulo: 'Fiscal agora', valor: formatarQtd(s.qtdFiscal) }]
+
+  function baixar() {
+    if (!dados) return
+    baixarCsv(`historico-${(dados.produto.sku || dados.produto.nomeVenda).replace(/[^\p{L}\p{N}-]+/gu, '-')}-${de}-a-${ate}.csv`, [
+      ['Quando', 'O que aconteceu', 'Documento', 'Quem', 'Cliente ou fornecedor', 'Motivo', 'Entrou', 'Saiu', 'Ficou'],
+      ...linhas.map((l) => [formatarDataHoraKardex(l.data), l.movimento, documentoDoMovimento(l), l.usuarioNome ?? '', l.parceiroNome ?? '', l.motivo ?? l.observacao ?? '', l.qtdEntrada ?? '', l.qtdSaida ?? '', l.saldo]),
+    ])
   }
 
-  useEffect(() => {
-    if (tipoEstoqueVisaoValido(tipoQuery)) {
-      setTipoEstoque(tipoQuery)
-    }
-  }, [tipoQuery])
-
-  useEffect(() => {
-    const id = produtoIdQuery?.trim()
-    if (!id) {
-      setHidratandoDeepLink(false)
-      return
-    }
-    let cancelado = false
-    setHidratandoDeepLink(true)
-    void (async () => {
-      try {
-        const { data } = await clienteHttp.get<{
-          produto: {
-            id: string
-            sku: string | null
-            nomeVenda: string
-            unidade: string
-          }
-          bloqueioAtivo?: BloqueioAtivoKardex | null
-        }>(`/estoque/${id}/saldos`)
-        if (cancelado) return
-        setProduto({
-          id: data.produto.id,
-          sku: data.produto.sku,
-          nomeVenda: data.produto.nomeVenda,
-          unidade: data.produto.unidade,
-        })
-        tentarAvisarBloqueio(data.produto.id, data.bloqueioAtivo)
-      } catch (e) {
-        if (!cancelado) {
-          setErro(extrairMensagemApi(e, 'Não foi possível abrir o produto da URL'))
-        }
-      } finally {
-        if (!cancelado) setHidratandoDeepLink(false)
-      }
-    })()
-    return () => {
-      cancelado = true
-    }
-  }, [produtoIdQuery])
-
-  const carregar = useCallback(async () => {
-    if (!produto) {
-      setKardex(null)
-      return
-    }
-    setCarregando(true)
-    setErro('')
-    try {
-      const { data } = await clienteHttp.get<RespostaKardex>('/estoque/kardex', {
-        params: {
-          produtoId: produto.id,
-          de,
-          ate,
-          tipoEstoque,
-        },
-      })
-      setKardex(data)
-      tentarAvisarBloqueio(produto.id, data.bloqueioAtivo)
-    } catch (e) {
-      setKardex(null)
-      setErro(extrairMensagemApi(e, 'Não foi possível carregar o kardex'))
-    } finally {
-      setCarregando(false)
-    }
-  }, [produto, de, ate, tipoEstoque])
-
-  useEffect(() => {
-    void carregar()
-  }, [carregar])
-
-  const produtoRotulo = produto?.nomeVenda ?? ''
-
-  const unidade =
-    kardex?.produto.unidade ?? produto?.unidade ?? 'Unidades'
-
-  const bloqueio = modalBloqueio.bloqueio
-
   return (
-    <div className="space-y-4">
-      <CardPadrao
-        titulo="Kardex de Estoque"
-        descricao="Extrato de movimentos por produto e tipo de estoque"
-        permitirOverflow
-        acoes={
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void carregar()}
-              disabled={!produto || carregando}
-            >
-              <RefreshCw className={cn('mr-1.5 size-3.5', carregando && 'animate-spin')} />
-              Atualizar
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <TituloPagina>Histórico do estoque</TituloPagina>
+        <div className="flex flex-wrap gap-2">
+          {podeAjustar ? (
+            <Button type="button" name="ajuste-de-inventario" variant="outline" className="h-11" disabled={!dados} onClick={() => setAjustando(true)}>
+              Ajuste de inventário
             </Button>
-            {podeAjustar && (
-              <BotaoPrimario
-                type="button"
-                size="sm"
-                disabled={!produto}
-                onClick={() => {
-                  setMensagem('')
-                  setModalInventario(true)
-                }}
-              >
-                Ajuste de inventário
-              </BotaoPrimario>
-            )}
-          </div>
-        }
-      >
-        <div className="mb-4 flex items-center gap-2 text-sm text-muted-foreground">
-          <Package className="size-4 shrink-0 text-primary" />
-          <span>
-            Empresa: <span className="font-medium text-foreground">{nomeEmpresa}</span>
-            <span className="ml-1 text-xs">(seletor do ERP)</span>
-          </span>
+          ) : null}
+          <Button type="button" name="baixar-planilha" variant="outline" className="h-11" disabled={!linhas.length} onClick={baixar}>
+            Baixar planilha
+          </Button>
         </div>
+      </div>
 
-        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
-          <InputPadrao
-            rotulo="Período — De"
-            type="date"
-            value={de}
-            onChange={(e) => setDe(e.target.value)}
-          />
-          <InputPadrao
-            rotulo="Até"
-            type="date"
-            value={ate}
-            onChange={(e) => setAte(e.target.value)}
-          />
-          <div className="md:col-span-2">
-            <BuscaProdutoEstoque
-              valor={produto}
-              aoSelecionar={(p) => {
-                if (!p || p.id !== produto?.id) {
-                  ultimoProdutoAvisoBloqueio.current = null
-                }
-                setProduto(p)
-              }}
-              disabled={hidratandoDeepLink}
-            />
+      <div className="grid items-start gap-x-6 gap-y-4 xl:grid-cols-[minmax(16rem,1fr)_auto_auto]">
+        <BuscaProdutoEstoque valor={produto} aoSelecionar={aoSelecionar} />
+        <EscolhaEmBotoes nome="periodo" rotulo="Período" mostrarRotulo opcoes={PERIODOS} valor={periodo} aoMudar={setPeriodo} />
+        {tipos.length > 1 ? <EscolhaEmBotoes nome="tipo-estoque" rotulo="Estoque" mostrarRotulo opcoes={tipos} valor={tipo} aoMudar={setTipoEscolhido} /> : null}
+      </div>
+      {periodo === 'datas' ? (
+        <div className="grid max-w-md grid-cols-2 gap-3">
+          <div className="space-y-1.5">
+            <label htmlFor="historico-de" className="text-sm font-medium">
+              De
+            </label>
+            <input id="historico-de" name="historico-de" type="date" className={cn(classesCampo, 'h-11')} max={datas.ate} value={datas.de} onChange={(e) => e.target.value && setDatas({ ...datas, de: e.target.value })} />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="historico-ate" className="text-sm font-medium">
+              Até
+            </label>
+            <input id="historico-ate" name="historico-ate" type="date" className={cn(classesCampo, 'h-11')} min={datas.de} value={datas.ate} onChange={(e) => e.target.value && setDatas({ ...datas, ate: e.target.value })} />
           </div>
         </div>
+      ) : null}
 
-        <div className="mt-4 space-y-2">
-          <Label>Tipo de estoque</Label>
-          <div className="flex flex-wrap gap-2">
-            {tiposVisiveis.map((t) => {
-              const ativo = tipoEstoque === t.valor
-              return (
-                <button
-                  key={t.valor}
-                  type="button"
-                  onClick={() => setTipoEstoque(t.valor)}
-                  className={cn(
-                    'rounded-md border px-3 py-1.5 text-sm font-medium transition-colors',
-                    ativo
-                      ? 'border-primary bg-primary text-primary-foreground'
-                      : 'border-input bg-background text-foreground hover:bg-muted',
-                  )}
-                  aria-pressed={ativo}
-                >
-                  {t.rotulo}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      </CardPadrao>
+      <AvisoDaTela aviso={erro ? { tipo: 'erro', texto: erro } : aviso} />
+      {!produto && !erro ? <p className="rounded-lg border border-border bg-card px-4 py-6 text-sm">{produtoPedido ? 'Abrindo o produto…' : 'Escolha um produto para ver o que entrou e saiu do estoque dele.'}</p> : null}
+      {produto && !dados && !erro ? <p className="text-sm text-muted-foreground">Carregando o histórico…</p> : null}
 
-      {erro && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          {erro}
-        </div>
-      )}
-      {mensagem && (
-        <div className="rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-sm text-primary">
-          {mensagem}
-        </div>
-      )}
+      {dados && s ? (
+        <>
+          <p className="text-sm text-muted-foreground">{EXPLICACAO[tipo]}</p>
+          <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border lg:grid-flow-col lg:grid-cols-none lg:auto-cols-fr">
+            {quadros.map((q) => (
+              <div key={q.rotulo} className="bg-card px-5 py-3">
+                <dt className="text-sm text-muted-foreground">{q.rotulo}</dt>
+                <dd className={cn('text-2xl font-semibold tabular-nums', q.cor)}>
+                  {q.valor} <span className="text-sm font-normal text-muted-foreground">{dados.produto.unidade}</span>
+                </dd>
+              </div>
+            ))}
+          </dl>
+          {s.qtdBloqueada > 0 && tipo !== 'fiscal' ? (
+            <p role="status" className="rounded-md bg-amber-500/20 px-3 py-2 text-sm text-amber-950 dark:text-amber-100">
+              {formatarQtd(s.qtdBloqueada)} {dados.produto.unidade} não podem ser vendidos agora: estão na avaria ou em endereço bloqueado.
+            </p>
+          ) : null}
+          <MovimentosDoHistorico key={`${produtoId}|${de}|${ate}`} linhas={linhas} />
+          <DadosDoProduto dados={dados} veSaldos={temTela('saldos-endereco')} veCadastro={temTela('produtos')} />
+        </>
+      ) : null}
 
-      {kardex && (
-        <PainelProdutoKardex
-          produto={kardex.produto}
-          fornecedores={kardex.fornecedores}
-        />
-      )}
-
-      <CardsSaldosEstoque
-        saldos={kardex?.saldos ?? null}
-        unidade={unidade}
-        tipoAtivo={tipoEstoque}
-      />
-
-      <CardPadrao
-        titulo={`Movimentos — ${ROTULO_TIPO_ESTOQUE[tipoEstoque]}`}
-        compacto
-      >
-        {!produto && hidratandoDeepLink ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">
-            Carregando produto…
-          </p>
-        ) : !produto ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">
-            Selecione um produto e período para ver o kardex.
-          </p>
-        ) : carregando && !kardex ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">
-            Carregando movimentos…
-          </p>
-        ) : (
-          <GradeKardex
-            linhas={kardex?.linhas ?? []}
-            saldoInicial={kardex?.saldoInicial ?? 0}
-            totais={kardex?.totais ?? { entrada: 0, saida: 0 }}
-            saldoFinal={kardex?.saldoFinal ?? 0}
-            unidade={unidade}
-          />
-        )}
-        {kardex && (
-          <p className="mt-2 text-xs text-muted-foreground">
-            Saldo inicial {formatarQtdEstoque(kardex.saldoInicial)} · Final{' '}
-            {formatarQtdEstoque(kardex.saldoFinal)} · {kardex.linhas.length} movimento(s)
-          </p>
-        )}
-      </CardPadrao>
-
-      {kardex && kardex.resumoPorTipo.length > 0 && (
-        <div>
-          <h3 className="mb-2 text-sm font-medium">Resumo por tipo de movimento</h3>
-          <ResumoPorTipoKardex resumo={kardex.resumoPorTipo} />
-        </div>
-      )}
-
-      {produto && (
+      {produto && dados ? (
         <ModalAjusteInventario
-          aberto={modalInventario}
+          aberto={ajustando}
           produtoId={produto.id}
-          produtoRotulo={produtoRotulo}
-          fisicoAtual={kardex?.saldos.qtdFisica ?? 0}
-          precoCustoAtual={kardex?.produto.precoCusto ?? null}
-          fornecedores={kardex?.fornecedores ?? []}
-          aoFechar={() => setModalInventario(false)}
-          aoSalvar={(aviso) => {
-            setMensagem(
-              aviso ??
-                'Ajuste de inventário gravado no kardex (físico/disponível; fiscal inalterado).',
-            )
-            void carregar()
+          produtoRotulo={produto.nomeVenda}
+          fisicoAtual={dados.saldos.qtdFisica}
+          precoCustoAtual={dados.produto.precoCusto}
+          fornecedores={dados.fornecedores}
+          aoFechar={() => setAjustando(false)}
+          aoSalvar={(texto) => {
+            setAviso({ tipo: 'ok', texto: texto ?? 'Ajuste de inventário gravado.' })
+            setVersao((v) => v + 1)
           }}
         />
-      )}
-
-      <ModalCiencia
-        aberto={modalBloqueio.aberto}
-        titulo="Estoque bloqueado"
-        textoConfirmar="Entendi"
-        aoConfirmar={() => setModalBloqueio({ aberto: false, bloqueio: null })}
-      >
-        {bloqueio && (
-          <div className="space-y-3">
-            <p>
-              Este produto tem{' '}
-              <strong className="tabular-nums text-foreground">
-                {formatarQtdEstoque(bloqueio.qtdBloqueada)}
-              </strong>{' '}
-              {unidade} bloqueada(s). Essa quantidade <strong>não circula no disponível</strong>{' '}
-              até o desbloqueio na Entrada de Notas.
-            </p>
-            {bloqueio.itens.length === 0 ? (
-              <p>Confira os movimentos de Bloqueio no extrato abaixo para o detalhe.</p>
-            ) : (
-              <ul className="space-y-3">
-                {bloqueio.itens.map((item) => (
-                  <li
-                    key={item.nfeRecebidaId}
-                    className="rounded-md border border-amber-300/60 bg-amber-50/50 px-3 py-2 dark:border-amber-800/40 dark:bg-amber-950/20"
-                  >
-                    <p className="font-medium text-foreground">
-                      {item.nomeEmitente || 'Fornecedor'} ·{' '}
-                      <span className="tabular-nums">
-                        {formatarQtdEstoque(item.quantidade)}
-                      </span>{' '}
-                      {unidade}
-                    </p>
-                    <p className="mt-1 text-xs">
-                      Motivo: <span className="text-foreground">{item.motivo}</span>
-                    </p>
-                    <p className="mt-1 break-all font-mono text-[11px] text-muted-foreground">
-                      Chave: {item.chaveNfe}
-                    </p>
-                    <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs">
-                      <Link
-                        href={`/entrada-notas/${item.nfeRecebidaId}`}
-                        className="text-primary underline"
-                        onClick={() => setModalBloqueio({ aberto: false, bloqueio: null })}
-                      >
-                        Abrir na Entrada de Notas
-                      </Link>
-                      <Link
-                        href={`/auditoria-entradas/${item.nfeRecebidaId}`}
-                        className="text-primary underline"
-                        onClick={() => setModalBloqueio({ aberto: false, bloqueio: null })}
-                      >
-                        Auditoria de entradas
-                      </Link>
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-      </ModalCiencia>
+      ) : null}
     </div>
+  )
+}
+
+/** Resumo por tipo de movimento e dados do cadastro: ficam fechados, para quem precisa conferir. */
+function DadosDoProduto({ dados, veSaldos, veCadastro }: { dados: RespostaKardex; veSaldos: boolean; veCadastro: boolean }) {
+  const p = dados.produto
+  const id = encodeURIComponent(p.id)
+  const marcas = [!p.ativo && 'Inativo', !p.controlaEstoque && 'Não controla estoque', p.bloqueadoVenda && 'Bloqueado para venda', p.permiteEstoqueNegativo && 'Permite estoque negativo'].filter(Boolean)
+  const campos: [string, string | null][] = [
+    ['Código (SKU)', p.sku],
+    ['Código de barras', p.codigoBarras],
+    ['Marca', p.marca],
+    ['Unidade', p.unidade],
+    ['Múltiplo de venda', formatarQtd(p.multiploVenda)],
+    ['Nome na compra', p.nomeCompra],
+    ['NCM', p.ncm],
+    ['Origem fiscal', p.codigoOrigem],
+    ...(p.precoCusto == null ? [] : [['Custo atual', formatarMoedaKardex(p.precoCusto)] as [string, string]]),
+  ]
+  return (
+    <details className="rounded-lg border border-border bg-card px-4 py-1 text-sm">
+      <summary className="cursor-pointer py-3 font-semibold">Resumo por tipo e dados do produto</summary>
+      <div className="space-y-4 pb-3">
+        {marcas.length ? <p className="font-medium">{marcas.join(', ')}.</p> : null}
+        {dados.resumoPorTipo.length ? (
+          <table className="w-full max-w-xl">
+            <caption className="pb-1 text-left font-semibold">No período, por tipo de movimento</caption>
+            <thead>
+              <tr className="border-b border-border text-left text-muted-foreground">
+                <th className="py-2 font-medium">Tipo</th>
+                <th className="py-2 text-right font-medium">Entrou</th>
+                <th className="py-2 text-right font-medium">Saiu</th>
+                <th className="py-2 text-right font-medium">Diferença</th>
+              </tr>
+            </thead>
+            <tbody>
+              {dados.resumoPorTipo.map((r) => (
+                <tr key={r.tipoMovimento} className="border-b border-border last:border-0">
+                  <td className="py-2">{r.tipoRotulo}</td>
+                  <td className="py-2 text-right tabular-nums">{formatarQtd(r.entradas)}</td>
+                  <td className="py-2 text-right tabular-nums">{formatarQtd(r.saidas)}</td>
+                  <td className="py-2 text-right tabular-nums">{formatarQtd(r.saldo)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : null}
+        <dl className="grid gap-3 sm:grid-cols-3">
+          {campos.map(([rotulo, valor]) => (
+            <div key={rotulo}>
+              <dt className="text-muted-foreground">{rotulo}</dt>
+              <dd className="break-words">{valor?.trim() || 'não informado'}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="flex flex-wrap gap-2">
+          {veSaldos ? (
+            <Button asChild variant="outline" className="h-11">
+              <Link href={`/saldos-endereco?produtoId=${id}`}>Ver onde está</Link>
+            </Button>
+          ) : null}
+          {veCadastro ? (
+            <Button asChild variant="outline" className="h-11">
+              <Link href={`/produtos?id=${id}&aba=logistica`}>Abrir cadastro</Link>
+            </Button>
+          ) : null}
+        </div>
+      </div>
+    </details>
   )
 }
