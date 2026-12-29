@@ -89,6 +89,7 @@ export const LISTAS_QUE_VOLTAM: Readonly<Record<string, string>> = {
   movimentosEndereco: 'movimentos de endereço',
   saldosEndereco: 'saldos por endereço',
   ajustesInventario: 'ajustes de inventário',
+  saidasAvaria: 'saídas da avaria',
 }
 
 export type LinhaDoResumo = { lista: string; rotulo: string; apagados: number }
