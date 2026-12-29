@@ -84,6 +84,8 @@ export const LISTAS_QUE_VOLTAM: Readonly<Record<string, string>> = {
   requisicoes: 'requisições',
   missoesSeparacao: 'missões de separação',
   interrupcoesLogistica: 'interrupções da logística',
+  cargas: 'cargas de entrega',
+  chamadasLogistica: 'chamadas da logística',
   // Estoque
   movimentosEstoque: 'movimentos de estoque',
   movimentosEndereco: 'movimentos de endereço',

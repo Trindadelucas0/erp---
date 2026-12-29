@@ -136,8 +136,8 @@ export function PainelHomologacao() {
           <ul className="list-disc space-y-1 pl-5">
             <li>
               <strong>Volta ao que era quando o modo foi ligado:</strong> orçamentos, pedidos de venda, devoluções, notas, Pix, links, turnos de caixa, contas a
-              receber e a pagar, movimentações e conciliações, pedidos de compra, entradas de nota, requisições, separação e todo o estoque (saldo de cada produto e
-              endereços).
+              receber e a pagar, movimentações e conciliações, pedidos de compra, entradas de nota, requisições, separação, cargas,
+              chamadas da logística e todo o estoque (saldo de cada produto e endereços).
             </li>
             <li>
               <strong>Fica como estiver:</strong> clientes, produtos, fornecedores e demais cadastros, cargos e permissões, configurações, ponto e folha. Produto
