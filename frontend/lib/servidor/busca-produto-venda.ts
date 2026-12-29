@@ -11,6 +11,7 @@
  * Cada linha sai com o estoque disponível (físico − reservado − o que não pode ser vendido) e o preço
  * de venda (o promocional, se houver). Custo e margem nunca saem daqui.
  */
+import { galpoes } from '@/lib/servidor/caminho-wms'
 import { linhaDoProduto } from '@/lib/servidor/estoque-enderecos'
 import { normalizarTermoBusca, tokensBusca } from '@/lib/normalizar-busca'
 import { melhorPromocao, type Promocao } from '@/lib/vendas/promocoes'
@@ -131,6 +132,8 @@ export function buscarProdutosParaVenda(banco: Banco, filtro: FiltroBuscaVenda, 
   achados.sort((a, b) => a.nivel - b.nivel || a.nome.localeCompare(b.nome, 'pt-BR') || texto(a.produto.sku).localeCompare(texto(b.produto.sku)))
 
   const promocoes = colecao(banco, 'promocoes') as unknown as Promocao[]
+  // Com um galpão só (o caso comum), a busca não gasta tempo montando o estoque por galpão.
+  const variosGalpoes = galpoes(banco).length > 1
   const produtos = achados.slice(0, limite).map((a): ProdutoBuscaVenda => {
     const id = String(a.produto.id)
     const precoVenda = a.produto.precoVenda != null && Number.isFinite(Number(a.produto.precoVenda)) ? Number(a.produto.precoVenda) : null
@@ -142,7 +145,7 @@ export function buscarProdutosParaVenda(banco: Banco, filtro: FiltroBuscaVenda, 
       marca: texto(a.produto.marca),
       unidade: texto(a.produto.unidade) || 'UN',
       estoque: estoqueDe(a),
-      estoquePorGalpao: linhaDoProduto(banco, a.produto).porGalpao.filter((g) => g.quantidade > 0).map((g) => ({ nome: g.nome, quantidade: g.quantidade })),
+      estoquePorGalpao: variosGalpoes ? linhaDoProduto(banco, a.produto).porGalpao.filter((g) => g.quantidade > 0).map((g) => ({ nome: g.nome, quantidade: g.quantidade })) : [],
       preco: promocao ? promocao.preco : precoVenda,
       promocao: promocao ? promocao.promocao.nome : '',
       codigoExato: a.nivel === 0,
