@@ -186,6 +186,21 @@ describe('ligar e encerrar', () => {
     aplicarEncerramento(atual, inicio, 'Ana')
     expect('linksCartao' in atual).toBe(false)
   })
+
+  it('cargas e chamadas da logística da fase são apagadas; as de antes voltam como eram', async () => {
+    const antes = memoria.banco as Record<string, Registro[]>
+    antes.cargas = [{ id: 'cg-real', status: 'montada' }]
+    await ligarHomologacao('Ana')
+    const b = memoria.banco as Record<string, Registro[]>
+    b.cargas[0].status = 'na_rua'
+    b.cargas.push({ id: 'cg-teste', status: 'na_rua' })
+    b.chamadasLogistica = [{ id: 'ch-teste', status: 'aceita' }]
+    const { resumo } = (await situacaoDaHomologacao(true)).corpo as { resumo: { lista: string; apagados: number }[] }
+    expect(Object.fromEntries(resumo.map((l) => [l.lista, l.apagados]))).toEqual({ cargas: 1, chamadasLogistica: 1 })
+    await encerrarHomologacao('Ana')
+    expect(b.cargas).toEqual([{ id: 'cg-real', status: 'montada' }])
+    expect(b.chamadasLogistica).toBeUndefined()
+  })
 })
 
 describe('recebimento simulado', () => {
