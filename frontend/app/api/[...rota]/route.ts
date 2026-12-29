@@ -1574,7 +1574,6 @@ async function rotaEspecial(
       ...saldosDoProduto(banco, p.id),
       saldos: [],
       produto: { id: p.id, sku: p.sku ?? null, nomeVenda: p.nomeVenda ?? '', unidade: p.unidade ?? 'UN' },
-      bloqueioAtivo: null,
     })
   }
 

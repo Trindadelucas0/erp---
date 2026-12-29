@@ -59,21 +59,22 @@ export function Indicador({ rotulo, valor, detalhe, tom }: { rotulo: string; val
 }
 
 /** Baixa as linhas em CSV (separador ;, para abrir direto no Excel em português). */
+export function baixarCsv(nome: string, linhas: (string | number)[][]) {
+  const texto = linhas
+    .map((l) => l.map((c) => (typeof c === 'number' ? String(c).replace('.', ',') : `"${String(c).replace(/"/g, '""')}"`)).join(';'))
+    .join('\r\n')
+  const url = URL.createObjectURL(new Blob(['﻿' + texto], { type: 'text/csv;charset=utf-8' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = nome
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
 export function BotaoCsv({ nome, linhas }: { nome: string; linhas: (string | number)[][] }) {
-  function baixar() {
-    const texto = linhas
-      .map((l) => l.map((c) => (typeof c === 'number' ? String(c).replace('.', ',') : `"${String(c).replace(/"/g, '""')}"`)).join(';'))
-      .join('\r\n')
-    const url = URL.createObjectURL(new Blob(['﻿' + texto], { type: 'text/csv;charset=utf-8' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = nome
-    a.click()
-    URL.revokeObjectURL(url)
-  }
   return (
     <div className="flex gap-2 print:hidden">
-      <Button type="button" variant="outline" name="exportar-csv" onClick={baixar} disabled={linhas.length <= 1}>
+      <Button type="button" variant="outline" name="exportar-csv" onClick={() => baixarCsv(nome, linhas)} disabled={linhas.length <= 1}>
         Exportar CSV
       </Button>
       <Button type="button" variant="outline" name="imprimir-relatorio" onClick={() => window.print()}>

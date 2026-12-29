@@ -102,7 +102,7 @@ describe('código novo e áreas prontas do local', () => {
 
   it('cadastro em lote monta o código no formato novo e cria o local com as áreas', async () => {
     const r = (await chamar('POST', ['estrutura-wms', 'gerar'], { departamentoCodigo: 'c', ruas: '1-2', predios: '5', niveis: '1', apartamentos: '1-2' }))!
-    expect(r.corpo).toMatchObject({ criados: 4 })
+    expect(r.corpo).toMatchObject({ criados: 4, codigos: ['C-01-05-1-01', 'C-01-05-1-02', 'C-02-05-1-01', 'C-02-05-1-02'] })
     expect(codigos().filter((c) => String(c).startsWith('C-'))).toEqual(['C-REC', 'C-EXP', 'C-AVA', 'C-01-05-1-01', 'C-01-05-1-02', 'C-02-05-1-01', 'C-02-05-1-02'])
   })
 

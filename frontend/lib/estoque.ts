@@ -26,7 +26,6 @@ export type ProdutoKardex = {
   permiteEstoqueNegativo: boolean
   bloqueadoVenda: boolean
   ativo: boolean
-  enderecosEstoque: { id: string; endereco: string }[]
 }
 
 export type FornecedorVinculoKardex = {
@@ -74,27 +73,12 @@ export type ResumoTipoKardex = {
   saldo: number
 }
 
-export type ItemBloqueioAtivoKardex = {
-  nfeRecebidaId: string
-  chaveNfe: string
-  nomeEmitente: string | null
-  quantidade: number
-  motivo: string
-  bloqueadoEm: string
-}
-
-export type BloqueioAtivoKardex = {
-  qtdBloqueada: number
-  itens: ItemBloqueioAtivoKardex[]
-}
-
 export type RespostaKardex = {
   produto: ProdutoKardex
   fornecedores: FornecedorVinculoKardex[]
   tipoEstoque: TipoEstoqueVisao
   periodo: { de: string; ate: string }
   saldos: SaldosKardex
-  bloqueioAtivo?: BloqueioAtivoKardex | null
   saldoInicial: number
   saldoFinal: number
   totais: { entrada: number; saida: number }
@@ -120,10 +104,6 @@ export function formatarDataHoraKardex(iso: string): string {
   })
 }
 
-export function formatarDataKardex(iso: string): string {
-  return formatarDataHoraKardex(iso)
-}
-
 export function formatarMoedaKardex(valor: number | null | undefined): string {
   if (valor == null || Number.isNaN(valor)) return '—'
   return valor.toLocaleString('pt-BR', {
@@ -132,25 +112,11 @@ export function formatarMoedaKardex(valor: number | null | undefined): string {
   })
 }
 
-export function inicioDoMesIso(): string {
+/** Data local (AAAA-MM-DD) de hoje menos `dias`. */
+export function diaIso(dias = 0): string {
   const d = new Date()
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  return `${y}-${m}-01`
-}
-
-export function hojeIso(): string {
-  const d = new Date()
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
-}
-
-export const ROTULO_TIPO_ESTOQUE: Record<TipoEstoqueVisao, string> = {
-  disponivel: 'Disponível',
-  fisico: 'Físico',
-  fiscal: 'Fiscal',
+  d.setDate(d.getDate() - dias)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
 export function tipoEstoqueVisaoValido(valor: string | null | undefined): valor is TipoEstoqueVisao {

@@ -266,3 +266,12 @@ export function coletarIdsCaminho(nos: ItemEstruturaWms[], alvoId: string, prefi
   }
   return null
 }
+
+/** "01-05" ↔ os campos De e Até do cadastro. Sem Até, vale só o De. */
+export function separarFaixaWms(texto: string): { de: string; ate: string } {
+  const corte = texto.indexOf('-')
+  return corte < 0 ? { de: texto, ate: '' } : { de: texto.slice(0, corte), ate: texto.slice(corte + 1) }
+}
+export function juntarFaixaWms(de: string, ate: string): string {
+  return ate ? `${de}-${ate}` : de
+}

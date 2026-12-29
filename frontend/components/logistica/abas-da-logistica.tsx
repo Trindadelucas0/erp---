@@ -15,8 +15,8 @@ export function AbasDaLogistica() {
   const abas = abasPermitidas(area, perfil.paginasPermitidas)
   if (abas.length < 2) return null
   return (
-    <nav aria-label={`Logística: ${area.rotulo}`} className="mb-4 flex flex-wrap items-center gap-2 border-b border-border pb-2 print:hidden">
-      <span className="mr-2 text-sm font-semibold text-muted-foreground">{area.rotulo}</span>
+    <nav aria-label={`Logística: ${area.rotulo}`} className="mb-6 flex flex-wrap items-center gap-x-6 border-b border-border print:hidden">
+      <span className="text-sm text-muted-foreground max-sm:w-full">{area.rotulo}</span>
       {abas.map((a) => (
         <Link
           key={a.id}
@@ -24,8 +24,8 @@ export function AbasDaLogistica() {
           href={a.href}
           aria-current={a.href === caminho ? 'page' : undefined}
           className={cn(
-            'inline-flex min-h-10 items-center rounded-md px-4 py-2 text-sm font-semibold transition-colors',
-            a.href === caminho ? 'bg-primary text-primary-foreground' : 'border border-border text-muted-foreground hover:bg-muted hover:text-foreground'
+            '-mb-px inline-flex min-h-11 items-center border-b-[3px] px-1 text-sm transition-colors',
+            a.href === caminho ? 'border-primary font-semibold text-foreground' : 'border-transparent font-medium text-muted-foreground hover:border-border hover:text-foreground'
           )}
         >
           {a.rotulo}
