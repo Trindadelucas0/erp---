@@ -10,11 +10,10 @@ import { Button } from '@/components/ui/button'
 import { CardPadrao } from '@/components/ui/card-padrao'
 import { classesCampo } from '@/components/ui/classes-campo'
 import { useCampoSenhaSemSalvar } from '@/hooks/use-campo-senha-sem-salvar'
-import { cabeNoCode128 } from '@/lib/codigo-barras'
 import { dispararDownloadArquivo } from '@/lib/disparar-download-arquivo'
 import { moeda } from '@/lib/entrada-notas'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
-import { imprimirEtiquetas } from '@/lib/imprimir-etiquetas'
+import { codigoCabe, lerTamanhoEtiqueta, tentarImprimir } from '@/lib/imprimir-etiquetas'
 import { formatarNumeroRequisicao } from '@/lib/requisicoes-wms'
 import { clienteHttp } from '@/services/api'
 
@@ -125,11 +124,13 @@ export function NotaConcluida({ nota, ocupado, executar, avisar }: Props) {
     const todas = nota.itens
       .filter((i) => i.produto)
       .map((i) => ({ codigo: (i.produto!.codigoBarras || i.produto!.sku || '').trim(), titulo: i.produto!.nomeVenda, detalhe: `SKU ${i.produto!.sku ?? '—'} · NF ${nota.numeroNota}` }))
-    const boas = todas.filter((e) => cabeNoCode128(e.codigo))
-    const semCodigo = todas.filter((e) => !cabeNoCode128(e.codigo))
-    if (!boas.length) return avisar('', 'Nenhum produto desta nota tem código de barras ou SKU que o leitor leia.')
-    if (!imprimirEtiquetas(boas)) return avisar('', 'O navegador bloqueou a janela de impressão. Libere pop-ups para este endereço e tente de novo.')
-    avisar(`${boas.length} etiqueta(s) na janela de impressão.` + (semCodigo.length ? ` Sem código legível: ${semCodigo.map((e) => e.titulo).join('; ')}.` : ''))
+    const tamanho = lerTamanhoEtiqueta()
+    const boas = todas.filter((e) => codigoCabe(e.codigo, tamanho))
+    const semCodigo = todas.filter((e) => !codigoCabe(e.codigo, tamanho))
+    if (!boas.length) return avisar('', 'Nenhum produto desta nota tem código de barras ou SKU que o leitor leia neste tamanho de etiqueta.')
+    const r = tentarImprimir(boas, tamanho)
+    if (r.tipo === 'erro') return avisar('', r.texto)
+    avisar(r.texto + (semCodigo.length ? ` Sem código legível: ${semCodigo.map((e) => e.titulo).join('; ')}.` : ''))
   }
 
   async function baixarFoto() {
