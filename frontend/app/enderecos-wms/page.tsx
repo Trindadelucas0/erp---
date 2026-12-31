@@ -7,6 +7,7 @@
  */
 import { Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'next/navigation'
+import { LegendaEndereco } from '@/components/compartilhado/legenda-endereco'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { ModalConfirmacao } from '@/components/compartilhado/modal-confirmacao'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
@@ -450,6 +451,7 @@ function ConteudoEnderecosWms() {
                   ))}
                 </select>
               </div>
+              <LegendaEndereco misto texto={busca} aoTrocar={setBusca} />
             </form>
 
             {procurando ? (

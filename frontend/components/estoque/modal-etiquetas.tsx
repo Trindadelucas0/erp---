@@ -5,6 +5,7 @@
  * já preenchida com o produto, o endereço ou a rua de onde a pessoa veio.
  */
 import { useEffect, useMemo, useState } from 'react'
+import { LegendaEndereco } from '@/components/compartilhado/legenda-endereco'
 import { Button } from '@/components/ui/button'
 import { classesCampo } from '@/components/ui/classes-campo'
 import { Modal } from '@/components/ui/modal'
@@ -21,7 +22,9 @@ import {
   type Etiqueta,
   type TamanhoEtiqueta,
 } from '@/lib/imprimir-etiquetas'
+import { useLocaisDoDeposito } from '@/hooks/use-locais-do-deposito'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
+import { lerEnderecoDigitado } from '@/lib/legenda-endereco'
 import { clienteHttp } from '@/services/api'
 
 type ProdutoEtiqueta = { id: string; nome: string; sku: string | null; codigoBarras: string | null; unidade: string }
@@ -63,6 +66,8 @@ export function ModalEtiquetas({ pedido, enderecos: enderecosDaTela, comProdutos
     const termo = inicio.trim().toUpperCase()
     return (enderecos ?? []).filter((c) => c.toUpperCase().startsWith(termo))
   }, [enderecos, inicio])
+  const locais = useLocaisDoDeposito(inicio, tipo === 'endereco')
+  const problemaNoLocal = !!lerEnderecoDigitado(inicio, { locais })?.problema
   const quantas = Math.min(escolhidos.length, LIMITE_DE_ETIQUETAS)
 
   function tamanhoEscolhido(): TamanhoEtiqueta | null {
@@ -136,7 +141,8 @@ export function ModalEtiquetas({ pedido, enderecos: enderecosDaTela, comProdutos
               Endereços que começam com
             </label>
             <input id="etiqueta-inicio-endereco" name="etiqueta-inicio-endereco" className={classesCampo} placeholder="Ex.: A-01 (vazio = todos)" value={inicio} onChange={(e) => setInicio(e.target.value)} />
-            <p className="text-sm text-muted-foreground">
+            <LegendaEndereco texto={inicio} locais={locais} aoTrocar={setInicio} />
+            <p className={problemaNoLocal ? 'hidden' : 'text-sm text-muted-foreground'}>
               {enderecos == null
                 ? 'Carregando os endereços…'
                 : escolhidos.length > LIMITE_DE_ETIQUETAS

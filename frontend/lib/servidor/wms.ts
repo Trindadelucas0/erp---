@@ -61,6 +61,14 @@ function nos(banco: Banco) {
   return colecao(banco, 'estruturaWms')
 }
 
+/** Códigos dos locais cadastrados, em ordem. */
+export function codigosDosLocais(banco: Banco): string[] {
+  return nos(banco)
+    .filter((n) => n.nivel === 'departamento' && n.codigo)
+    .map((n) => String(n.codigo).toUpperCase())
+    .sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true }))
+}
+
 function aps(banco: Banco) {
   return colecao(banco, 'enderecosWms')
 }

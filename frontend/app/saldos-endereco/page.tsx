@@ -7,6 +7,7 @@
  */
 import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'next/navigation'
+import { LegendaEndereco } from '@/components/compartilhado/legenda-endereco'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { ModalEtiquetas, type PedidoDeEtiquetas } from '@/components/estoque/modal-etiquetas'
 import { MovimentosDeEndereco } from '@/components/estoque/onde-esta/movimentos-de-endereco'
@@ -129,6 +130,7 @@ function ConteudoOndeEsta() {
             <Button type="submit" name="buscar" className="h-11 px-5">
               Buscar
             </Button>
+            <LegendaEndereco misto texto={busca} aoTrocar={setBusca} />
           </form>
           <EscolhaEmBotoes nome="filtro" rotulo="Mostrar produtos" opcoes={opcoes} valor={filtro} aoMudar={filtrar} />
           {erro ? <p role="alert" className="text-sm text-destructive">{erro}</p> : null}

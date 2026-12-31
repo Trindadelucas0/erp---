@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouterComTransicao as useRouter } from '@/components/compartilhado/provedor-transicao-telas'
+import { LegendaEndereco } from '@/components/compartilhado/legenda-endereco'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
 import { clienteHttp } from '@/services/api'
@@ -145,6 +146,7 @@ function ConteudoLista() {
               Todas
             </Button>
           </div>
+          <LegendaEndereco misto texto={q} aoTrocar={filtrar(setQ)} />
         </div>
 
         {erro ? (
