@@ -22,7 +22,7 @@ import { InputPadrao } from '@/components/ui/input-padrao'
 import { Modal } from '@/components/ui/modal'
 import { SelectPadrao } from '@/components/ui/select-padrao'
 import { TituloPagina } from '@/components/ui/titulo-pagina'
-import { imprimirEtiquetas } from '@/lib/imprimir-etiquetas'
+import { tentarImprimir } from '@/lib/imprimir-etiquetas'
 import { ROTULO_ETAPA, ROTULO_MODALIDADE, hojeLocal, validarAgendamento, type EtapaLogistica } from '@/lib/logistica'
 import { formatarMoeda } from '@/lib/rh/folha'
 import type { AcaoDoPedido, PedidoNaTela } from '@/lib/servidor/painel-logistica'
@@ -173,10 +173,11 @@ function Conteudo() {
         return setDialogo({ tipo: 'confirmar', pedido: p })
       case 'nao-entregue':
         return setDialogo({ tipo: 'nao-entregue', pedido: p })
-      case 'etiquetas':
-        if (!imprimirEtiquetas(p.codigos.map((codigo, i) => ({ codigo, titulo: `Pedido nº ${p.numero}, volume ${i + 1} de ${p.volumes}`, detalhe: String(p.clienteNome) }))))
-          setErro('O navegador bloqueou a janela de impressão. Libere pop-ups para este endereço e tente de novo.')
+      case 'etiquetas': {
+        const r = tentarImprimir(p.codigos.map((codigo, i) => ({ codigo, titulo: `Pedido nº ${p.numero}, volume ${i + 1} de ${p.volumes}`, detalhe: String(p.clienteNome) })))
+        if (r.tipo === 'erro') setErro(r.texto)
         return
+      }
       case 'foto':
         setFoto('')
         fotoDe.current = p.id

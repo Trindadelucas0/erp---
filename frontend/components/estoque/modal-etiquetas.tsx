@@ -9,7 +9,18 @@ import { Button } from '@/components/ui/button'
 import { classesCampo } from '@/components/ui/classes-campo'
 import { Modal } from '@/components/ui/modal'
 import { AvisoDaTela, EscolhaEmBotoes, type AvisoTela } from '@/components/estoque/pecas-estoque'
-import { LIMITE_DE_ETIQUETAS, etiquetasDeEndereco, tentarImprimir } from '@/lib/imprimir-etiquetas'
+import {
+  LIMITE_DE_ETIQUETAS,
+  LIMITES_ETIQUETA,
+  TAMANHO_PADRAO,
+  etiquetasDeEndereco,
+  guardarTamanhoEtiqueta,
+  lerTamanhoEtiqueta,
+  medidaValida,
+  tentarImprimir,
+  type Etiqueta,
+  type TamanhoEtiqueta,
+} from '@/lib/imprimir-etiquetas'
 import { extrairMensagemApi } from '@/lib/extrair-mensagem-api'
 import { clienteHttp } from '@/services/api'
 
@@ -32,6 +43,12 @@ export function ModalEtiquetas({ pedido, enderecos: enderecosDaTela, comProdutos
   const [copias, setCopias] = useState('1')
   const [buscados, setBuscados] = useState<{ enderecos: string[]; produtos: ProdutoEtiqueta[] } | null>(null)
   const [aviso, setAviso] = useState<AvisoTela>(null)
+  const [guardado] = useState(lerTamanhoEtiqueta)
+  const [papel, setPapel] = useState<'padrao' | 'outro' | 'folha'>(
+    guardado === 'folha' ? 'folha' : guardado.largura === TAMANHO_PADRAO.largura && guardado.altura === TAMANHO_PADRAO.altura ? 'padrao' : 'outro'
+  )
+  const [largura, setLargura] = useState(String(guardado === 'folha' ? TAMANHO_PADRAO.largura : guardado.largura).replace('.', ','))
+  const [altura, setAltura] = useState(String(guardado === 'folha' ? TAMANHO_PADRAO.altura : guardado.altura).replace('.', ','))
 
   useEffect(() => {
     if (!comProdutos) return
@@ -48,15 +65,35 @@ export function ModalEtiquetas({ pedido, enderecos: enderecosDaTela, comProdutos
   }, [enderecos, inicio])
   const quantas = Math.min(escolhidos.length, LIMITE_DE_ETIQUETAS)
 
+  function tamanhoEscolhido(): TamanhoEtiqueta | null {
+    if (papel === 'folha') return 'folha'
+    if (papel === 'padrao') return TAMANHO_PADRAO
+    const numero = (t: string) => (t.trim() ? Number(t.trim().replace(',', '.')) : NaN)
+    const medida = { largura: numero(largura), altura: numero(altura) }
+    return medidaValida(medida) ? medida : null
+  }
+
+  /** Imprime e guarda o tamanho: as outras telas deste computador passam a usar o mesmo. */
+  function mandar(etiquetas: Etiqueta[]) {
+    const tamanho = tamanhoEscolhido()
+    if (!tamanho) {
+      const { largura: l, altura: a } = LIMITES_ETIQUETA
+      return setAviso({ tipo: 'erro', texto: `Informe a largura de ${l.min} a ${l.max} mm e a altura de ${a.min} a ${a.max} mm.` })
+    }
+    const resultado = tentarImprimir(etiquetas, tamanho)
+    if (resultado.tipo === 'ok') guardarTamanhoEtiqueta(tamanho)
+    setAviso(resultado)
+  }
+
   function imprimir() {
-    if (tipo === 'endereco') return setAviso(tentarImprimir(etiquetasDeEndereco(escolhidos.slice(0, LIMITE_DE_ETIQUETAS))))
+    if (tipo === 'endereco') return mandar(etiquetasDeEndereco(escolhidos.slice(0, LIMITE_DE_ETIQUETAS)))
     const p = buscados?.produtos.find((x) => x.id === produtoId)
     if (!p) return setAviso({ tipo: 'erro', texto: 'Escolha o produto.' })
     const codigo = (p.codigoBarras || p.sku || '').trim()
     if (!codigo) return setAviso({ tipo: 'erro', texto: `${p.nome} não tem código de barras nem SKU no cadastro.` })
     const n = Number(copias)
     if (!Number.isInteger(n) || n < 1 || n > 200) return setAviso({ tipo: 'erro', texto: 'Informe de 1 a 200 cópias.' })
-    setAviso(tentarImprimir(Array.from({ length: n }, () => ({ codigo, titulo: p.nome, detalhe: `SKU ${p.sku ?? '—'} · ${p.unidade}` }))))
+    mandar(Array.from({ length: n }, () => ({ codigo, titulo: p.nome, detalhe: `SKU ${p.sku ?? '—'} · ${p.unidade}` })))
   }
 
   const carregando = tipo === 'endereco' ? enderecos == null : buscados == null
@@ -133,6 +170,47 @@ export function ModalEtiquetas({ pedido, enderecos: enderecosDaTela, comProdutos
             </div>
           </div>
         )}
+        <div className="space-y-1.5">
+          <label htmlFor="etiqueta-tamanho" className="text-sm font-medium">
+            Tamanho da etiqueta
+          </label>
+          <select
+            id="etiqueta-tamanho"
+            name="etiqueta-tamanho"
+            className={classesCampo}
+            value={papel}
+            onChange={(e) => {
+              setPapel(e.target.value as typeof papel)
+              setAviso(null)
+            }}
+          >
+            <option value="padrao">
+              Etiqueta de {TAMANHO_PADRAO.largura} x {TAMANHO_PADRAO.altura} mm (Zebra)
+            </option>
+            <option value="outro">Etiqueta de outro tamanho</option>
+            <option value="folha">Folha comum, 2 colunas</option>
+          </select>
+          {papel === 'outro' ? (
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <label htmlFor="etiqueta-largura" className="text-sm font-medium">
+                  Largura (mm)
+                </label>
+                <input id="etiqueta-largura" name="etiqueta-largura" inputMode="decimal" className={classesCampo} value={largura} onChange={(e) => setLargura(e.target.value)} />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="etiqueta-altura" className="text-sm font-medium">
+                  Altura (mm)
+                </label>
+                <input id="etiqueta-altura" name="etiqueta-altura" inputMode="decimal" className={classesCampo} value={altura} onChange={(e) => setAltura(e.target.value)} />
+              </div>
+            </div>
+          ) : null}
+          <p className="text-sm text-muted-foreground">
+            {papel === 'folha' ? 'Para impressora comum, em papel A4.' : 'Sai uma etiqueta por vez. Na janela de impressão, use margens "Nenhuma" e escala 100%.'} Ao imprimir, este computador guarda o tamanho, que vale
+            também para as etiquetas de entregas e de notas.
+          </p>
+        </div>
         <AvisoDaTela aviso={aviso} />
       </div>
     </Modal>
