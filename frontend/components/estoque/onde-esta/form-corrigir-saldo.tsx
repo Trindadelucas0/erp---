@@ -2,6 +2,7 @@
 
 /** Corrigir (ou lançar) o saldo de um endereço: mostra como está e como vai ficar antes de gravar. */
 import { useState, type FormEvent } from 'react'
+import { LegendaEndereco } from '@/components/compartilhado/legenda-endereco'
 import { Button } from '@/components/ui/button'
 import { classesCampo } from '@/components/ui/classes-campo'
 import { AvisoDaTela, type AvisoTela } from '@/components/estoque/pecas-estoque'
@@ -75,6 +76,7 @@ export function FormCorrigirSaldo({ linha, endereco, aoGravar, aoCancelar }: Pro
             Endereço
           </label>
           <input id="ajuste-endereco" name="ajuste-endereco" autoFocus className={cn(classesCampo, 'font-mono')} placeholder="Bipe ou digite, ex.: A-01-01-01-01" value={codigoNovo} onChange={(e) => setCodigoNovo(e.target.value)} />
+          <LegendaEndereco texto={codigoNovo} aoTrocar={setCodigoNovo} />
         </div>
       )}
       <div className="space-y-1.5">

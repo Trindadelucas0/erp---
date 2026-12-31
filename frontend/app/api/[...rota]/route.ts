@@ -49,7 +49,7 @@ import {
   retiradaVencida,
   validarParametrosVendas,
 } from '@/lib/entrega-agendada'
-import { ErroWms, tratarWms } from '@/lib/servidor/wms'
+import { codigosDosLocais, ErroWms, tratarWms } from '@/lib/servidor/wms'
 import { garantirMigracaoEnderecos } from '@/lib/servidor/migracao-enderecos'
 import { tratarPessoas } from '@/lib/servidor/pessoas'
 import { tratarPontoRep, tratarTerminalPonto } from '@/lib/servidor/ponto-rep'
@@ -3572,6 +3572,9 @@ async function rotear(
       return json({ coletores: listarColetores(banco, publicada), versaoPublicada: publicada })
     }
   }
+
+  // Códigos dos locais do depósito, para a legenda dos campos de endereço (qualquer pessoa logada).
+  if (segmentos[0] === 'locais-deposito' && segmentos.length === 1 && req.method === 'GET') return json({ locais: codigosDosLocais(await lerBanco()) })
 
   // Consulta rápida do coletor: bipa um produto ou endereço e vê o que há (só leitura).
   if (segmentos[0] === 'consulta-coletor' && req.method === 'GET') {

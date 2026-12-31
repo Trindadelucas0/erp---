@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Plus } from 'lucide-react'
+import { LegendaEndereco } from '@/components/compartilhado/legenda-endereco'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { usePermissao } from '@/hooks/use-permissao'
 import { clienteHttp } from '@/services/api'
@@ -206,6 +207,7 @@ function ConteudoLista() {
               Só as que estão comigo
             </Button>
           </div>
+          <LegendaEndereco misto texto={q} aoTrocar={filtrar(setQ)} />
         </div>
 
         {erro ? (

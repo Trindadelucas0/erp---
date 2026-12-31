@@ -1,6 +1,7 @@
 'use client'
 
 import { FormEvent, useEffect, useRef, useState } from 'react'
+import { LegendaEndereco } from '@/components/compartilhado/legenda-endereco'
 import { clienteHttp } from '@/services/api'
 import { resolverUrlUpload } from '@/lib/resolver-url-upload'
 import { useOuvirLeitor } from '@/hooks/use-leitura-coletor'
@@ -86,6 +87,7 @@ export default function PaginaConsultaRapida() {
             {buscando ? 'Consultando…' : 'Consultar'}
           </button>
         </div>
+        <LegendaEndereco misto texto={codigo} aoTrocar={setCodigo} className="text-base" />
         <button
           type="button"
           name="alternar-teclado"

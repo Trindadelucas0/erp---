@@ -10,6 +10,7 @@
 import { FormEvent, KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { LegendaEndereco } from '@/components/compartilhado/legenda-endereco'
 import { ProtegerRota } from '@/components/compartilhado/proteger-rota'
 import { useSessaoDoUsuario } from '@/components/compartilhado/sessao-do-usuario'
 import { Button } from '@/components/ui/button'
@@ -1024,6 +1025,8 @@ function ConteudoMissao() {
                     disabled={ocupado !== null || (!!itemAtual.endereco && !itemAtual.enderecoConferido)}
                   />
                 </div>
+                {/* No coletor fica logo abaixo do campo; na tela larga, embaixo da linha inteira. */}
+                {itemAtual.endereco && !itemAtual.enderecoConferido ? <LegendaEndereco texto={codigo} className="col-span-2 sm:order-last sm:col-span-full" /> : null}
                 <Button type="submit" className="col-span-2 min-h-12 text-base sm:col-span-1" disabled={ocupado !== null || !codigo.trim()}>
                   Confirmar leitura
                 </Button>
@@ -1177,6 +1180,7 @@ function ConteudoMissao() {
                     value={area}
                     onChange={(e) => setArea(e.target.value)}
                   />
+                  <LegendaEndereco texto={area} />
                   {areas.length ? <p className="text-xs text-muted-foreground">Áreas: {areas.join(', ')}.</p> : null}
                 </div>
               </div>

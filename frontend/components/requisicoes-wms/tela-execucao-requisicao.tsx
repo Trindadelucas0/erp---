@@ -1,6 +1,7 @@
 'use client'
 
 import { FormEvent, useEffect, useRef, useState } from 'react'
+import { LegendaEndereco } from '@/components/compartilhado/legenda-endereco'
 import { CampoLeitura, RetornoDaLeitura } from '@/components/logistica/campo-leitura'
 import { useLeituraColetor } from '@/hooks/use-leitura-coletor'
 import { Button } from '@/components/ui/button'
@@ -194,6 +195,7 @@ export function TelaExecucaoRequisicao({
                       autoFocus
                     />
                   )}
+                  {etapa === 'origem' || etapa === 'destino' ? <LegendaEndereco texto={valor} /> : null}
                   <Button
                     type="submit"
                     className="min-h-12 w-full"

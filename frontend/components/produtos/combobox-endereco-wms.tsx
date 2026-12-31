@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Search, X } from 'lucide-react'
 import Link from 'next/link'
+import { LegendaEndereco } from '@/components/compartilhado/legenda-endereco'
 import { Label } from '@/components/ui/label'
 import { classesCampo, classesCampoAcao } from '@/components/ui/classes-campo'
 import { TextoDestaqueBusca } from '@/components/ui/texto-destaque-busca'
@@ -250,6 +251,8 @@ export function ComboboxEnderecoWms({
       }}
       {...zonaHover}
     >
+      {/* Dentro da lista, porque ela abre por cima do que vem embaixo do campo. */}
+      <LegendaEndereco texto={busca} aoTrocar={setBusca} className="shrink-0 border-b border-border px-3 py-2" />
       <ul className="min-h-0 flex-1 overflow-auto">
         {carregando && <li className="px-3 py-2 text-muted-foreground">Buscando...</li>}
         {!carregando && semPermissao && (

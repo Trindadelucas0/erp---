@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { ArrowLeft, Printer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { InputPadrao } from '@/components/ui/input-padrao'
+import { LegendaEndereco } from '@/components/compartilhado/legenda-endereco'
 import { CampoLeitura, RetornoDaLeitura } from '@/components/logistica/campo-leitura'
 import { useLeituraColetor } from '@/hooks/use-leitura-coletor'
 import { BadgeStatusRequisicao } from '@/components/requisicoes-wms/badges-requisicao'
@@ -277,6 +278,7 @@ export function TelaSeparacaoPedido({
                   onChange={(e) => setCodigo(e.target.value)}
                   disabled={!podeBipar}
                 />
+                {etapaBip === 'endereco' ? <LegendaEndereco texto={codigo} className="mt-1.5" /> : null}
               </div>
               <Button type="submit" variant="outline" className="min-h-12 sm:mt-6" disabled={!podeBipar || !codigo.trim()}>
                 Confirmar código
